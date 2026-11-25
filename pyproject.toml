@@ -11,7 +11,7 @@
 
 [project]
 name = "mywebintelligence"
-version = "1.0.0"
+version = "2.0.0"
 description = "Reproducible web-mining toolkit for digital methods in the social sciences and humanities (MyWebIntelligence / MWI)."
 readme = "README.md"
 license = { file = "LICENSE" }

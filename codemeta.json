@@ -1,18 +1,25 @@
 {
   "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
   "@type": "SoftwareSourceCode",
-  "identifier": "mwi",
+  "identifier": [
+    "mwi",
+    {
+      "@type": "PropertyValue",
+      "propertyID": "doi",
+      "value": "10.5281/zenodo.18376428"
+    }
+  ],
   "name": "My Web Intelligence (MWI)",
   "description": "A reproducible research tool for digital methods in social sciences and communication studies. Supports corpus collection, qualification (NLP/LLM-assisted), socio-semantic/network analysis, and exports for replication.",
   "applicationCategory": "Scientific/Engineering",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "dateCreated": "2014-01-01",
-  "datePublished": "2026-01-25",
-  "dateModified": "2026-02-04",
+  "datePublished": "2026-11-25",
+  "dateModified": "2026-11-25",
   "license": "https://spdx.org/licenses/MIT.html",
   "codeRepository": "https://github.com/MyWebIntelligence/My-Web-Intelligence-v2",
   "issueTracker": "https://github.com/MyWebIntelligence/My-Web-Intelligence-v2/issues",
-  "downloadUrl": "https://github.com/MyWebIntelligence/My-Web-Intelligence-v2/archive/refs/heads/master.zip",
+  "downloadUrl": "https://github.com/MyWebIntelligence/My-Web-Intelligence-v2/archive/refs/tags/v2.0.0.zip",
   "url": "https://github.com/MyWebIntelligence",
   "author": [
     {
