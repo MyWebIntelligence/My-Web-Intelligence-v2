@@ -5,12 +5,14 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-25
+
 ### BREAKING — read this first if an automation suddenly stops working
 
-Two interface changes ship in this release. Neither was preceded by an
+Three interface changes ship in this release. None was preceded by an
 inventory of the n8n scenarios, cron jobs and shell wrappers that drive
 `mywi.py` (a deliberate call: correct them as they surface). If a pipeline of
-yours goes quiet, the cause is almost certainly one of these two, and this
+yours goes quiet, the cause is almost certainly one of these three, and this
 entry is here so the diagnosis takes a minute.
 
 - **`--dryrun` (glued) is removed. Use `--dry-run`.** Only
@@ -30,6 +32,22 @@ entry is here so the diagnosis takes a minute.
   real bug and it is now visible. `scripts/docker-compose-setup.sh` had its
   health probe switched from `land list` (which legitimately exits 1 on a
   brand-new install) to `db migrate`.
+
+### Added — `--version` prints the engine version without loading the CLI
+
+- **The option.** `python mywi.py --version` prints
+  `mywebintelligence <version>` on standard output and exits `0`. The number
+  is `mwi.__version__`, a literal in `mwi/__init__.py`; a test keeps it equal
+  to the other six declarations (`pyproject.toml`, `uv.lock`, `CITATION.cff`,
+  `codemeta.json`, `scripts/__init__.py`, `pyproject.example.toml`).
+- **No side effect.** `mywi.py` answers before it imports `mwi.cli`: no
+  `settings.py` is needed and no data folder is created. That is why the
+  option is not declared in argparse, and why `--help` does not list it.
+- **Exact token.** Only `--version` as a whole argument is answered, wherever
+  it sits on the line, and the rest of the line is ignored. `--versions`,
+  `--version=1` and `-V` still reach argparse and exit `2`.
+- Tests: `tests/test_55_version.py`,
+  `tests/test_45_exit_code.py::TestRealProcessExitCodes`.
 
 ### Fixed — a linked image no longer hides the page it links to
 

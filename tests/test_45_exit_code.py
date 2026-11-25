@@ -143,3 +143,17 @@ class TestRealProcessExitCodes:
         proc = _run_mywi(['land', 'list', '--not-an-option'], db_path)
 
         assert proc.returncode == 2
+
+    def test_near_miss_of_version_is_a_usage_error(self, fresh_db):
+        """Only the exact token `--version` is answered ahead of argparse."""
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        # Behind a complete command, so that the usage error is about the
+        # token and not about a missing object and verb.
+        for token in ('--versions', '--version=1', '-V'):
+            proc = _run_mywi(['land', 'list', token], db_path)
+
+            assert proc.returncode == 2, token
+            assert 'unrecognized arguments: %s' % token in proc.stderr, token
+            assert not [line for line in proc.stdout.splitlines()
+                        if line.startswith('mywebintelligence')], token

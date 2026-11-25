@@ -305,6 +305,11 @@ uv run python -m nltk.downloader punkt punkt_tab
     si bien qu'un enchaînement comme `mywi.py land crawl ... && mywi.py land export ...`
     continuait après une étape qui avait échoué. Si un de vos scripts comptait
     là-dessus, il s'arrêtera désormais là où il aurait toujours dû s'arrêter.
+*   **Version.** `uv run python mywi.py --version` affiche
+    `mywebintelligence <version>` et sort en `0`. La commande ne demande ni
+    `settings.py` ni dossier de données, et `--help` ne la liste pas. Où que
+    `--version` figure comme argument entier, le reste de la ligne est ignoré
+    et rien d'autre n'est exécuté.
 *   **Toutes les commandes ci-dessous sont écrites pour l'installation locale avec uv**
     (celle qui est recommandée) : `uv run python mywi.py ...`, lancée depuis la racine
     du dépôt. `uv run` s'exécute dans le `.venv` du projet — rien à activer, et
@@ -1397,6 +1402,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_51` | Statistiques du planificateur SQLite et pragmas |
 | `test_52` | Codage des liens par quatre juges LLM |
 | `test_53` | Rattachement des jumelles d'URL à l'export (`--resolve-twins`) |
+| `test_55` | Version unique : déclarations, `--version`, CHANGELOG daté, métadonnées de citation |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
