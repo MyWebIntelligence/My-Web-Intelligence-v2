@@ -1777,7 +1777,10 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
 
     Side-effects: writes to ``expression.readable`` and inserts ``Media``
     rows for embedded images. ``source_method`` is only used to phrase
-    the success log line ("aiohttp" vs "archive_org").
+    the success log line ("aiohttp" vs "archive_org"). The text is
+    assigned and the links extracted before the media rows are written:
+    a failure there (a lock on ``Media.create``) leaves the text and the
+    links, and costs those rows alone.
     """
     if not raw_html:
         return None, []
@@ -1821,6 +1824,15 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             content = extracted_content
             if media_lines:
                 content += "\n\n" + "\n".join(media_lines)
+            # The text is the page's as soon as it is retained, and the
+            # links are extracted before the media pass: a failure while
+            # the media rows are written (a lock on Media.create) costs the
+            # page those rows alone, not its text and its links.
+            expression.readable = content
+            # extracted_content, not content: the media_lines appended
+            # above are images and bracketed markers, never hyperlinks.
+            links = body_links.extract_body_links(
+                extracted_content, readable_html, page_url, soup=soup_readable)
             if soup_readable is not None:
                 extract_medias(soup_readable, expression)
             img_md_links = list(link_context.iter_markdown_image_tokens(content))
@@ -1831,11 +1843,6 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
                     (model.Media.url == resolved_img_url)
                 ).exists():
                     model.Media.create(expression=expression, url=resolved_img_url, type='img')
-            # extracted_content, not content: the media_lines appended
-            # above are images and bracketed markers, never hyperlinks.
-            links = body_links.extract_body_links(
-                extracted_content, readable_html, page_url, soup=soup_readable)
-            expression.readable = content
             if source_method == "archive_org":
                 print(f"Archive.org + Trafilatura succeeded for {expression.url}")
             else:
@@ -1844,7 +1851,11 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
         # The media rows written above can meet a lock: that is not an
         # extraction failure, and it is reported before the fallback runs.
         _note_lock_error(e, _CRAWL_LOCK_SINK.get())
-        print(f"Trafilatura failed on raw HTML for {expression.url}: {e}")
+        if content:
+            print(f"Media or link extraction failed for {expression.url}, "
+                  f"readable text kept: {e}")
+        else:
+            print(f"Trafilatura failed on raw HTML for {expression.url}: {e}")
 
     # 2b. BeautifulSoup fallback on the same HTML
     if not content:
@@ -2074,6 +2085,9 @@ async def consolidate_land(
           any write: the stored score, links and media stay.
         - Respects existing LLM verdicts: an expression with validllm='non'
           keeps relevance=0 (it is never resurrected by the lexical recompute).
+          Without a verdict of this run, the verdict is read again when the
+          expression is written, under the write lock: one that another
+          process stored since the row was loaded decides the score.
         - With llm_revalidate=True, re-runs the OpenRouter gate (issue_mode
           honoured, None => settings.openrouter_issue_mode) and refreshes
           validllm/validmodel before applying the verdict.
@@ -2189,11 +2203,8 @@ async def consolidate_land(
                     # verdict None (désactivé/budget/erreur) : ne pas toucher validllm
                 # Une erreur de calcul du score rejoint le compteur de la
                 # boucle, avant toute écriture : le score stocké reste.
-                new_rel = expression_relevance(dictionary, expr)
-                # Respecter le verdict LLM : ne pas ressusciter une page rejetée
-                # ('non' => 0). Traçabilité scientifique.
-                if getattr(expr, 'validllm', None) == 'non':
-                    new_rel = 0
+                # Le verdict LLM s'applique en phase 2.
+                lexical_rel = expression_relevance(dictionary, expr)
 
                 # 2. Extraire les liens sortants du contenu lisible
                 # sprint body-links T2: quand le HTML brut est stocké
@@ -2279,7 +2290,19 @@ async def consolidate_land(
                 with model.DB.atomic():
                     model.ExpressionLink.delete().where(
                         model.ExpressionLink.source == expr.id).execute()
-                    expr.relevance = new_rel
+                    # Respecter le verdict LLM : ne pas ressusciter une page
+                    # rejetée ('non' => 0). Traçabilité scientifique. Sans
+                    # verdict de ce passage, le verdict est relu ici : un
+                    # autre processus a pu le poser depuis le chargement, la
+                    # sauvegarde ciblée le garde, le score doit le suivre. Le
+                    # DELETE ci-dessus tient déjà le verrou d'écriture : la
+                    # valeur lue ne change plus avant le commit.
+                    if written is written_relevance:
+                        expr.validllm = (model.Expression
+                                         .select(model.Expression.validllm)
+                                         .where(model.Expression.id == expr.id)
+                                         .scalar())
+                    expr.relevance = 0 if expr.validllm == 'non' else lexical_rel
                     expr.save(only=written)
                     for row in rows:
                         try:

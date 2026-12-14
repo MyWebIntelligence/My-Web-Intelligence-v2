@@ -131,6 +131,65 @@ def test_consolidate_without_llm_keeps_a_concurrent_verdict(fresh_db,
     assert stored.relevance == 3
 
 
+@pytest.mark.parametrize("loaded, meanwhile, relevance", [
+    (None, "non", 0),
+    ("non", "oui", 3),
+], ids=["rejected_meanwhile", "accepted_meanwhile"])
+def test_consolidate_score_follows_a_concurrent_verdict(fresh_db, monkeypatch,
+                                                        loaded, meanwhile,
+                                                        relevance):
+    """The verdict stored meanwhile is kept by the scoped save, and the score
+    written follows it: `validllm='non'` gives 0, whatever verdict the row
+    carried when consolidate loaded it."""
+    core = fresh_db["core"]
+    land, expression = _one_expression(
+        fresh_db, readable="old text", relevance=1, validllm=loaded,
+        readable_at=datetime.datetime.now())
+
+    def relevance_after_a_verdict(dictionary, loaded_row):
+        _edit_elsewhere(fresh_db, loaded_row.id, validllm=meanwhile,
+                        validmodel="org/model")
+        return 3
+
+    monkeypatch.setattr(core, "expression_relevance",
+                        relevance_after_a_verdict)
+
+    processed, errors = _run(core.consolidate_land(land))
+
+    assert (processed, errors) == (1, 0)
+    stored = _stored(fresh_db, expression)
+    assert stored.validllm == meanwhile
+    assert stored.relevance == relevance
+
+
+def test_consolidate_reads_the_verdict_inside_its_write(fresh_db, monkeypatch):
+    """A verdict stored when the write of the expression opens still decides
+    the score: the verdict is read inside that transaction, not before."""
+    core, m = fresh_db["core"], fresh_db["model"]
+    land, expression = _one_expression(
+        fresh_db, readable="old text", relevance=1,
+        readable_at=datetime.datetime.now())
+    monkeypatch.setattr(core, "expression_relevance", lambda d, e: 3)
+    real_atomic = m.DB.atomic
+    calls = []
+
+    def atomic_after_a_verdict(*args, **kwargs):
+        if not calls:
+            _edit_elsewhere(fresh_db, expression.id, validllm="non",
+                            validmodel="org/model")
+        calls.append(1)
+        return real_atomic(*args, **kwargs)
+
+    monkeypatch.setattr(m.DB, "atomic", atomic_after_a_verdict)
+
+    processed, errors = _run(core.consolidate_land(land))
+
+    assert (processed, errors) == (1, 0)
+    stored = _stored(fresh_db, expression)
+    assert stored.validllm == "non"
+    assert stored.relevance == 0
+
+
 def test_consolidate_with_llm_still_writes_its_verdict(fresh_db, monkeypatch):
     """Guard, green before and after: the verdict of `--llm` is among the
     columns consolidate writes."""

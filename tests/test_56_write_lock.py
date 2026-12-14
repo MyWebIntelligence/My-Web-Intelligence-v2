@@ -36,6 +36,12 @@ prose pour depasser confortablement le seuil des cent caracteres exige avant
 d accepter une extraction locale.</p>
 </article></body></html>"""
 
+# PAGE_HTML with a link in the body text.
+LINKED_PAGE_HTML = PAGE_HTML.replace(
+    "</article>",
+    '<p>Un troisieme paragraphe cite <a href="https://autre-site.example/article">'
+    'un article d un autre site</a> au fil du texte.</p></article>')
+
 
 @contextlib.contextmanager
 def _write_lock(path):
@@ -529,6 +535,54 @@ class TestSwallowedLockErrors:
         assert "1 expressions processed (0 errors)" in out
         assert "Lock errors (database is locked): 1" in out
         assert ret == 0
+
+    def test_a_lock_on_the_media_rows_keeps_the_text_and_the_links(
+            self, short_timeout_db, monkeypatch, capsys):
+        """The text and the links of the page are retained before its media
+        rows are written: the lock costs the page those rows alone. The page
+        used to be stored without its text, and the next `land crawl` skips
+        a page it has fetched."""
+        m, core = short_timeout_db["model"], short_timeout_db["core"]
+        land, expr = _page(m, "lock_media_text")
+        short_timeout_db["controller"].LandController.addterm(
+            core.Namespace(land="lock_media_text", terms="paragraphe"))
+        _serve(core, monkeypatch, LINKED_PAGE_HTML)
+        real_create = m.Media.create
+
+        def create_under_lock(**fields):
+            with _write_lock(m.DB.database):
+                return real_create(**fields)
+
+        monkeypatch.setattr(m.Media, "create", create_under_lock)
+
+        ret = _crawl(short_timeout_db, "lock_media_text")
+
+        out = capsys.readouterr().out
+        assert "1 expressions processed (0 errors)" in out
+        assert "Lock errors (database is locked): 1" in out
+        assert ("Media or link extraction failed for "
+                "https://lock-media-text.example/page, readable text kept: "
+                "database is locked") in out
+        assert "Trafilatura failed" not in out
+        assert "Trafilatura succeeded" not in out
+        assert ret == 0
+        stored = m.Expression.get_by_id(expr.id)
+        assert "Premier paragraphe" in (stored.readable or ""), out
+        assert stored.relevance > 0
+        assert stored.relevance == core.expression_relevance(
+            core.get_land_dictionary(land), stored)
+        assert m.ExpressionLink.select().where(
+            m.ExpressionLink.source == expr.id).count() == 1
+        assert m.Media.select().where(m.Media.expression == expr.id).count() == 0
+
+        # The remedy the troubleshooting section gives: land consolidate
+        # writes back the media rows that the readable text references.
+        monkeypatch.setattr(m.Media, "create", real_create)
+        assert short_timeout_db["controller"].LandController.consolidate(
+            _consolidate_args(core, "lock_media_text")) == 1
+        assert [str(media.url) for media in m.Media.select().where(
+            m.Media.expression == expr.id)] == [
+            "https://lock-media-text.example/img/photo.jpg"]
 
     def test_a_lock_swallowed_by_dynamic_media_is_reported(
             self, short_timeout_db, monkeypatch, capsys):

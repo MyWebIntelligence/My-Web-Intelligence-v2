@@ -57,13 +57,40 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   process was writing to the same database; run it again once that process
   is done. One case is not repaired by that rerun: a page whose media rows
   met the lock during `land crawl` is counted as processed, not as an
-  error, and stored without its readable text, so the next `land crawl`
-  skips it. `land crawl --http=200` gives it its text back, at a cost: it
-  fetches again every page of the land stored with status 200 and replaces
-  their readable text, so the tagged excerpts of those pages lose their
-  anchoring. Back up the database first, and do not use it on a land that
-  carries tagged excerpts. A lock met while the dynamic media of a page are
-  extracted leaves the page with its text, without those media.
+  error; it keeps its readable text, its relevance and its links, misses
+  those media rows, and the next `land crawl` skips it. `land consolidate`
+  writes those rows back from the readable text. A lock met while the
+  dynamic media of a page are extracted leaves the page with its text,
+  without those media.
+
+### Fixed — a failed media pass keeps the text, `land consolidate` follows the stored verdict
+
+- **The defect, crawl.** The readable text of a page was assigned, and its
+  links extracted, after the media pass, in the same `try`. An exception
+  there, a lock on `Media.create` above all, left the page counted as
+  processed, stored without its text, its relevance computed on the title
+  alone and its links lost; the next `land crawl` skipped it. The log said
+  `Trafilatura failed on raw HTML`.
+- **The fix.** The text is assigned as soon as it is retained and the
+  links are extracted before the media rows are written: such a failure
+  costs the page those rows alone, and prints
+  `Media or link extraction failed for <url>, readable text kept: <error>`.
+  `land consolidate` writes the rows back from the readable text. A page
+  stored without its text before this fix is still skipped by
+  `land crawl`; `land crawl --http=200` repairs it at the cost the
+  troubleshooting section states.
+- **The defect, consolidate.** `land consolidate` applied
+  `validllm='non'` gives `0` to the verdict loaded with the row. A verdict
+  stored by another process during the run was kept by the scoped save,
+  but the score written did not follow it.
+- **The fix.** Without a verdict of its own (`--llm=true`), consolidate
+  reads the verdict again when it writes the expression, after the
+  `DELETE` of its links has taken the write lock, and the score follows
+  it.
+- Tests: `tests/test_56_write_lock.py::TestSwallowedLockErrors::test_a_lock_on_the_media_rows_keeps_the_text_and_the_links`;
+  `tests/test_58_scoped_saves.py::test_consolidate_score_follows_a_concurrent_verdict`,
+  a rejection and an acceptance stored meanwhile, and
+  `::test_consolidate_reads_the_verdict_inside_its_write`.
 
 ### Fixed — a scoring error is no longer a relevance of `0`
 
