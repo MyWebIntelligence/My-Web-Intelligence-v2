@@ -141,6 +141,40 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
 
+### Fixed — the Docker setup script keeps an existing database
+
+- **The defect.** `scripts/docker-compose-setup.sh` ran `db setup` at each
+  run, and `db setup` drops every table: on a data folder already in use,
+  only its prompt kept a second run from emptying the database. The script
+  also copied `settings-example.py` to a `settings.py` on the host, which
+  the image no longer reads.
+- **The fix.** The database step runs `db setup` only when the data folder
+  holds no database yet: no `mwi.db`, an empty one, or one without a `land`
+  table. Otherwise it runs `db migrate` and says so. The file is read by
+  the Python of the host, read-only; without Python, a non-empty file is
+  kept; a file that cannot be read as SQLite is kept too, and `db migrate`
+  reports on it. The `settings.py` step is removed.
+- Tests: `tests/test_60_packaging.py::TestSetupScript`, eight runs of the
+  script with a fake `docker` that logs its arguments, two of them without
+  Python on the `PATH`.
+
+### Fixed — a `settings.py` written by an installer reads `MYWI_DATA_DIR`
+
+- **The defect.** `scripts/install_utils.py::write_settings`, used by the
+  three installers, wrote `data_location` as a literal string: in a
+  `settings.py` they wrote, `MYWI_DATA_DIR` had no effect. A Windows path
+  went between double quotes as typed: a backslash before `U` or `N` broke
+  the file (`SyntaxError` at import), one before `n` or `t` became a
+  newline or a tab in the path.
+- **The fix.** `data_location` is written as
+  `os.getenv("MYWI_DATA_DIR") or '<typed path>'`: the variable wins when
+  set and not empty, the typed path, written by `repr`, is the default. The
+  Docker wizard leaves that line as it is.
+- Tests: `tests/test_01_installation.py::TestInstallWizardSerialization`,
+  `::test_generated_data_location_defers_to_the_environment` and
+  `::test_generated_data_location_keeps_the_typed_path_as_default`, and
+  `::TestDockerWizardDataLocation::test_read_written_by_the_installers_is_kept`.
+
 ### Added — `make image` and `make image-check`
 
 - **The need.** The Makefile had no image target, and nothing checked a

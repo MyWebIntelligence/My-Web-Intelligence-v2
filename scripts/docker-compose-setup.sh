@@ -163,18 +163,8 @@ else
     info "Data directory exists: $DATA_DIR"
 fi
 
-# Step 3: Create settings.py if needed
-section "Settings File Check"
-
-if [ ! -f settings.py ]; then
-    info "Copying settings-example.py to settings.py"
-    cp settings-example.py settings.py
-    success "Created settings.py"
-else
-    info "settings.py already exists"
-fi
-
-# Step 4: Build and start Docker Compose
+# Step 3: Build and start Docker Compose. The image makes its own
+# settings.py from settings-example.py: none is needed on the host.
 section "Building Docker Image"
 
 info "This may take several minutes on first run..."
@@ -188,21 +178,57 @@ else
     exit 1
 fi
 
-# Step 5: Initialize database
+# Step 4: Initialize the database, or migrate the one already there
 section "Database Initialization"
 
 # Wait for container to be ready
 sleep 2
 
-info "Initializing database..."
-if docker compose exec mwi python mywi.py db setup; then
-    success "Database initialized"
-else
-    error "Database initialization failed"
-    exit 1
+# db setup drops every table: it runs only when the data folder holds no
+# database yet (no mwi.db, an empty one, or one without a land table). The
+# file is read here by the Python of the host, read-only; without Python, a
+# non-empty file counts as a database. A file that cannot be read is not
+# set up either: db migrate then reports what is wrong with it.
+DB_FILE="$DATA_DIR/mwi.db"
+DB_STATE=new
+if [ -s "$DB_FILE" ]; then
+    DB_STATE=existing
+    if [ "$USE_PYTHON" = true ]; then
+        PYTHON_BIN="$(command -v python3 || command -v python)"
+        DB_STATE="$("$PYTHON_BIN" -c '
+import sqlite3, sys
+from pathlib import Path
+try:
+    con = sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)
+    land = con.execute("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?",
+                       ("table", "land")).fetchone()
+    con.close()
+except sqlite3.Error:
+    land = True
+print("existing" if land else "new")
+' "$DB_FILE")"
+    fi
 fi
 
-# Step 6: Verify installation
+if [ "$DB_STATE" = new ]; then
+    info "Initializing database..."
+    if docker compose exec mwi python mywi.py db setup; then
+        success "Database initialized"
+    else
+        error "Database initialization failed"
+        exit 1
+    fi
+else
+    info "Existing database kept: $DB_FILE (db migrate, not db setup)"
+    if docker compose exec mwi python mywi.py db migrate; then
+        success "Database migrated"
+    else
+        error "Database migration failed"
+        exit 1
+    fi
+fi
+
+# Step 5: Verify installation
 section "Verification"
 
 info "Checking installation..."

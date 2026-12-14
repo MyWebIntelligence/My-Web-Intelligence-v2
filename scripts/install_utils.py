@@ -522,7 +522,12 @@ def write_settings(config: dict, file_path: str = "settings.py"):
                 value = config[key]
 
                 # Format value appropriately
-                if isinstance(value, str):
+                if key == 'data_location' and isinstance(value, str):
+                    # MYWI_DATA_DIR wins when set and not empty, as in the
+                    # template; the typed path, written by repr so that
+                    # backslashes survive, is the default.
+                    f.write(f'{key} = os.getenv("MYWI_DATA_DIR") or {value!r}\n')
+                elif isinstance(value, str):
                     # Generated expressions like os.getenv(...) but also
                     # int(os.getenv(...)) / float(os.getenv(...)) must be
                     # written raw — re-quoting them breaks settings.py

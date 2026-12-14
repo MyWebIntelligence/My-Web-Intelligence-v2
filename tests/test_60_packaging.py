@@ -1,12 +1,17 @@
 """Packaging contract: the build context, the image, the compose files.
 
-Text checks on the files Docker reads, without Docker: neither the CI nor a
-sandboxed run reaches a daemon. The build itself is checked on a real image
-by `make image-check`.
+Text checks on the files Docker reads, and a run of the setup script with a
+fake `docker`, all without Docker: neither the CI nor a sandboxed run
+reaches a daemon. The build itself is checked on a real image by
+`make image-check`.
 """
 import fnmatch
+import os
 import re
 import shlex
+import shutil
+import sqlite3
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -341,3 +346,104 @@ class TestMakefile:
         # `make help` lists the targets that carry a `## ` description.
         assert re.search(r'^%s:.*?## \S' % re.escape(target), text, re.MULTILINE), (
             '%s has no `## ` description for `make help`' % target)
+
+
+@pytest.mark.skipif(shutil.which('bash') is None, reason='the setup script needs bash')
+class TestSetupScript:
+    """`scripts/docker-compose-setup.sh` keeps a database that is already there.
+
+    Its database step ran `db setup`, which drops every table, on each run:
+    on a data folder already in use, only the prompt of `db setup` stood
+    between a second run and the loss of the corpus. The script runs here in
+    a temporary folder, answers `n` to the `.env` question, and finds first
+    on its PATH a fake `docker` that logs its arguments and exits 0.
+    """
+
+    SCRIPT = REPO_ROOT / 'scripts' / 'docker-compose-setup.sh'
+    DB_SETUP = 'compose exec mwi python mywi.py db setup'
+    DB_MIGRATE = 'compose exec mwi python mywi.py db migrate'
+
+    def _run(self, tmp_path, python=True):
+        """Run the script; with `python=False`, its PATH holds the fakes only,
+        so that it finds neither `python3` nor `python`."""
+        data = tmp_path / 'data'
+        data.mkdir(exist_ok=True)
+        (tmp_path / '.env').write_text('HOST_DATA_DIR="%s"\n' % data, encoding='utf-8')
+        (tmp_path / 'settings-example.py').write_text('', encoding='utf-8')
+        fakebin = tmp_path / 'bin'
+        fakebin.mkdir()
+        log = tmp_path / 'docker.log'
+        fakes = {'docker': '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' % log,
+                 'sleep': '#!/bin/sh\nexit 0\n'}
+        for name, body in fakes.items():
+            (fakebin / name).write_text(body, encoding='utf-8')
+            (fakebin / name).chmod(0o755)
+        path = str(fakebin)
+        if python:
+            path += os.pathsep + os.environ.get('PATH', '')
+        env = dict(os.environ, PATH=path)
+        bash = shutil.which('bash')
+        assert bash, 'bash is needed to run the setup script'
+        result = subprocess.run([bash, str(self.SCRIPT)], cwd=tmp_path, input='n\n',
+                                capture_output=True, text=True, env=env, timeout=60)
+        assert result.returncode == 0, result.stdout + result.stderr
+        calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+        return result, calls
+
+    @staticmethod
+    def _database(tmp_path, kind):
+        """Put in the data folder the `mwi.db` of one case, and return its path."""
+        db = tmp_path / 'data' / 'mwi.db'
+        db.parent.mkdir()
+        if kind == 'empty file':
+            db.write_bytes(b'')
+        elif kind == 'not sqlite':
+            db.write_bytes(b'a file that is not a database\n' * 8)
+        elif kind in ('land table', 'no land table'):
+            con = sqlite3.connect(str(db))
+            con.execute('CREATE TABLE %s (id INTEGER PRIMARY KEY)'
+                        % ('land' if kind == 'land table' else 'other'))
+            con.commit()
+            con.close()
+        return db
+
+    @pytest.mark.parametrize('kind', ['land table', 'not sqlite'])
+    def test_existing_database_is_migrated_not_reset(self, tmp_path, kind):
+        """A file that cannot be read here is kept too: never set up blind."""
+        db = self._database(tmp_path, kind)
+        before = db.read_bytes()
+
+        _, calls = self._run(tmp_path)
+
+        assert self.DB_SETUP not in calls, calls
+        assert self.DB_MIGRATE in calls, calls
+        assert db.read_bytes() == before, 'the check of the database wrote to it'
+
+    @pytest.mark.parametrize('kind', ['absent', 'empty file', 'no land table'])
+    def test_missing_database_is_set_up(self, tmp_path, kind):
+        """Guard, green before and after: a data folder without a database gets one."""
+        self._database(tmp_path, kind)
+
+        _, calls = self._run(tmp_path)
+
+        assert self.DB_SETUP in calls, calls
+
+    @pytest.mark.parametrize('kind, set_up', [('empty file', True),
+                                              ('no land table', False)])
+    def test_without_python_only_an_empty_file_is_set_up(self, tmp_path, kind,
+                                                         set_up):
+        """No Python on the PATH, so no read of the file: an empty one is no
+        database, any other one is kept and migrated."""
+        self._database(tmp_path, kind)
+
+        result, calls = self._run(tmp_path, python=False)
+
+        assert 'Python not found' in result.stdout, result.stdout
+        assert (self.DB_SETUP in calls) is set_up, calls
+        assert self.DB_MIGRATE in calls, calls
+
+    def test_no_settings_file_is_made_on_the_host(self, tmp_path):
+        """The image makes its own settings.py: the host needs none."""
+        self._run(tmp_path)
+
+        assert not (tmp_path / 'settings.py').exists()

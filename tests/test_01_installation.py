@@ -217,6 +217,36 @@ class TestInstallWizardSerialization:
         assert generated.similarity_top_k == 50
         assert generated.user_agent == "test-agent"
 
+    def _generated_data_location(self, tmp_path, typed_path):
+        """data_location of a settings.py written by write_settings, loaded now."""
+        import importlib.util
+        install_utils = self._load_install_utils()
+        out = tmp_path / "settings_generated.py"
+        install_utils.write_settings({"data_location": typed_path}, str(out))
+        spec = importlib.util.spec_from_file_location("settings_generated", out)
+        generated = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generated)
+        return generated.data_location
+
+    def test_generated_data_location_defers_to_the_environment(self, tmp_path, monkeypatch):
+        """The wizards wrote the typed path as a literal: MYWI_DATA_DIR had no effect."""
+        monkeypatch.setenv("MYWI_DATA_DIR", "/app/data")
+
+        assert self._generated_data_location(tmp_path, "/home/me/mwi-data") == "/app/data"
+
+    @pytest.mark.parametrize("variable", [None, ""])
+    def test_generated_data_location_keeps_the_typed_path_as_default(
+            self, tmp_path, monkeypatch, variable):
+        """Unset or empty, the variable leaves the typed path; backslashes survive."""
+        if variable is None:
+            monkeypatch.delenv("MYWI_DATA_DIR", raising=False)
+        else:
+            monkeypatch.setenv("MYWI_DATA_DIR", variable)
+
+        assert self._generated_data_location(tmp_path, "/home/me/mwi-data") == "/home/me/mwi-data"
+        windows = r"C:\Users\me\mwi data\new"
+        assert self._generated_data_location(tmp_path, windows) == windows
+
 
 class TestSettingsTemplateEnvironment:
     """In the template, a variable defined but empty is unset.
@@ -349,6 +379,24 @@ class TestDockerWizardDataLocation:
         text = (tmp_path / "settings.py").read_text(encoding="utf-8")
         assert "/home/me/mwi-data" not in text
         assert 'data_location = os.getenv("MYWI_DATA_DIR", "data")' in text
+
+    def test_read_written_by_the_installers_is_kept(self, tmp_path, monkeypatch):
+        """The installers write a read of the variable: the typed default stays."""
+        import importlib.util
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location(
+            "install_utils", root / "scripts" / "install_utils.py")
+        install_utils = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(install_utils)
+        install_utils.write_settings({"data_location": "/home/me/mwi-data"},
+                                     str(tmp_path / "written.py"))
+        written = (tmp_path / "written.py").read_text(encoding="utf-8")
+        wizard = self._wizard(tmp_path, monkeypatch, written)
+
+        wizard.update_settings_data_location("/app/data")
+
+        assert (tmp_path / "settings.py").read_text(encoding="utf-8") == written
 
 
 class TestRequirementsMlMirrorsTheExtra:
