@@ -8,9 +8,23 @@ reading the `MWI_*` environment variables to simplify container setups.
 
 import os
 
+
+def _env(name, default):
+    """Value of the environment variable `name`, or `default` if unset or empty.
+
+    docker-compose.yml relays its settings as `${VAR:-}`: a variable missing
+    from `.env` reaches the container defined and empty. Read with
+    `os.getenv`, `int('')` would raise at import and an empty string would
+    replace a non-empty default. A value that is set but malformed still
+    raises where it is converted. The leading underscore keeps this helper
+    out of the settings that `scripts/install_utils.py` reads back.
+    """
+    return os.getenv(name) or default
+
+
 # Paths & storage
 # Allow override via env var for containerized runs
-data_location = os.getenv("MYWI_DATA_DIR", "data")
+data_location = _env("MYWI_DATA_DIR", "data")
 
 archive = False
 
@@ -157,7 +171,7 @@ media_near_duplicate_max = 20000
 # reaped, the page is marked failed, and the run continues — there is NO
 # second attempt (a page that hangs will hang again; the useful retry is a
 # targeted re-run or the Wayback fallback).
-mercury_timeout = int(os.getenv("MWI_MERCURY_TIMEOUT", "60"))
+mercury_timeout = int(_env("MWI_MERCURY_TIMEOUT", "60"))
 
 # Cut Domains
 
@@ -274,7 +288,7 @@ media_n_dominant_colors = 5
 # OpenRouter relevance gate (disabled by default)
 openrouter_enabled = os.getenv("MWI_OPENROUTER_ENABLED", "false").lower() == "true"
 openrouter_api_key = os.getenv("MWI_OPENROUTER_API_KEY", "")
-openrouter_model = os.getenv("MWI_OPENROUTER_MODEL", "deepseek/deepseek-v4-flash")
+openrouter_model = _env("MWI_OPENROUTER_MODEL", "deepseek/deepseek-v4-flash")
 # Exemples de modèles compatibles OpenRouter (mini/éco)
 # Renseignez `openrouter_model` avec l'un de ces slugs si vous activez la passerelle
 openrouter_model_examples = [
@@ -299,17 +313,17 @@ openrouter_model_examples = [
 openrouter_issue_mode = (
     os.getenv("MWI_OPENROUTER_ISSUE_MODE", "false").lower() == "true"
 )
-openrouter_timeout = int(os.getenv("MWI_OPENROUTER_TIMEOUT", "15"))
+openrouter_timeout = int(_env("MWI_OPENROUTER_TIMEOUT", "15"))
 # Bounds to control costs/latency
-openrouter_readable_min_chars = int(os.getenv("MWI_OPENROUTER_MIN_CHARS", "140"))
-openrouter_readable_max_chars = int(os.getenv("MWI_OPENROUTER_MAX_CHARS", "12000"))
+openrouter_readable_min_chars = int(_env("MWI_OPENROUTER_MIN_CHARS", "140"))
+openrouter_readable_max_chars = int(_env("MWI_OPENROUTER_MAX_CHARS", "12000"))
 # Per-run safety cap on LLM gate calls. Set to 0 (or MWI_OPENROUTER_MAX_CALLS=0)
 # for no limit — e.g. a full `land llm validate` over a large land in one run.
-openrouter_max_calls_per_run = int(os.getenv("MWI_OPENROUTER_MAX_CALLS", "500"))
+openrouter_max_calls_per_run = int(_env("MWI_OPENROUTER_MAX_CALLS", "500"))
 
 
 # SEO Rank enrichment (land seorank)
-seorank_api_base_url = os.getenv(
+seorank_api_base_url = _env(
     "MWI_SEORANK_API_BASE_URL", "https://seo-rank.my-addr.com/api2/sr+fb"
 )
 seorank_api_key = os.getenv("MWI_SEORANK_API_KEY", "")
@@ -329,10 +343,10 @@ serpapi_max_retries = (
 
 # Embedding settings (bi-encoder)
 # Provider: one of 'fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama'
-embed_provider = os.getenv("MWI_EMBED_PROVIDER", "mistral")
+embed_provider = _env("MWI_EMBED_PROVIDER", "mistral")
 
 # Common
-embed_model_name = os.getenv("MWI_EMBED_MODEL", "mistral-embed")
+embed_model_name = _env("MWI_EMBED_MODEL", "mistral-embed")
 embed_batch_size = 32
 embed_min_paragraph_chars = 150
 embed_max_paragraph_chars = 6000
@@ -365,26 +379,26 @@ embed_hf_base_url = "https://api-inference.huggingface.co/models"
 embed_hf_api_key = os.getenv("MWI_HF_API_KEY", "")
 
 # Ollama local API
-embed_ollama_base_url = os.getenv("MWI_OLLAMA_BASE_URL", "http://localhost:11434")
+embed_ollama_base_url = _env("MWI_OLLAMA_BASE_URL", "http://localhost:11434")
 
 # --- Semantic Search & NLI Settings ---
 embedding_model_name = embed_model_name
 
 # Cross-Encoder (NLI) model
-nli_model_name = os.getenv(
+nli_model_name = _env(
     "MWI_NLI_MODEL_NAME",
     "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7",
 )
 nli_batch_size = 64
 
 # Backend preference: 'auto', 'transformers', 'crossencoder', 'fallback'
-nli_backend_preference = os.getenv("MWI_NLI_BACKEND", "fallback")
+nli_backend_preference = _env("MWI_NLI_BACKEND", "fallback")
 
 # CPU threading
-nli_torch_num_threads = int(os.getenv("MWI_NLI_TORCH_THREADS", "1"))
+nli_torch_num_threads = int(_env("MWI_NLI_TORCH_THREADS", "1"))
 
 # Fallback NLI model
-nli_fallback_model_name = os.getenv(
+nli_fallback_model_name = _env(
     "MWI_NLI_FALLBACK_MODEL_NAME",
     "typeform/distilbert-base-uncased-mnli",
 )
@@ -397,12 +411,12 @@ nli_progress_every_pairs = 1000
 nli_show_throughput = True
 
 # ANN Backend Configuration (recall)
-similarity_backend = os.getenv("MWI_SIMILARITY_BACKEND", "faiss")
-similarity_top_k = int(os.getenv("MWI_SIMILARITY_TOP_K", "50"))
+similarity_backend = _env("MWI_SIMILARITY_BACKEND", "faiss")
+similarity_top_k = int(_env("MWI_SIMILARITY_TOP_K", "50"))
 
 # NLI Classification Thresholds
-nli_entailment_threshold = float(os.getenv("MWI_NLI_ENTAILMENT_THRESHOLD", "0.8"))
-nli_contradiction_threshold = float(os.getenv("MWI_NLI_CONTRADICTION_THRESHOLD", "0.8"))
+nli_entailment_threshold = float(_env("MWI_NLI_ENTAILMENT_THRESHOLD", "0.8"))
+nli_contradiction_threshold = float(_env("MWI_NLI_CONTRADICTION_THRESHOLD", "0.8"))
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -444,7 +458,7 @@ url_normalization = {
     "normalize_query_order": True,
     # sprint body-links T1 : seule regle d URL sans variable d env, ce
     # qui rendait la policy strip inatteignable sans editer ce fichier.
-    "trailing_slash": os.getenv("MWI_URL_TRAILING_SLASH", "preserve"),
+    "trailing_slash": _env("MWI_URL_TRAILING_SLASH", "preserve"),
     # Trackers par hote (suffixe, frontiere de label). Scopes parce que
     # le meme nom de parametre n a pas la meme nature partout : ?s= est
     # la requete de recherche WordPress, la depouiller collapse toutes
@@ -467,11 +481,11 @@ url_normalization = {
 # Configuration for `python mywi.py search …` — a multi-provider URL
 # collector independent from the historical `land urlist` SerpAPI path.
 # Every value can be overridden by an environment variable of the same
-# name (or via a .env file at the project root).
+# name.
 
 # Self-hosted SearXNG instance — primary, free provider. The default
 # matches the docker-compose published in `docker/searxng/`.
-SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8888")
+SEARXNG_BASE_URL = _env("SEARXNG_BASE_URL", "http://localhost:8888")
 
 # Commercial providers — keep these as None unless you have credentials.
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY")
@@ -487,7 +501,7 @@ TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 # Default orchestration strategy:
 #   - "fallback" preserves quotas (try providers in order, stop at first hit).
 #   - "parallel" triangulates (query everyone in parallel and merge results).
-SEARCH_DEFAULT_STRATEGY = os.getenv("SEARCH_DEFAULT_STRATEGY", "fallback")
+SEARCH_DEFAULT_STRATEGY = _env("SEARCH_DEFAULT_STRATEGY", "fallback")
 
 # Per-provider HTTP timeout in seconds.
-SEARCH_PROVIDER_TIMEOUT = int(os.getenv("SEARCH_PROVIDER_TIMEOUT", "30"))
+SEARCH_PROVIDER_TIMEOUT = int(_env("SEARCH_PROVIDER_TIMEOUT", "30"))

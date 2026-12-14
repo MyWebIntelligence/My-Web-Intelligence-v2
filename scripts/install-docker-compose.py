@@ -588,7 +588,10 @@ def update_settings_data_location(container_path: str = '/app/data'):
 
     target_line = 'data_location = os.getenv("MYWI_DATA_DIR", "data")'
 
-    if target_line in content:
+    # Already deferring: the template form (`_env`, which also treats an
+    # empty variable as unset) or the older `os.getenv` form.
+    if re.search(r'^data_location\s*=\s*(?:_env|os\.getenv)\(\s*["\']MYWI_DATA_DIR["\']',
+                 content, re.MULTILINE):
         return
 
     pattern = re.compile(r'^data_location\s*=.*$', re.MULTILINE)

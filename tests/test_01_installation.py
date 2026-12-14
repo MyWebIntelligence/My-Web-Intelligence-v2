@@ -218,6 +218,139 @@ class TestInstallWizardSerialization:
         assert generated.user_agent == "test-agent"
 
 
+class TestSettingsTemplateEnvironment:
+    """In the template, a variable defined but empty is unset.
+
+    docker-compose.yml relays its settings as `${VAR:-}`, so a variable
+    missing from `.env` reaches the container defined and empty. The
+    template read it with `int(os.getenv(name, default))`: `int('')` raised
+    at import, and a string read returned `''` in place of its default.
+
+    The template is loaded by its path under another module name: `settings`
+    is never imported here, and the local `settings.py` plays no part.
+    """
+
+    # (variable, attribute, default written in the template)
+    NUMERIC = (
+        ("MWI_MERCURY_TIMEOUT", "mercury_timeout", 60),
+        ("MWI_OPENROUTER_TIMEOUT", "openrouter_timeout", 15),
+        ("MWI_OPENROUTER_MIN_CHARS", "openrouter_readable_min_chars", 140),
+        ("MWI_OPENROUTER_MAX_CHARS", "openrouter_readable_max_chars", 12000),
+        ("MWI_OPENROUTER_MAX_CALLS", "openrouter_max_calls_per_run", 500),
+        ("MWI_NLI_TORCH_THREADS", "nli_torch_num_threads", 1),
+        ("MWI_SIMILARITY_TOP_K", "similarity_top_k", 50),
+        ("MWI_NLI_ENTAILMENT_THRESHOLD", "nli_entailment_threshold", 0.8),
+        ("MWI_NLI_CONTRADICTION_THRESHOLD", "nli_contradiction_threshold", 0.8),
+        ("SEARCH_PROVIDER_TIMEOUT", "SEARCH_PROVIDER_TIMEOUT", 30),
+    )
+
+    # (variable, attribute, key in a dict attribute or None): the string
+    # reads whose default is not empty.
+    STRINGS = (
+        ("MYWI_DATA_DIR", "data_location", None),
+        ("MWI_OPENROUTER_MODEL", "openrouter_model", None),
+        ("MWI_SEORANK_API_BASE_URL", "seorank_api_base_url", None),
+        ("MWI_EMBED_PROVIDER", "embed_provider", None),
+        ("MWI_EMBED_MODEL", "embed_model_name", None),
+        ("MWI_OLLAMA_BASE_URL", "embed_ollama_base_url", None),
+        ("MWI_NLI_MODEL_NAME", "nli_model_name", None),
+        ("MWI_NLI_BACKEND", "nli_backend_preference", None),
+        ("MWI_NLI_FALLBACK_MODEL_NAME", "nli_fallback_model_name", None),
+        ("MWI_SIMILARITY_BACKEND", "similarity_backend", None),
+        ("MWI_URL_TRAILING_SLASH", "url_normalization", "trailing_slash"),
+        ("SEARXNG_BASE_URL", "SEARXNG_BASE_URL", None),
+        ("SEARCH_DEFAULT_STRATEGY", "SEARCH_DEFAULT_STRATEGY", None),
+    )
+
+    @staticmethod
+    def _load_template():
+        import importlib.util
+        from pathlib import Path
+        path = Path(__file__).resolve().parents[1] / "settings-example.py"
+        spec = importlib.util.spec_from_file_location("settings_template", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def _strings(self, module):
+        values = {}
+        for variable, attribute, key in self.STRINGS:
+            value = getattr(module, attribute)
+            values[variable] = value if key is None else value[key]
+        return values
+
+    def test_empty_numeric_variables_fall_back_to_defaults(self, monkeypatch):
+        for variable, _, _ in self.NUMERIC:
+            monkeypatch.setenv(variable, "")
+
+        template = self._load_template()
+
+        assert {a: getattr(template, a) for _, a, _ in self.NUMERIC} == {
+            a: default for _, a, default in self.NUMERIC}
+
+    def test_empty_string_variables_fall_back_to_defaults(self, monkeypatch):
+        """The same cause reaches the string reads whose default is not empty."""
+        for variable, _, _ in self.STRINGS:
+            monkeypatch.delenv(variable, raising=False)
+        defaults = self._strings(self._load_template())
+        assert all(isinstance(v, str) and v for v in defaults.values()), defaults
+
+        for variable, _, _ in self.STRINGS:
+            monkeypatch.setenv(variable, "")
+
+        assert self._strings(self._load_template()) == defaults
+
+    def test_malformed_number_still_raises(self, monkeypatch):
+        """No silent fallback: a wrong value is not replaced by the default."""
+        monkeypatch.setenv("MWI_OPENROUTER_TIMEOUT", "abc")
+
+        with pytest.raises(ValueError):
+            self._load_template()
+
+
+class TestDockerWizardDataLocation:
+    """The Docker wizard leaves the `_env` read of the template as it is.
+
+    `update_settings_data_location` rewrote every `data_location` line that
+    was not the `os.getenv` form, the `_env` read of the template included.
+    """
+
+    @staticmethod
+    def _wizard(tmp_path, monkeypatch, settings_text):
+        import importlib.util
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        (tmp_path / "settings.py").write_text(settings_text, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.syspath_prepend(str(root / "scripts"))
+        spec = importlib.util.spec_from_file_location(
+            "install_docker_compose", root / "scripts" / "install-docker-compose.py")
+        wizard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wizard)
+        return wizard
+
+    def test_template_read_is_kept(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        template = (root / "settings-example.py").read_text(encoding="utf-8")
+        wizard = self._wizard(tmp_path, monkeypatch, template)
+
+        wizard.update_settings_data_location("/app/data")
+
+        assert (tmp_path / "settings.py").read_text(encoding="utf-8") == template
+
+    def test_literal_path_is_rewritten(self, tmp_path, monkeypatch):
+        """Guard, green before and after: a typed path still defers to the variable."""
+        wizard = self._wizard(tmp_path, monkeypatch,
+                              "import os\ndata_location = '/home/me/mwi-data'\n")
+
+        wizard.update_settings_data_location("/app/data")
+
+        text = (tmp_path / "settings.py").read_text(encoding="utf-8")
+        assert "/home/me/mwi-data" not in text
+        assert 'data_location = os.getenv("MYWI_DATA_DIR", "data")' in text
+
+
 class TestRequirementsMlMirrorsTheExtra:
     """R03 (e) - CONTRACT: requirements-ml.txt is hand-maintained.
 

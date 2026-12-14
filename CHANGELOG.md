@@ -115,6 +115,35 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
 
+### Fixed — an empty environment variable no longer breaks the settings template
+
+- **The defect.** `docker-compose.yml` relays the settings as `${VAR:-}`:
+  a variable missing from `.env` reaches the container defined and empty.
+  `settings-example.py` converted ten of them with `int()` or `float()`
+  (`MWI_MERCURY_TIMEOUT`, `MWI_OPENROUTER_TIMEOUT`,
+  `MWI_OPENROUTER_MIN_CHARS`, `MWI_OPENROUTER_MAX_CHARS`,
+  `MWI_OPENROUTER_MAX_CALLS`, `MWI_NLI_TORCH_THREADS`,
+  `MWI_SIMILARITY_TOP_K`, `MWI_NLI_ENTAILMENT_THRESHOLD`,
+  `MWI_NLI_CONTRADICTION_THRESHOLD`, `SEARCH_PROVIDER_TIMEOUT`): an empty
+  one raised `ValueError` when `settings` was imported, and no command
+  ran. Thirteen string reads whose default is not empty returned the empty
+  string in place of the default, without an error.
+- **The fix.** A private helper, `_env(name, default)`, returns the default
+  when the variable is unset or empty, and the twenty-three reads go
+  through it. A value that is set but malformed
+  (`MWI_OPENROUTER_TIMEOUT=abc`) still raises. Booleans and the keys whose
+  default is empty are read as before. The comment of the search router
+  section no longer mentions a `.env` file at the project root: the engine
+  reads none (Docker Compose reads one for its own substitutions). The
+  Docker wizard (`scripts/install-docker-compose.py`) no longer turns that
+  read of `data_location` back into `os.getenv`.
+- **What it does not reach.** A `settings.py` copied from an earlier
+  template keeps its old reads: copy the template again, or make the same
+  change by hand.
+- Tests: `tests/test_01_installation.py::TestSettingsTemplateEnvironment`,
+  three tests on the template loaded by its path, `settings` not imported,
+  and `TestDockerWizardDataLocation`, two tests.
+
 ### Added — `--force` on `land delete` and `land reanalyze --suppress`
 
 - **The need.** Both commands asked for a `Y` on stdin and `embedding reset`
