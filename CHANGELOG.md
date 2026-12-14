@@ -48,9 +48,10 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   cannot read the file, and
   `[schema] Error: unable to locate migration manager module` for every
   command subject to the check when `migrations/migrate.py` is missing.
-- **`land crawl`, `land consolidate` and `land normalize` exit `1` when a
-  write met a lock.** A write that another writer blocked past the 5 s delay
-  was counted as one more error and the command still exited `0`. The
+- **`land crawl`, `land readable`, `land consolidate` and `land normalize`
+  exit `1` when a write met a lock.** A write that another writer blocked
+  past the 5 s delay was counted as one more error and the command still
+  exited `0`. The
   command now prints `Lock errors (database is locked): N` after its summary
   and exits `1`. The summary lines are unchanged and the rest of the land is
   processed as before. Symptom: a job reported as failed while another
@@ -62,6 +63,33 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   writes those rows back from the readable text. A lock met while the
   dynamic media of a page are extracted leaves the page with its text,
   without those media.
+- **The exit code says whether the work was done.** `land export` without
+  a record and `tag export` without a row exit `1`, the file being written
+  all the same. `land crawl`, `land readable`, `land consolidate`,
+  `db fix_archive_domains`, `land normalize` and `land addurl` exit `1`
+  when every unit they attempted failed; a partial failure still exits
+  `0` with its count. `land list` without `--name` on a database without
+  land exits `0`. An unknown object or verb, a missing sub-verb and a
+  required argument absent exit `2`, the code of argparse, on one line of
+  stderr without a traceback; they exited `1` on a traceback. A prompt
+  that reads a closed stdin prints `Aborted (no input)` and exits `1`, and
+  a second `land create` of the same name prints
+  `Land "<name>" already exists` and exits `1`, where both ended on a
+  traceback. Symptom: a chain that went on after an empty export or a
+  crawl without a single page now stops there, and a pilot that retries a
+  code `1` gets a `2` for an argument it built wrong. The table of the
+  three codes is in the general notes of `README.md` and `README_fr.md`.
+- **The three `pseudolinks*` exports write a `.csv` file**, and the
+  success line of `land export` prints the path written: the file, or for
+  `nodelinkcsv` and `corpus` the base followed by `_*.csv` or `_*.zip`.
+  Symptom: a script that looked for a `pseudolinks*` file without
+  extension, or opened the path of the success line, finds another name.
+- **`tag export` prints the line of `land export`**,
+  `Successfully exported <n> records to <path>`, followed by
+  `Tagged content: <k> exported, <l> left out by --minrel=<m>`. It printed
+  `Successfully exported <path>`, without a count, whatever it wrote.
+  Symptom: a script that read the path from the old line reads it after
+  `records to`.
 
 ### Fixed — progress reaches a pipe, one wording for a missing land, no second lock delay
 
