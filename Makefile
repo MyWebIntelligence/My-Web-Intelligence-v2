@@ -1,4 +1,4 @@
-.PHONY: help test test-basic test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock bench-cache bench-links bench-determinism
+.PHONY: help test test-basic test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock bench-cache bench-links bench-determinism image image-check
 
 # Default target
 .DEFAULT_GOAL := help
@@ -23,6 +23,41 @@ install-ml: ## Install with optional ML extras (FAISS + transformers/torch)
 lock: ## Re-resolve and refresh uv.lock, then regenerate requirements.txt
 	uv lock
 	uv export --no-hashes --no-default-groups --no-emit-project --no-annotate -o requirements.txt
+
+# Container image (needs Docker). Each value can be set on the command line:
+#   make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright
+#   make image-check MWI_IMAGE=mwi:playwright
+MWI_IMAGE ?= mwi:latest
+WITH_ML ?= 0
+WITH_PLAYWRIGHT_BROWSERS ?= 0
+MYWI_UID ?= 10001
+
+image: ## Build the container image (Docker; MWI_IMAGE, WITH_ML, WITH_PLAYWRIGHT_BROWSERS, MYWI_UID)
+	docker build --build-arg "WITH_ML=$(WITH_ML)" --build-arg "WITH_PLAYWRIGHT_BROWSERS=$(WITH_PLAYWRIGHT_BROWSERS)" --build-arg "MYWI_UID=$(MYWI_UID)" -t "$(MWI_IMAGE)" .
+
+# Five checks on the built image, stopping at the first failure:
+# 1. the account is MYWI_UID, not root;
+# 2. /app holds exactly the entries readmitted by .dockerignore, plus
+#    settings.py, .venv and data made at build: nothing of the host;
+# 3. settings.py is the template;
+# 4. `import settings` passes;
+# 5. `search check` (which opens no database) exits 0 without the NLTK
+#    fallback warning. Run without network: the tokenizers must come
+#    from the image, not from a download at run time.
+image-check: ## Check the built image: uid, content of /app, settings, CLI (Docker)
+	@uid=$$(docker run --rm "$(MWI_IMAGE)" id -u); \
+	test "$$uid" = "$(MYWI_UID)" || { echo "image-check: uid is '$$uid', expected $(MYWI_UID)"; exit 1; }
+	@expected=$$({ grep '^!' .dockerignore | cut -c2-; printf '%s\n' settings.py .venv data; } | LC_ALL=C sort | tr '\n' ' '); \
+	found=$$(docker run --rm "$(MWI_IMAGE)" ls -A /app | LC_ALL=C sort | tr '\n' ' '); \
+	test "$$found" = "$$expected" || { echo "image-check: /app holds [$$found], expected [$$expected]"; exit 1; }
+	@docker run --rm "$(MWI_IMAGE)" python -c "import filecmp, sys; sys.exit(not filecmp.cmp('settings-example.py', 'settings.py', shallow=False))" \
+	|| { echo "image-check: settings.py differs from settings-example.py"; exit 1; }
+	@docker run --rm "$(MWI_IMAGE)" python -c "import settings" \
+	|| { echo "image-check: import settings failed"; exit 1; }
+	@out=$$(docker run --rm --network none "$(MWI_IMAGE)" python mywi.py search check 2>&1) \
+	|| { printf '%s\n' "$$out"; echo "image-check: search check failed"; exit 1; }; \
+	if printf '%s\n' "$$out" | grep -q "NLTK"; then printf '%s\n' "$$out"; echo "image-check: NLTK data not found in the image"; exit 1; fi
+	@echo "image-check: OK"
 
 lint: ## BLOCKING in CI: the bug-class subset of flake8 (syntax, undefined names)
 	@echo "Linting (bug class only: E9,F63,F7,F82)..."

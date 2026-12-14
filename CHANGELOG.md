@@ -141,6 +141,28 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
 
+### Added — `make image` and `make image-check`
+
+- **The need.** The Makefile had no image target, and nothing checked a
+  built image: what entered it, the account it runs as and its settings
+  were only read in the Dockerfile.
+- **The targets.** `make image` builds `MWI_IMAGE` (default `mwi:latest`,
+  the name the compose uses) with the build arguments `WITH_ML`,
+  `WITH_PLAYWRIGHT_BROWSERS` and `MYWI_UID`, each settable on the command
+  line; by default it runs
+  `docker build --build-arg "WITH_ML=0" --build-arg "WITH_PLAYWRIGHT_BROWSERS=0" --build-arg "MYWI_UID=10001" -t "mwi:latest" .`.
+  `make image-check` runs five checks on the image and stops at the first
+  failure: the account is `MYWI_UID`; `/app` holds exactly the entries
+  that `.dockerignore` readmits, plus `settings.py`, `.venv` and `data`;
+  `settings.py` is the template; `import settings` passes;
+  `python mywi.py search check`, run without network, exits `0` without
+  the NLTK fallback warning. Its last line is `image-check: OK`. Both
+  targets need Docker: they are not part of `make test` and add no pytest
+  marker.
+- Tests: `tests/test_60_packaging.py::TestMakefile::test_image_targets_are_defined`,
+  for both targets (defined, listed in `.PHONY`, described for
+  `make help`).
+
 ### Fixed — the compose relays the search settings and the uid of the image
 
 - **Before.** `.env.example` offered seven variables of the search router

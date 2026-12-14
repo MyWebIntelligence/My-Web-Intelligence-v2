@@ -9,6 +9,8 @@ import re
 import shlex
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = REPO_ROOT / 'Dockerfile'
 COMPOSE = REPO_ROOT / 'docker-compose.yml'
@@ -318,3 +320,24 @@ class TestSearxngCompose:
         ports = _yaml_lists(self.COMPOSE).get('services.searxng.ports', [])
         assert ports, 'no published port'
         assert all(p.startswith('127.0.0.1:') for p in ports), ports
+
+
+class TestMakefile:
+    """The image has a build target and a check target.
+
+    `make image-check` is the opt-in test on a real image: it needs Docker,
+    so no pytest marker and no change to the selection of `make test`.
+    """
+
+    MAKEFILE = REPO_ROOT / 'Makefile'
+
+    @pytest.mark.parametrize('target', ['image', 'image-check'])
+    def test_image_targets_are_defined(self, target):
+        text = self.MAKEFILE.read_text(encoding='utf-8')
+        assert re.search(r'^%s:' % re.escape(target), text, re.MULTILINE), (
+            'no `%s` target' % target)
+        phony = re.search(r'^\.PHONY:(.*)$', text, re.MULTILINE)
+        assert phony and target in phony.group(1).split(), '%s is not in .PHONY' % target
+        # `make help` lists the targets that carry a `## ` description.
+        assert re.search(r'^%s:.*?## \S' % re.escape(target), text, re.MULTILINE), (
+            '%s has no `## ` description for `make help`' % target)
