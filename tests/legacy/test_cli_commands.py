@@ -981,6 +981,10 @@ def test_core_export_land_and_tags(monkeypatch, fresh_db):
             captured["written"] = export_type
             return 1
 
+        @staticmethod
+        def written_path(export_type, base):
+            return base
+
         def export_tags(self, filename):
             captured["tags"] += 1
             return 1

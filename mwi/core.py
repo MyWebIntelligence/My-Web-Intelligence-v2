@@ -3381,13 +3381,17 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
         the same.
 
     Notes:
-        - Output filename includes land name, export type, and timestamp.
+        - Output filename includes land name, export type, and timestamp,
+          then the extension of `Export.extension`.
         - Files are saved to settings.data_location directory.
         - Supports formats: pagecsv, fullpagecsv, nodecsv, pagegexf, nodegexf,
           mediacsv, corpus, pseudolinks, pseudolinkspage, pseudolinksdomain,
           nodelinkcsv, nodesjson (domain force-graph JSON), pagesjson (page
           force-graph JSON), htmldump.
-        - Prints success message with record count or error message.
+        - Prints `Successfully exported <n> records to <path>`, the path
+          written (`Export.written_path`: for nodelinkcsv and corpus, the
+          base followed by the pattern of their files), or the line of an
+          export without a record.
         - See Export class for format-specific details.
     """
     date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
@@ -3398,7 +3402,8 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
                     method=method, resolve_twins=resolve_twins)
     count = export.write(export_type, filename)
     if count > 0:
-        print("Successfully exported %s records to %s" % (count, filename))
+        print("Successfully exported %s records to %s"
+              % (count, Export.written_path(export_type, filename)))
     else:
         print("No records to export, check crawling state or lower minimum relevance threshold")
     return count

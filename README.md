@@ -997,6 +997,15 @@ crawling state or lower minimum relevance threshold` and exits `1`. The
 file is written all the same: empty, or holding its header, or
 `{"nodes": [], "links": []}` for the two JSON graphs.
 
+The file is written in the data folder as
+`export_land_<land>_<type>_<timestamp>` followed by the extension of its
+type: `.csv` for the CSV types, the three `pseudolinks*` types included,
+`.gexf`, `.json`, and `.zip` for `corpus` and `htmldump`. The success line,
+`Successfully exported <n> records to <path>`, prints the path written.
+`nodelinkcsv` and `corpus` write several files from that base,
+`<base>_<part>.csv` and `<base>_<nnnnn>.zip`: their line prints the base
+followed by the pattern of these names, `<base>_*.csv` or `<base>_*.zip`.
+
 **EXPORT_TYPE values:**
 - `pagecsv`: CSV of pages
 - `pagegexf`: GEXF graph of pages — **inter-domain edges only**. An edge between two pages of the same site is dropped, while `nodelinkcsv` (`*_pageslinks.csv`) and `pagesjson` keep it. Deliberate (a Gephi page map is usually read for inter-site circulation), but it means the GEXF and the CSV of the same land do not carry the same edge count: use `nodelinkcsv` or `pagesjson` for the complete page graph.

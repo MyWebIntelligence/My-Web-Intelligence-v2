@@ -135,6 +135,36 @@ class Export:
         quoted = ', '.join("'{}'".format(k) for k in kinds)
         return "(link.kind IS NULL OR link.kind IN ({}))".format(quoted)
 
+    # The types whose writer derives several files from the base name:
+    # `<base>_<part>.csv` for nodelinkcsv, `<base>_<nnnnn>.zip` for corpus.
+    MULTI_FILE_TYPES = ('nodelinkcsv', 'corpus')
+
+    @staticmethod
+    def extension(export_type: str) -> str:
+        """The extension that `write` appends to the base name of an export.
+
+        `.csv` for the CSV types, the three `pseudolinks*` included, `.gexf`,
+        `.json` for the two force-graph types (nodesjson, pagesjson), `.zip`
+        for corpus and htmldump; '' for a type outside these.
+        """
+        if export_type.endswith('csv') or export_type.startswith('pseudolinks'):
+            return '.csv'
+        if export_type.endswith('gexf'):
+            return '.gexf'
+        if export_type.endswith('corpus') or export_type == 'htmldump':
+            return '.zip'
+        if export_type.endswith('json'):
+            return '.json'
+        return ''
+
+    @classmethod
+    def written_path(cls, export_type: str, base: str) -> str:
+        """The path that `write(export_type, base)` writes; for the types of
+        MULTI_FILE_TYPES, the base followed by the pattern of their parts."""
+        if export_type in cls.MULTI_FILE_TYPES:
+            return base + '_*' + cls.extension(export_type)
+        return base + cls.extension(export_type)
+
     def write(self, export_type: str, filename):
         """Proxy method that dispatches to appropriate format-specific writer.
 
@@ -146,21 +176,11 @@ class Export:
             int: Number of records/items written to the output file.
 
         Notes:
-            Automatically appends appropriate file extensions (.csv, .gexf, or .zip).
-            Dynamically calls the corresponding write_{export_type} method.
+            Appends the extension given by `extension` and calls the
+            corresponding write_{export_type} method.
         """
         call_write = getattr(self, 'write_' + export_type)
-        if export_type.endswith('csv'):
-            filename += '.csv'
-        elif export_type.endswith('gexf'):
-            filename += '.gexf'
-        elif export_type.endswith('corpus'):
-            filename += '.zip'
-        elif export_type.endswith('json'):        # nodesjson + pagesjson (force-graph)
-            filename += '.json'
-        elif export_type == 'htmldump':
-            filename += '.zip'
-        return call_write(filename)
+        return call_write(filename + self.extension(export_type))
 
     def get_sql_cursor(self, sql, column_map):
         """Build and execute SQL query with column mapping.
@@ -555,8 +575,9 @@ class Export:
             files (*fullhtml.csv) INSTEAD — the flag switches which network
             is exported, it is not additive. Export twice to get both.
         """
-        # Remove the .csv extension added automatically to create our own names
-        base = filename.replace('.csv', '')
+        # Remove the .csv extension added by `write` to create our own names;
+        # only at the end, a folder of the path may contain ".csv".
+        base = filename.removesuffix('.csv')
 
         total = 0
         # --fullhtml is a SWITCH between the two networks, not an add-on: with
@@ -1929,7 +1950,9 @@ class Export:
         """Write text corpus as multiple ZIP archives with batching.
 
         Args:
-            filename: Base path for output ZIP files (without .zip extension).
+            filename: Path given by `write`, ending in `.zip`; the suffix is
+                stripped at the end of the name to give the base of the
+                archives.
 
         Returns:
             int: Total number of expressions exported across all batches.
@@ -1969,8 +1992,9 @@ class Export:
         batch_count = 0
         current_batch = 0
 
-        # Enlever l'extension .zip du nom de fichier de base
-        base_filename = filename.replace('.zip', '')
+        # Enlever l'extension .zip du nom de fichier de base, en fin de chaîne
+        # seulement : un dossier du chemin peut contenir ".zip".
+        base_filename = filename.removesuffix('.zip')
 
         arch: Optional[ZipFile] = None
 

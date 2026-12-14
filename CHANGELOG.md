@@ -65,6 +65,26 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   carries tagged excerpts. A lock met while the dynamic media of a page are
   extracted leaves the page with its text, without those media.
 
+### Changed — export files are named by their type, the success line prints the path written
+
+- **The defect.** The three `pseudolinks*` exports wrote a CSV without
+  extension. `nodelinkcsv` and `corpus` removed `.csv` or `.zip` wherever
+  it appeared in the path, so a data folder named `out.csv.d` became
+  `out.d` and the export ended on `FileNotFoundError`. The success line
+  printed the base name, a path that does not exist.
+- **The fix.** `Export.extension` gives the extension of every type in one
+  place, read by `Export.write`; `pseudolinks`, `pseudolinkspage` and
+  `pseudolinksdomain` get `.csv`. `nodelinkcsv` and `corpus` strip the
+  suffix at the end of the name only. `Export.written_path` gives the path
+  that the success line of `land export` prints: the file written, or for
+  `nodelinkcsv` and `corpus` the base followed by the pattern of their
+  files, `<base>_*.csv` and `<base>_*.zip`. Timestamp and base name do not
+  change. Symptom: a script that looked for a `pseudolinks*` file without
+  extension no longer finds it.
+- Tests: `tests/test_04_export.py::TestExportFileNames`. The double of
+  `Export` in `tests/legacy/test_cli_commands.py::test_core_export_land_and_tags`
+  gains `written_path`.
+
 ### Changed — usage errors exit `2` without a traceback, a closed stdin is a refusal
 
 - **The defect.** An unknown object or verb, a missing sub-verb and a

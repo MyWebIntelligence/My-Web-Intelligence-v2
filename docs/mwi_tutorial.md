@@ -1306,9 +1306,11 @@ fichiers sont écrits dans `settings.data_location` avec le motif
 
 > ⚠️ **Trois pièges d'export** : (1) le filtre de pertinence par défaut est `--minrel=1` — les
 > pages à pertinence 0 sont silencieusement exclues ; passez `--minrel=0` pour tout exporter.
-> (2) Les exports `pseudolinks*` produisent un fichier au contenu CSV **sans extension** — c'est
-> le comportement actuel, le chemin exact est affiché par la commande. (3) Tout export de graphe
-> (`nodelinkcsv`, `pagegexf`, `nodegexf`, `nodesjson`, `pagesjson`) est filtré par
+> (2) Les exports `pseudolinks*` portent l'extension `.csv`, qu'ils n'avaient pas avant cette
+> version : un script qui cherche l'ancien nom, sans extension, ne le trouve plus. La ligne de
+> succès affiche le chemin écrit ; pour `nodelinkcsv` et `corpus`, qui écrivent plusieurs
+> fichiers, la base suivie du motif de leurs noms (`<base>_*.csv`, `<base>_*.zip`). (3) Tout
+> export de graphe (`nodelinkcsv`, `pagegexf`, `nodegexf`, `nodesjson`, `pagesjson`) est filtré par
 > `--link-profile`, dont le défaut est `editorial` (= zones `body` + `ref`) ; `editorial+reco`
 > ajoute les blocs de recommandation, `all` n'exclut rien. Les fichiers `*fullhtml.csv` ne sont
 > **jamais** filtrés par un profil : ce sont les comparateurs page entière.

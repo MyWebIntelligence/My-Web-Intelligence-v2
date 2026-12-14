@@ -1012,6 +1012,15 @@ check crawling state or lower minimum relevance threshold` et sort en `1`.
 Le fichier est écrit quand même : vide, ou réduit à son en-tête, ou
 `{"nodes": [], "links": []}` pour les deux graphes JSON.
 
+Le fichier est écrit dans le dossier de données sous le nom
+`export_land_<land>_<type>_<horodatage>` suivi de l'extension de son type :
+`.csv` pour les types CSV, les trois types `pseudolinks*` compris, `.gexf`,
+`.json`, et `.zip` pour `corpus` et `htmldump`. La ligne de succès,
+`Successfully exported <n> records to <chemin>`, affiche le chemin écrit.
+`nodelinkcsv` et `corpus` écrivent plusieurs fichiers à partir de cette
+base, `<base>_<partie>.csv` et `<base>_<nnnnn>.zip` : leur ligne affiche la
+base suivie du motif de ces noms, `<base>_*.csv` ou `<base>_*.zip`.
+
 **Valeurs d'EXPORT_TYPE :**
 - `pagecsv` : CSV des pages
 - `pagegexf` : graphe GEXF des pages — **arêtes inter-domaines uniquement**. Une arête entre deux pages du même site est écartée, alors que `nodelinkcsv` (`*_pageslinks.csv`) et `pagesjson` la conservent. C'est délibéré (une carte de pages dans Gephi se lit en général pour la circulation entre sites), mais cela signifie que le GEXF et le CSV d'un même land ne portent pas le même nombre d'arêtes : utilisez `nodelinkcsv` ou `pagesjson` pour le graphe de pages complet.

@@ -823,3 +823,58 @@ class TestPagegexfExcludesIntraDomainEdges:
         edges = {(e.get("source"), e.get("target"))
                  for e in tree.iter() if e.tag.endswith("edge")}
         assert (str(src.id), str(dst.id)) not in edges
+
+
+class TestExportFileNames:
+    """Nom des fichiers d'export et chemin imprimé par la ligne de succès."""
+
+    @staticmethod
+    def _export(populated, export_type):
+        return populated["controller"].LandController.export(populated["core"].Namespace(
+            name=populated["name"], type=export_type, minrel=0))
+
+    @staticmethod
+    def _printed_path(out):
+        return out.split(" records to ")[1].splitlines()[0]
+
+    @pytest.mark.parametrize("export_type",
+                             ["pseudolinks", "pseudolinkspage", "pseudolinksdomain"])
+    def test_pseudolinks_file_has_the_csv_extension(self, populated_land, export_type):
+        """Les trois exports pseudolinks écrivent un CSV : le fichier porte
+        l'extension `.csv`, comme le stub de MyWebAPI l'écrit déjà."""
+        self._export(populated_land, export_type)
+
+        files = glob.glob(os.path.join(str(populated_land["data_dir"]), "export_land_%s_%s_*"
+                                       % (populated_land["name"], export_type)))
+        assert len(files) == 1, files
+        assert files[0].endswith(".csv"), files[0]
+
+    @pytest.mark.parametrize("export_type, folder, extension, parts", [
+        ("nodelinkcsv", "out.csv.d", ".csv", 4),
+        ("corpus", "out.zip.d", ".zip", 1),
+    ])
+    def test_suffix_is_stripped_at_the_end_only(self, populated_land, tmp_path, monkeypatch,
+                                                capsys, export_type, folder, extension,
+                                                parts):
+        """Un dossier de données dont le nom contient l'extension ne perd pas
+        ce morceau de son nom ; la ligne de succès imprime la base suivie du
+        motif des fichiers écrits."""
+        data_dir = tmp_path / folder
+        data_dir.mkdir()
+        monkeypatch.setattr(populated_land["core"].settings, "data_location", str(data_dir))
+
+        assert self._export(populated_land, export_type) == 1
+
+        printed = self._printed_path(capsys.readouterr().out)
+        assert printed.startswith(str(data_dir) + os.sep), printed
+        assert printed.endswith("_*" + extension), printed
+        assert len(glob.glob(printed)) == parts, sorted(os.listdir(data_dir))
+
+    def test_success_line_prints_the_written_path(self, populated_land, capsys):
+        """La ligne de succès imprime le chemin du fichier écrit, extension
+        comprise."""
+        assert self._export(populated_land, "pagecsv") == 1
+
+        printed = self._printed_path(capsys.readouterr().out)
+        assert os.path.isfile(printed), printed
+        assert printed.endswith(".csv"), printed
