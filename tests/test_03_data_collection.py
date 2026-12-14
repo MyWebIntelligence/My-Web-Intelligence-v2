@@ -500,7 +500,7 @@ class TestLandConsolidate:
         )
 
         # Mock consolidate
-        async def mock_consolidate(land_obj, limit, depth, minrel, llm_revalidate=False, issue_mode=None):
+        async def mock_consolidate(land_obj, limit, depth, minrel, llm_revalidate=False, issue_mode=None, **kwargs):
             # Simulate relevance recalculation
             core.land_relevance(land_obj)
             return (1, 0)

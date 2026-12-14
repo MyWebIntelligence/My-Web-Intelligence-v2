@@ -3,6 +3,7 @@ Core functions
 """
 import os
 import asyncio
+import contextvars
 import json
 import re
 import signal
@@ -49,6 +50,30 @@ from mwi.serpapi_router import SearchError, SearchRequest, run_search as _run_se
 
 # Legacy alias preserved so `except core.SerpApiError` keeps working.
 SerpApiError = SearchError
+
+# A lock sink receives the exceptions `model.is_lock_error` recognises.
+_LockSink = Optional[Callable[[BaseException], None]]
+
+# The sink of the crawl in progress. `crawl_land` binds its `lock_sink`
+# argument here for the length of the call, so that a helper which catches
+# every exception several frames below (the media rows of the content
+# extraction, the dynamic media) can still report a lock. A context variable
+# rather than one more keyword on the worker: `crawl_land` calls it with a
+# fixed set of keywords that its doubles mirror, and the tasks spawned by
+# `gather` inherit the binding. Outside a crawl the value is None.
+_CRAWL_LOCK_SINK: contextvars.ContextVar[_LockSink] = contextvars.ContextVar(
+    'mwi_crawl_lock_sink', default=None)
+
+
+def _note_lock_error(exc: BaseException, lock_sink: _LockSink) -> None:
+    """Hand ``exc`` to ``lock_sink`` when it is a lock failure.
+
+    Called wherever a crawl or a consolidation counts or swallows an
+    exception. Anything that is not a lock failure is left alone: it stays
+    the page or extraction error it already was.
+    """
+    if lock_sink is not None and model.is_lock_error(exc):
+        lock_sink(exc)
 
 
 def _maybe_truncate_html(raw_html: str) -> str:
@@ -317,6 +342,8 @@ async def extract_dynamic_medias(url: str, expression: model.Expression) -> list
         return [media['url'] for media in dynamic_medias]
 
     except Exception as e:
+        # A lock on the media rows above is reported before it is swallowed.
+        _note_lock_error(e, _CRAWL_LOCK_SINK.get())
         print(f"Error during dynamic media extraction for {url}: {e}")
         return []
 
@@ -1561,7 +1588,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
                      depth: Optional[int] = None,
                      store_html: bool = False,
                      retry_status: Optional[list] = None,
-                     issue_mode: Optional[bool] = None) -> tuple:
+                     issue_mode: Optional[bool] = None,
+                     lock_sink: _LockSink = None) -> tuple:
     """Asynchronously crawl all expressions in a land.
 
     This function orchestrates the crawling process for a land, processing
@@ -1577,6 +1605,12 @@ async def crawl_land(land: model.Land, limit: int = 0,
             selects expressions whose http_status matches any code in the list,
             ignoring fetched_at. Takes precedence over http. Useful to backfill
             the cascade fallback (sprint-403 Sprint 5) on previously crawled URLs.
+        lock_sink: Optional callable handed every lock failure of the crawl
+            (``model.is_lock_error``): the ones already counted as errors and
+            the ones a helper swallowed while writing media rows. A sink, like
+            ``mapping_sink`` of ``normalize_land``: the returned counts do
+            not change, a lock error stays in ``total_errors`` when it was
+            there.
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -1611,6 +1645,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
         return (model.Expression.land == land,
                 model.Expression.http_status == http)
 
+    lock_token = _CRAWL_LOCK_SINK.set(lock_sink)
     try:
         # If depth is specified, only process that depth
         if depth is not None:
@@ -1690,6 +1725,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
                     for expr, res in zip(current_batch_expressions, results):
                         if isinstance(res, Exception):
                             print(f"Error crawling #{expr.id} ({expr.url}): {res}")
+                            _note_lock_error(res, lock_sink)
                         elif res:
                             processed_in_batch += 1
                     total_processed += processed_in_batch
@@ -1700,6 +1736,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
 
         return total_processed, total_errors
     finally:
+        _CRAWL_LOCK_SINK.reset(lock_token)
         # Shutdown the shared BrowserPool if it was started during this crawl
         # (sprint-403 Sprint 3b). Idempotent — does nothing when the pool
         # was never instantiated.
@@ -1785,6 +1822,9 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             else:
                 print(f"Trafilatura succeeded on fetched HTML for {expression.url}")
     except Exception as e:
+        # The media rows written above can meet a lock: that is not an
+        # extraction failure, and it is reported before the fallback runs.
+        _note_lock_error(e, _CRAWL_LOCK_SINK.get())
         print(f"Trafilatura failed on raw HTML for {expression.url}: {e}")
 
     # 2b. BeautifulSoup fallback on the same HTML
@@ -1968,6 +2008,7 @@ async def consolidate_land(
     min_relevance: int = 0,
     llm_revalidate: bool = False,
     issue_mode: Optional[bool] = None,
+    lock_sink: _LockSink = None,
 ) -> tuple:
     """Consolidate a land by reprocessing expressions and rebuilding relationships.
 
@@ -1979,6 +2020,9 @@ async def consolidate_land(
         limit: Maximum number of expressions to process (0 for unlimited).
         depth: Optional depth filter to process only expressions at this depth.
         min_relevance: Minimum relevance threshold for expressions to process.
+        lock_sink: Optional callable handed every lock failure
+            (``model.is_lock_error``) among the errors counted below. The
+            returned counts do not change.
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -2216,6 +2260,7 @@ async def consolidate_land(
             except Exception as e:
                 print(f"Error consolidating expression {expr.id}: {e}")
                 total_errors += 1
+                _note_lock_error(e, lock_sink)
 
         attempted += len(current_expressions)
         last_id = current_expressions[-1].id

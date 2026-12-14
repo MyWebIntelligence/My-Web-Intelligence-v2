@@ -300,7 +300,8 @@ uv run python -m nltk.downloader punkt punkt_tab
 ## Notes générales
 
 *   **Codes de sortie.** `0` succès ; `1` échec métier (land introuvable,
-    rien à faire, confirmation annulée ou exception non rattrapée) ;
+    rien à faire, confirmation annulée, écriture perdue sur une base
+    verrouillée ou exception non rattrapée) ;
     `2` erreur d'usage argparse. Jusqu'en 2026-09, toute exécution sortait en `0`,
     si bien qu'un enchaînement comme `mywi.py land crawl ... && mywi.py land export ...`
     continuait après une étape qui avait échoué. Si un de vos scripts comptait
@@ -1403,6 +1404,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_52` | Codage des liens par quatre juges LLM |
 | `test_53` | Rattachement des jumelles d'URL à l'export (`--resolve-twins`) |
 | `test_55` | Version unique : déclarations, `--version`, CHANGELOG daté, métadonnées de citation |
+| `test_56` | Verrou d'écriture : délai déclaré, erreurs de verrou comptées à part |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1551,6 +1553,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Attendre la fin de l'autre écriture, puis relancer la commande.
 
 ## Bonnes pratiques — performance
 

@@ -189,13 +189,7 @@ def fresh_db(test_env, monkeypatch):
         open(db_path, "a").close()
     model = test_env["model"]
     # Rebind DB in case it captured an older path
-    model.DB.init(db_path, pragmas={
-        'journal_mode': 'wal',
-        'cache_size': -1 * 512000,
-        'foreign_keys': 1,
-        'ignore_check_constrains': 0,
-        'synchronous': 0
-    })
+    model.DB.init(db_path, pragmas=model.SQLITE_PRAGMAS)
     try:
         model.DB.connect(reuse_if_open=True)
     except Exception:

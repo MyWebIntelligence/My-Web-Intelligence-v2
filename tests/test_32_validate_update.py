@@ -219,7 +219,7 @@ class TestIssueModeThreading:
         captured = {}
 
         async def fake_crawl_land(land, limit=0, http=None, depth=None,
-                                  store_html=False, retry_status=None, issue_mode=None):
+                                  store_html=False, retry_status=None, issue_mode=None, **kwargs):
             captured['issue_mode'] = issue_mode
             return (0, 0)
 

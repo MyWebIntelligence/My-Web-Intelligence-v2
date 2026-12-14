@@ -239,7 +239,7 @@ def _backfill_if_empty(canonical: model.Expression,
 _LINK_BACKFILL_FIELDS = ('context', 'dom', 'dom_html', 'kind_rule', 'origin')
 
 
-def _absorb_link(survivor, doomed) -> None:
+def _absorb_link(survivor, doomed, lock_sink=None) -> None:
     """Fold a losing edge's metadata into the surviving one before deletion.
 
     When two expressions merge, an edge of the duplicate can collide with an
@@ -249,7 +249,9 @@ def _absorb_link(survivor, doomed) -> None:
     ``body`` one would turn a URL canonicalisation into a precision
     regression, so the best kind wins and empty fields are filled in.
 
-    Never raises: a merge must not fail over metadata.
+    Never raises: a merge must not fail over metadata. A lock failure is
+    swallowed like the rest, after being handed to ``lock_sink``: the merge
+    goes on, but the metadata it lost was lost to another writer.
     """
     try:
         from . import body_links
@@ -273,14 +275,20 @@ def _absorb_link(survivor, doomed) -> None:
                 (link_model.source == survivor.source_id)
                 & (link_model.target == survivor.target_id)).execute()
     except Exception as exc:
+        if lock_sink is not None and model.is_lock_error(exc):
+            lock_sink(exc)
         print(f"  link metadata absorption skipped: {exc}")
 
 
 def _merge_one(duplicate: model.Expression,
                canonical: model.Expression,
-               reset_status: bool = False) -> Dict[str, int]:
+               reset_status: bool = False,
+               lock_sink=None) -> Dict[str, int]:
     """Remap links from duplicate → canonical, backfill the canonical's
-    empty fields from the duplicate, then delete the duplicate."""
+    empty fields from the duplicate, then delete the duplicate.
+
+    ``lock_sink`` goes to `_absorb_link`, the one step that swallows its
+    own failures."""
     Link = model.ExpressionLink
     remapped_in = dropped_in = remapped_out = dropped_out = 0
 
@@ -296,7 +304,7 @@ def _merge_one(duplicate: model.Expression,
         survivor = Link.get_or_none((Link.source == src_id)
                                     & (Link.target == canonical))
         if survivor is not None:
-            _absorb_link(survivor, link)
+            _absorb_link(survivor, link, lock_sink)
             Link.delete().where((Link.source == src_id)
                                 & (Link.target == duplicate)).execute()
             dropped_in += 1
@@ -318,7 +326,7 @@ def _merge_one(duplicate: model.Expression,
         survivor = Link.get_or_none((Link.source == canonical)
                                     & (Link.target == tgt_id))
         if survivor is not None:
-            _absorb_link(survivor, link)
+            _absorb_link(survivor, link, lock_sink)
             Link.delete().where((Link.source == duplicate)
                                 & (Link.target == tgt_id)).execute()
             dropped_out += 1
@@ -361,6 +369,11 @@ def normalize_land(land: model.Land,
 
     Returns a dict with operation counts. When `dry_run=True`, no DB write
     occurs but the same counts are computed.
+
+    `lock_errors` counts the writes that failed on a lock held by another
+    writer (`model.is_lock_error`). A rename or a merge it stopped is in
+    `skipped` as well; a link whose metadata could not be absorbed is counted
+    here only, since its merge went on.
     """
     print(f'Scanning land "{land.name}" for URL normalization...', flush=True)
     to_rename, to_merge, plan_stats = _collect_pairs(land)
@@ -395,6 +408,7 @@ def normalize_land(land: model.Land,
         'tagged_lost': 0,
         'backfilled': 0,
         'skipped': 0,
+        'lock_errors': 0,
     }
 
     def _emit(old_id, new_id, old_url, canonical_url):
@@ -402,6 +416,11 @@ def normalize_land(land: model.Land,
         free of file I/O so a test can pass `list.append`."""
         if mapping_sink is not None:
             mapping_sink((old_id, new_id, old_url, canonical_url))
+
+    def _count_lock(exc):
+        """Count one failure when it is a lock held by another writer."""
+        if model.is_lock_error(exc):
+            totals['lock_errors'] += 1
 
     for expr_id, old_url, new_url, promoted in to_rename:
         label = 'PROMOTE' if promoted else 'RENAME'
@@ -427,6 +446,7 @@ def normalize_land(land: model.Land,
         except Exception as exc:
             print(f'  ! rename failed for id={expr_id}: {exc}', flush=True)
             totals['skipped'] += 1
+            _count_lock(exc)
 
     for dup_id, dup_url, canon_id, canon_url in to_merge:
         _emit(dup_id, canon_id, dup_url, canon_url)
@@ -444,7 +464,8 @@ def normalize_land(land: model.Land,
             continue
         try:
             with model.DB.atomic():
-                stats = _merge_one(duplicate, canonical, reset_status)
+                stats = _merge_one(duplicate, canonical, reset_status,
+                                   lock_sink=_count_lock)
             totals['merged'] += 1
             for k in ('remapped_in', 'dropped_in', 'remapped_out',
                       'dropped_out', 'media_lost', 'paragraphs_lost',
@@ -458,5 +479,6 @@ def normalize_land(land: model.Land,
         except Exception as exc:
             print(f'  ! merge failed for id={dup_id}: {exc}', flush=True)
             totals['skipped'] += 1
+            _count_lock(exc)
 
     return totals

@@ -298,7 +298,8 @@ uv run python -m nltk.downloader punkt punkt_tab
 ## General Notes
 
 *   **Exit codes.** `0` success; `1` business failure (land not found,
-    nothing to do, a cancelled confirmation, or an unhandled exception);
+    nothing to do, a cancelled confirmation, a write lost to a locked
+    database, or an unhandled exception);
     `2` argparse usage error. Until 2026-09 every run exited `0`, so a chain
     like `mywi.py land crawl ... && mywi.py land export ...` carried on after a
     step that had failed. If a script of yours relied on that, it will now stop
@@ -1380,6 +1381,7 @@ worth copying here.
 | `test_52` | Four-judge LLM coding of links |
 | `test_53` | Twin re-attachment at export (`--resolve-twins`) |
 | `test_55` | One version: declarations, `--version`, dated changelog, citation metadata |
+| `test_56` | Write lock: declared busy timeout, lock errors counted apart |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
@@ -1528,6 +1530,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. Wait for the other writer to finish, then run the command again.
 
 ## Best Practices — Performance
 

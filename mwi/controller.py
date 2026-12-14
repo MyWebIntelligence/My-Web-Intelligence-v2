@@ -34,6 +34,20 @@ def _get_event_loop():
         return loop
 
 
+def _lock_errors_outcome(count: int) -> int:
+    """Return the code of a command that counted `count` lock errors.
+
+    A write lost to a lock held by another writer was skipped, not done: the
+    command prints one line after its summary and fails (0), so a job that
+    left work behind is not announced as a success. Without lock errors the
+    command keeps its success code (1) and prints nothing more.
+    """
+    if count > 0:
+        print('Lock errors (database is locked): %d' % count)
+        return 0
+    return 1
+
+
 class DbController:
     """
     Db controller class
@@ -778,13 +792,16 @@ class LandController:
                 depth), and 'minrel' (minimum relevance score).
 
         Returns:
-            int: 1 if consolidation completed successfully, 0 if land not found.
+            int: 1 if consolidation completed successfully, 0 if land not
+            found or if an expression was skipped because the database was
+            locked by another writer.
 
         Notes:
             This is an async operation that uses the event loop. On Windows,
             a ProactorEventLoop is configured. The consolidation process may
             take significant time for large lands. Reports number of expressions
-            consolidated and errors encountered.
+            consolidated and errors encountered, then the lock errors among
+            them when there are any.
         """
         core.check_args(args, 'name')
         fetch_limit = core.get_arg_option('limit', args, set_type=int, default=0)
@@ -812,16 +829,18 @@ class LandController:
             if sys.platform == 'win32':
                 asyncio.set_event_loop(asyncio.ProactorEventLoop())
             loop = _get_event_loop()
+            lock_errors: List[Any] = []
             results = loop.run_until_complete(
                 core.consolidate_land(land, fetch_limit, depth, min_relevance,
-                                      llm_revalidate=llm_revalidate, issue_mode=issue_mode)
+                                      llm_revalidate=llm_revalidate, issue_mode=issue_mode,
+                                      lock_sink=lock_errors.append)
             )
             consolidated, errors = results
             print(
                 "%d expressions consolidated (%d errors, minrel=%d)"
                 % (consolidated, errors, min_relevance)
             )
-            return 1
+            return _lock_errors_outcome(len(lock_errors))
         return 0
 
     @staticmethod
@@ -838,7 +857,8 @@ class LandController:
 
         Returns:
             int: 1 if normalization completed (even with 0 changes), 0 if
-            land not found.
+            land not found or if a write was lost to a lock held by another
+            writer.
         """
         from mwi import normalize_pipeline
         core.check_args(args, 'name')
@@ -913,7 +933,7 @@ class LandController:
             print(f'  Skipped (errors / disappeared): {totals["skipped"]}')
         if dry_run:
             print('Run again without --dry-run to apply.')
-        return 1
+        return _lock_errors_outcome(totals['lock_errors'])
 
     @staticmethod
     def list(args: core.Namespace):
@@ -1587,7 +1607,8 @@ class LandController:
                 'depth' (expression depth filter).
 
         Returns:
-            int: 1 if crawl completed successfully, 0 if land not found.
+            int: 1 if crawl completed successfully, 0 if land not found or
+            if a write was lost to a lock held by another writer.
 
         Notes:
             Uses asyncio event loop for concurrent requests. Respects
@@ -1639,11 +1660,13 @@ class LandController:
         issue_mode = True if getattr(args, 'issuecrawl', False) else None
 
         loop = _get_event_loop()
+        lock_errors: List[Any] = []
         results = loop.run_until_complete(core.crawl_land(
             land, fetch_limit, http_status, depth,
-            store_html=store_html, retry_status=retry_status, issue_mode=issue_mode))
+            store_html=store_html, retry_status=retry_status, issue_mode=issue_mode,
+            lock_sink=lock_errors.append))
         print("%d expressions processed (%d errors)" % results)
-        return 1
+        return _lock_errors_outcome(len(lock_errors))
 
     @staticmethod
     def readable(args: core.Namespace):

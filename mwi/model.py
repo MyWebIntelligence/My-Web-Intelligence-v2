@@ -16,7 +16,8 @@ from peewee import (
     IntegerField,
     CompositeKey,
     BooleanField,
-    FloatField
+    FloatField,
+    OperationalError
 )
 
 # The single pragma set. `mwi/cli.py` carried its own copy for the `--db`
@@ -37,10 +38,29 @@ SQLITE_PRAGMAS = {
     # individual commits 0.19 -> 0.32 s — +65 us per save(), against the
     # 50-5000 ms of the network fetch that precedes it.
     'synchronous': 1,
+    # How long a write waits for another writer before failing with
+    # "database is locked", in milliseconds. Declared rather than left to
+    # the driver: the connection already waited 5000 ms (measured
+    # 2026-11-26, peewee 4.1.0 connecting with its default timeout of 5 s),
+    # but nothing in this file said so. A lock held longer than that fails
+    # the write; see `is_lock_error` for how the commands report it.
+    'busy_timeout': 5000,
 }
 
 DB = SqliteDatabase(path.join(settings.data_location, 'mwi.db'),
                     pragmas=SQLITE_PRAGMAS)
+
+
+def is_lock_error(exc: BaseException) -> bool:
+    """Tell a write-lock failure from every other error.
+
+    True for a Peewee ``OperationalError`` whose message contains "locked":
+    "database is locked" once ``busy_timeout`` has expired, "database table
+    is locked" for a table-level conflict. `land crawl`, `land consolidate`
+    and `land normalize` count these apart from their other errors, because
+    the cause is another writer, not the page or the row being processed.
+    """
+    return isinstance(exc, OperationalError) and 'locked' in str(exc)
 
 
 class BaseModel(Model):

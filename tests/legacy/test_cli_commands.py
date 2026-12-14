@@ -136,7 +136,7 @@ def test_land_consolidate_and_medianalyse(fresh_db, monkeypatch):
     name = rand_name("land")
     assert controller.LandController.create(core.Namespace(name=name, desc="d", lang=["fr"])) == 1
 
-    async def _fake_consolidate_land(land_obj, limit, depth, min_rel, llm_revalidate=False, issue_mode=None):
+    async def _fake_consolidate_land(land_obj, limit, depth, min_rel, llm_revalidate=False, issue_mode=None, **kwargs):
         return (2, 0)
 
     async def _fake_medianalyse_land(land_obj, depth=None, minrel=None):

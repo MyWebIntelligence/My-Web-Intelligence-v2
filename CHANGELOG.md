@@ -5,6 +5,48 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### BREAKING — behaviour a script driving `mywi.py` will notice
+
+- **`land crawl`, `land consolidate` and `land normalize` exit `1` when a
+  write met a lock.** A write that another writer blocked past the 5 s delay
+  was counted as one more error and the command still exited `0`. The
+  command now prints `Lock errors (database is locked): N` after its summary
+  and exits `1`. The summary lines are unchanged and the rest of the land is
+  processed as before. Symptom: a job reported as failed while another
+  process was writing to the same database; run it again once that process
+  is done.
+
+### Changed — lock errors are counted apart from the other errors
+
+- **The defect.** `database is locked` on one expression was reported as an
+  error of that expression, in the same total as a page that could not be
+  extracted, and nothing in the result told the two apart.
+- **The count.** `model.is_lock_error` recognises a lock failure (a Peewee
+  `OperationalError` whose message contains `locked`). `core.crawl_land` and
+  `core.consolidate_land` take a `lock_sink` callable that receives each one;
+  their `(processed, errors)` result is unchanged and still includes them.
+  `normalize_land` adds a `lock_errors` counter to its totals.
+- **Nothing swallowed uncounted.** Three helpers catch every exception and
+  carry on: the media rows of the content extraction, the dynamic media
+  extraction, the link metadata absorbed by a merge. A lock that hits one of
+  them is now counted, although the page or the merge itself goes through.
+  N is therefore a number of lock failures, not of pages.
+- Tests: `tests/test_56_write_lock.py::TestLockErrors`,
+  `::TestSwallowedLockErrors`. The lock is held by a second connection.
+
+### Changed — the write-lock delay is declared
+
+- **What.** `busy_timeout` joins the single pragma set
+  (`model.SQLITE_PRAGMAS`) at 5000 ms, and `--db` inherits it. A write waits
+  that long for another writer of the same file, then fails with
+  `database is locked`.
+- **No change in effect.** The connection already waited 5000 ms through the
+  driver default (measured 2026-11-26, peewee 4.1.0). The value is now
+  written in one place and can be revised there.
+- Tests: `tests/test_56_write_lock.py::TestBusyTimeout`, where a second
+  connection really holds the lock. The test database now opens under
+  `model.SQLITE_PRAGMAS` too, instead of a private copy of the set.
+
 ### Changed — link-coding judges are no longer asked for a `review` flag
 
 - **What.** The P-LOC and P-CIT prompts asked each judge to return `review`

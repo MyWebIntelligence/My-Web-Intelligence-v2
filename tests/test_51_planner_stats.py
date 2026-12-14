@@ -66,6 +66,16 @@ class TestDurabilityPragmas:
         assert model.SQLITE_PRAGMAS["synchronous"] == 1
         assert model.SQLITE_PRAGMAS["journal_mode"] == "wal"
 
+    def test_fixture_connection_runs_the_engine_pragmas(self, fresh_db):
+        """The test database used to open under its own copy of the pragmas
+        (synchronous OFF), so the suite never ran the engine's durability
+        setting: reading the dictionary proved nothing about the connection."""
+        model = fresh_db["model"]
+
+        sync = model.DB.execute_sql("PRAGMA synchronous").fetchone()[0]
+
+        assert sync == model.SQLITE_PRAGMAS["synchronous"]
+
     def test_switch_database_reuses_the_single_pragma_set(self, fresh_db,
                                                           tmp_path):
         """--db used to carry its own copy of the pragmas, so a change had to

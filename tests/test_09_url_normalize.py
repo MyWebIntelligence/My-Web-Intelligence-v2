@@ -845,11 +845,7 @@ class TestDbOverride:
             # Restore the original DB so subsequent tests don't break
             if not model.DB.is_closed():
                 model.DB.close()
-            model.DB.init(original_path, pragmas={
-                'journal_mode': 'wal', 'cache_size': -1 * 512000,
-                'foreign_keys': 1, 'ignore_check_constrains': 0,
-                'synchronous': 0,
-            })
+            model.DB.init(original_path, pragmas=model.SQLITE_PRAGMAS)
 
     def test_switch_database_missing_file_raises(self, tmp_path):
         from mwi import cli
@@ -1108,10 +1104,7 @@ class TestDbOverrideDoesNotMoveExports:
         finally:
             if not model.DB.is_closed():
                 model.DB.close()
-            model.DB.init(original_path, pragmas={
-                'journal_mode': 'wal', 'cache_size': -1 * 512000,
-                'foreign_keys': 1, 'ignore_check_constrains': 0,
-                'synchronous': 0})
+            model.DB.init(original_path, pragmas=model.SQLITE_PRAGMAS)
 
         assert len(_glob.glob(os.path.join(
             data_dir, "export_land_*_pagecsv_*"))) == 1
