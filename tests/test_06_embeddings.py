@@ -620,7 +620,15 @@ class TestPseudolinksExport:
             assert "AvgRelationScore" in rows[0]
 
     def test_export_pseudolinksdomain_aggregated(self, land_with_similarities):
-        """Export pseudolinks agrégés par domaine."""
+        """Export pseudolinks agrégés par domaine.
+
+        Les paires de la fixture sont toutes intra-domaine (example.com) :
+        l'export par domaine les écarte, n'a aucun enregistrement et rend 0,
+        le fichier étant écrit vide (write_csv n'écrit l'en-tête qu'avec une
+        première ligne). Le cas avec une arête inter-domaines, qui lit les
+        colonnes Source_DomainID et Target_DomainID, est
+        test_pseudolinksdomain_excludes_intra_domain.
+        """
         controller = land_with_similarities["controller"]
         core = land_with_similarities["core"]
         name = land_with_similarities["name"]
@@ -630,7 +638,7 @@ class TestPseudolinksExport:
             core.Namespace(name=name, type="pseudolinksdomain", minrel=0)
         )
 
-        assert ret == 1
+        assert ret == 0
 
         # Trouver fichier (pas d'extension .csv)
         csv_files = glob.glob(os.path.join(data_dir, f"*{name}*pseudolinksdomain*"))
@@ -641,11 +649,7 @@ class TestPseudolinksExport:
             reader = csv.DictReader(f)
             rows = list(reader)
 
-        if len(rows) > 0:
-            # Vérifier colonnes
-            assert "Source_DomainID" in rows[0]
-            assert "Target_DomainID" in rows[0]
-            assert "PairCount" in rows[0]
+        assert rows == []
 
     def test_pseudolinksdomain_excludes_intra_domain(self, land_with_similarities):
         """Une paire de paragraphes du même domaine ne produit jamais de

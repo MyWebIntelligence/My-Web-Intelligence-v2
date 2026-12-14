@@ -226,6 +226,22 @@ class TestExportLine:
         found = RECORDS_RE.findall(capsys.readouterr().out)
         assert found == ["20"]
 
+    def test_tag_export_success_line(self, fresh_db, capsys):
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_tags")
+        expr = _page(m, land, "https://a.example/page", relevance=1)
+        tag = m.Tag.create(land=land, name="Topic", parent=None, sorting=1,
+                           color="#000000")
+        m.TaggedContent.create(tag=tag, expression=expr, text="snippet",
+                               from_char=0, to_char=7)
+
+        controller.TagController.export(core.Namespace(
+            name="contract_tags", type="content", minrel=None))
+
+        found = RECORDS_RE.findall(capsys.readouterr().out)
+        assert found == ["1"]
+
 
 class TestSummaryLines:
     """The closing count of three verbs, in the engine's own form."""

@@ -65,6 +65,94 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   carries tagged excerpts. A lock met while the dynamic media of a page are
   extracted leaves the page with its text, without those media.
 
+### Changed — the exit code says whether the work was done
+
+- **The defect.** The code said that the controller reached its end, not
+  that the work was done. An export without a record and a run where every
+  unit failed exited `0`; `land list` on a database without land exited
+  `1`; a second `land create` of the same name ended on a traceback.
+- **The rule.** `0`: the work was done, or there was nothing to do. `1`: a
+  land not found, a land name already taken, a value or a confirmation
+  refused, an export without a record, a run where every unit attempted
+  failed, a write lost to a lock, a `--db` file not found, an exception.
+  `2`: an argparse usage error. A partial failure stays `0`, its errors
+  counted in the summary line. The table is in the general notes of
+  `README.md` and `README_fr.md`, the rule in the docstring of
+  `mywi.main`.
+- **Codes that change.** `land list` without `--name` on a database
+  without land exits `0` (`No land created`); with `--name` of an absent
+  land it still exits `1`. `land create` of a name already taken prints
+  `Land "<name>" already exists`, writes nothing and exits `1`.
+  `land export` without a record exits `1` after its unchanged
+  `No records to export` line, the file being written all the same
+  (`core.export_land` returns the record count). `land crawl`,
+  `land readable`, `land consolidate` and `db fix_archive_domains` exit
+  `1` when expressions were tried and none was processed or updated;
+  `land normalize` when changes were skipped on an error and none was
+  renamed or merged; `land addurl` when URLs were given and none was
+  added. Their summary lines are unchanged. Symptom: a chain of commands
+  that went on after an empty export or a crawl without a single page now
+  stops there.
+- Tests: `tests/test_45_exit_code.py::TestOutcomeDecidesTheCode` and
+  `::TestRealProcessExitCodes::test_duplicate_land_exits_one_without_a_traceback`;
+  `tests/test_02_land_management.py::TestLandCreate::test_create_keeps_another_integrity_error`,
+  where a constraint other than the name keeps its exception.
+  Rewritten with the rule: `tests/test_02_land_management.py`,
+  `::TestLandCreate::test_create_duplicate_land_fails` and
+  `::TestLandList::test_list_empty`; the two `test_empty_graph` of
+  `tests/test_04_export.py`;
+  `tests/test_06_embeddings.py::TestPseudolinksExport::test_export_pseudolinksdomain_aggregated`,
+  whose fixture holds no pair between two domains; in
+  `tests/test_56_write_lock.py`, `test_a_page_error_is_not_a_lock_error`
+  and `test_a_normalize_failure_is_not_a_lock_error`, which gain a second
+  unit that succeeds. The doubles of `core.export_land` and
+  `core.export_tags` return a count.
+
+### Changed — `tag export` counts what it writes and what it leaves out
+
+- **The defect.** `tag export` printed `Successfully exported <path>`
+  whatever it wrote, a CSV reduced to its header included, and `--minrel`
+  left out without a word an excerpt carried by a page of relevance 0 or
+  without relevance.
+- **The lines.** The success line is the one of `land export`,
+  `Successfully exported <n> records to <path>`, one row per page for
+  `matrix` and per excerpt for `content`. It is followed by
+  `Tagged content: <k> exported, <l> left out by --minrel=<m>`: the
+  excerpts of the land that the threshold kept and left out, those of a
+  page without relevance and those of a tag whose parent is missing
+  among the latter. Without a row the command
+  prints `No records to export, check tagging state or lower minimum
+  relevance threshold`, the same count line, and exits `1`. The
+  `Error exporting` branch, out of reach from the CLI, is gone.
+- `Export.export_tags` returns the number of data rows written and
+  `Export.tagged_content_counts` the two counts. `--minrel` is documented:
+  an integer, `1` by default, compared with the relevance of the page that
+  carries the excerpt (`README.md`, `README_fr.md`, section 14 of
+  `docs/mwi_tutorial.md`).
+- Tests: `tests/test_04_export.py::TestTagExport::test_counts_exported_and_left_out`,
+  `::test_annotation_on_a_zero_relevance_page_is_reported`,
+  `::test_excerpt_of_a_tag_without_root_is_left_out`, and the record
+  count added to `::test_tag_export_matrix`;
+  `tests/test_45_exit_code.py::TestOutcomeDecidesTheCode::test_tag_export_without_row_is_a_failure`;
+  `tests/test_59_output_contract.py::TestExportLine::test_tag_export_success_line`,
+  where the pattern of MyWebAPI reads the count.
+
+### Fixed — `land readable` counts its lock errors apart
+
+- **The defect.** A write of `land readable` lost to a lock held by
+  another writer was one more page error and the command still succeeded:
+  the lock counter covered `land crawl`, `land consolidate` and
+  `land normalize` only.
+- **The fix.** `run_readable_pipeline` takes a `lock_sink`, as
+  `core.crawl_land` does, and hands it every page error that
+  `model.is_lock_error` recognises. The command prints
+  `Lock errors (database is locked): N` after its unchanged summary and
+  exits `1`. No helper of the pipeline swallows a write: the page error is
+  the one place to count.
+- Tests: `tests/test_56_write_lock.py::TestLockErrors::test_readable_reports_and_fails`,
+  the lock held around the writes of one page of two. Three doubles of
+  `run_readable_pipeline` with a closed signature take `**kwargs`.
+
 ### Fixed — `land crawl` and `land readable` save the columns they write
 
 - **The defect.** Same full-row `save()` as in the entry below, at six more

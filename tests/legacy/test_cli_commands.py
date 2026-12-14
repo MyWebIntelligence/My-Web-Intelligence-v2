@@ -87,7 +87,8 @@ def test_land_addterm_addurl_and_crawl_readable_export(fresh_db, tmp_path, monke
 
     llm_seen = []
 
-    async def _fake_readable_pipeline(land_obj, limit, depth, merge, llm_enabled, issue_mode=None):
+    async def _fake_readable_pipeline(land_obj, limit, depth, merge, llm_enabled, issue_mode=None,
+                                      **kwargs):
         llm_seen.append(llm_enabled)
         return (0, 0)
 
@@ -108,7 +109,7 @@ def test_land_addterm_addurl_and_crawl_readable_export(fresh_db, tmp_path, monke
     # sprint; a rigid double signature would raise TypeError here.
     def fake_export_land(land_obj, export_type, minrel, **kwargs):
         calls["count"] += 1
-        return None
+        return 1  # core.export_land returns the record count
 
     monkeypatch.setattr(controller.core, "export_land", fake_export_land)
 
@@ -384,7 +385,7 @@ def test_tag_export_cli(fresh_db, monkeypatch):
 
     def fake_export_tags(land_obj, export_type, minrel):
         calls["count"] += 1
-        return None
+        return 1  # core.export_tags returns the number of rows written
 
     monkeypatch.setattr(controller.core, "export_tags", fake_export_tags)
 
@@ -983,6 +984,9 @@ def test_core_export_land_and_tags(monkeypatch, fresh_db):
         def export_tags(self, filename):
             captured["tags"] += 1
             return 1
+
+        def tagged_content_counts(self):
+            return 1, 0
 
     monkeypatch.setattr(core, "Export", DummyExport)
 

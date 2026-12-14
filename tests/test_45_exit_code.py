@@ -75,6 +75,180 @@ class TestControllerReturnValueReachesTheCaller:
         assert mywi.main() == exit_code
 
 
+class TestOutcomeDecidesTheCode:
+    """The code says whether the work was done, not whether the controller
+    reached its end: nothing to do is a success, an export without a record
+    and a run where every attempted unit failed are failures."""
+
+    def test_land_list_on_an_empty_base_is_a_success(self, fresh_db, capsys):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+
+        ret = controller.LandController.list(core.Namespace(name=None))
+
+        assert ret == 1
+        assert 'No land created' in capsys.readouterr().out
+
+    def test_land_export_without_record_is_a_failure(self, populated_land,
+                                                     capsys):
+        controller, core = populated_land["controller"], populated_land["core"]
+
+        ret = controller.LandController.export(core.Namespace(
+            name=populated_land["name"], type="pagecsv", minrel=100))
+
+        assert ret == 0
+        assert 'No records to export' in capsys.readouterr().out
+
+    def test_tag_export_without_row_is_a_failure(self, fresh_db, capsys):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_untagged", desc="d", lang=["fr"]))
+
+        ret = controller.TagController.export(core.Namespace(
+            name="a09_untagged", type="content", minrel=None))
+
+        out = capsys.readouterr().out
+        assert ret == 0
+        assert 'No records to export' in out
+        assert 'Tagged content: 0 exported, 0 left out by --minrel=1' in out
+
+    @staticmethod
+    def _crawl_returning(fresh_db, monkeypatch, counts):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_crawl", desc="d", lang=["fr"]))
+
+        async def crawl_land(land, limit, http, depth, **kwargs):
+            return counts
+
+        monkeypatch.setattr(core, "crawl_land", crawl_land)
+        return controller.LandController.crawl(
+            core.Namespace(name="a09_crawl", limit=0, http=None, depth=None))
+
+    def test_crawl_with_only_errors_is_a_failure(self, fresh_db, monkeypatch,
+                                                 capsys):
+        ret = self._crawl_returning(fresh_db, monkeypatch, (0, 3))
+
+        assert ret == 0
+        assert '0 expressions processed (3 errors)' in capsys.readouterr().out
+
+    def test_readable_with_only_errors_is_a_failure(self, fresh_db,
+                                                    monkeypatch):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_readable", desc="d", lang=["fr"]))
+
+        async def run_readable_pipeline(land, limit, depth, merge, llm,
+                                        **kwargs):
+            return 0, 3
+
+        from mwi import readable_pipeline
+        monkeypatch.setattr(readable_pipeline, "run_readable_pipeline",
+                            run_readable_pipeline)
+
+        ret = controller.LandController.readable(core.Namespace(
+            name="a09_readable", limit=None, depth=None, merge="smart_merge",
+            llm="false"))
+
+        assert ret == 0
+
+    def test_consolidate_with_only_errors_is_a_failure(self, fresh_db,
+                                                       monkeypatch):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_consolidate", desc="d", lang=["fr"]))
+
+        async def consolidate_land(land, *args, **kwargs):
+            return 0, 3
+
+        monkeypatch.setattr(core, "consolidate_land", consolidate_land)
+
+        ret = controller.LandController.consolidate(core.Namespace(
+            name="a09_consolidate", limit=0, depth=None, minrel=0))
+
+        assert ret == 0
+
+    def test_fix_archive_domains_with_only_errors_is_a_failure(self, fresh_db,
+                                                               capsys):
+        """Three archived pages with no original URL to extract: three
+        errors, nothing updated."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_archive", desc="d", lang=["fr"]))
+        land = m.Land.get(m.Land.name == "a09_archive")
+        domain = m.Domain.create(name="web.archive.org")
+        for i in range(3):
+            m.Expression.create(land=land, domain=domain,
+                                url="https://web.archive.org/web/%d/" % i)
+
+        ret = controller.DbController.fix_archive_domains(
+            core.Namespace(dryrun=False, limit=None))
+
+        out = capsys.readouterr().out
+        assert ret == 0
+        assert 'Updated: 0' in out and 'Errors: 3' in out
+
+    def test_normalize_with_only_errors_is_a_failure(self, fresh_db,
+                                                     monkeypatch):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_normalize", desc="d", lang=["fr"]))
+        from mwi import normalize_pipeline
+        totals = dict.fromkeys(
+            ('renamed', 'promoted', 'merged', 'collision_groups',
+             'remapped_in', 'dropped_in', 'remapped_out', 'dropped_out',
+             'media_lost', 'paragraphs_lost', 'tagged_lost', 'backfilled',
+             'skipped', 'lock_errors', 'annotated_kept'), 0)
+        totals['skipped'] = 3
+        monkeypatch.setattr(normalize_pipeline, "normalize_land",
+                            lambda land, **kwargs: totals)
+
+        ret = controller.LandController.normalize(
+            core.Namespace(name="a09_normalize"))
+
+        assert ret == 0
+
+    def test_addurl_with_no_url_added_is_a_failure(self, fresh_db, capsys):
+        """A PDF is not crawlable: the one URL given is not added."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_addurl", desc="d", lang=["fr"]))
+
+        ret = controller.LandController.addurl(core.Namespace(
+            land="a09_addurl", urls="https://a.example/report.pdf", path=None))
+
+        assert ret == 0
+        assert '0 URLs created in land a09_addurl' in capsys.readouterr().out
+        assert m.Expression.select().count() == 0
+
+    def test_addurl_file_of_blank_lines_is_nothing_to_do(self, fresh_db,
+                                                         tmp_path, capsys):
+        """A blank line of the file is not a URL given: no URL, no failure."""
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="a09_blank", desc="d", lang=["fr"]))
+        path = tmp_path / "urls.txt"
+        path.write_text("\n  \n", encoding="utf-8")
+
+        ret = controller.LandController.addurl(core.Namespace(
+            land="a09_blank", urls=None, path=str(path)))
+
+        assert ret == 1
+        assert '0 URLs created in land a09_blank' in capsys.readouterr().out
+
+    def test_partial_failure_stays_a_success(self, fresh_db, monkeypatch,
+                                             capsys):
+        ret = self._crawl_returning(fresh_db, monkeypatch, (2, 1))
+
+        assert ret == 1
+        assert '2 expressions processed (1 errors)' in capsys.readouterr().out
+
+    def test_nothing_to_do_stays_a_success(self, fresh_db, monkeypatch):
+        """No unit attempted, no error: nothing to do is not a failure."""
+        assert self._crawl_returning(fresh_db, monkeypatch, (0, 0)) == 1
+
+
 class TestDbSetupRefusal:
 
     def test_db_setup_returns_zero_when_confirmation_refused(self, fresh_db,
@@ -120,6 +294,21 @@ class TestRealProcessExitCodes:
         assert proc.returncode == 1
         assert 'No land created' in proc.stdout
         assert 'Traceback' not in proc.stderr
+
+    def test_duplicate_land_exits_one_without_a_traceback(self, fresh_db):
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_twice", desc="d", lang=["fr"]))
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        proc = _run_mywi(['land', 'create', '--name=a09_twice', '--desc=e'],
+                         db_path)
+
+        assert proc.returncode == 1
+        assert 'Land "a09_twice" already exists' in proc.stdout
+        assert 'Traceback' not in proc.stderr
+        assert m.Land.select().where(m.Land.name == "a09_twice").count() == 1
 
     def test_cancelled_confirmation_exits_one_and_keeps_the_land(self,
                                                                  fresh_db):

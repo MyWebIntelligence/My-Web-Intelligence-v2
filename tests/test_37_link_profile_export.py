@@ -181,6 +181,7 @@ class TestCliPlumbing:
         def fake_export(land, export_type, minrel, fullhtml=False,
                         link_profile=None, **kwargs):
             seen['profile'] = link_profile
+            return 1  # export_land returns the record count
 
         monkeypatch.setattr(core, 'export_land', fake_export)
         monkeypatch.setattr(controller.core, 'export_land', fake_export)

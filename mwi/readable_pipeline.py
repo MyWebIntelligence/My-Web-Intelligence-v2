@@ -13,7 +13,7 @@ import json
 import logging
 import shutil
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Callable, Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -127,7 +127,8 @@ class MercuryReadablePipeline:
                  max_retries: int = 3,
                  llm_enabled: bool = False,
                  issue_mode: Optional[bool] = None,
-                 timeout: Optional[float] = None):
+                 timeout: Optional[float] = None,
+                 lock_sink: Optional[Callable[[BaseException], None]] = None):
         """Initialize the Mercury Parser readable pipeline.
 
         Args:
@@ -142,6 +143,9 @@ class MercuryReadablePipeline:
             timeout: Wall-clock bound for one Mercury call, in seconds. None
                 (default) reads settings.mercury_timeout, then falls back to
                 DEFAULT_MERCURY_TIMEOUT.
+            lock_sink: Optional callable handed every page error that is a
+                lock failure (``model.is_lock_error``), as ``core.crawl_land``
+                does. The page stays counted in ``errors``.
 
         Notes:
             Statistics are tracked in self.stats dictionary including processed count,
@@ -159,6 +163,7 @@ class MercuryReadablePipeline:
         self.logger = logging.getLogger(__name__)
         self.llm_enabled = llm_enabled
         self.issue_mode = issue_mode
+        self.lock_sink = lock_sink
         self.stats = {
             'processed': 0,
             'updated': 0,
@@ -306,6 +311,8 @@ class MercuryReadablePipeline:
             if isinstance(result, Exception):
                 self.logger.error(f"Error processing {expression.url}: {result}")
                 self.stats['errors'] += 1
+                if self.lock_sink is not None and model.is_lock_error(result):
+                    self.lock_sink(result)
             else:
                 self.stats['processed'] += 1
 
@@ -1315,7 +1322,9 @@ async def run_readable_pipeline(land: model.Land,
                                 depth: Optional[int] = None,
                                 merge_strategy: str = 'smart_merge',
                                 llm_enabled: bool = False,
-                                issue_mode: Optional[bool] = None) -> Tuple[int, int]:
+                                issue_mode: Optional[bool] = None,
+                                lock_sink: Optional[Callable[[BaseException], None]] = None
+                                ) -> Tuple[int, int]:
     """Point d'entrée pour le contrôleur.
 
     Entry point for the readable pipeline controller.
@@ -1327,6 +1336,9 @@ async def run_readable_pipeline(land: model.Land,
         merge_strategy: Merge strategy name ('mercury_priority', 'preserve_existing',
                        or 'smart_merge').
         llm_enabled: Whether to enable LLM-based relevance validation via OpenRouter.
+        lock_sink: Optional callable handed every page error that is a lock
+            failure (``model.is_lock_error``). The returned counts do not
+            change: such a page is in ``error_count``.
 
     Returns:
         Tuple of (processed_count, error_count) indicating pipeline execution results.
@@ -1350,7 +1362,8 @@ async def run_readable_pipeline(land: model.Land,
     pipeline = MercuryReadablePipeline(
         merge_strategy=strategy_map.get(merge_strategy, MergeStrategy.SMART_MERGE),
         llm_enabled=llm_enabled,
-        issue_mode=issue_mode
+        issue_mode=issue_mode,
+        lock_sink=lock_sink
     )
 
     print(f"🚀 Starting readable pipeline for land: {land.name}")

@@ -1270,11 +1270,15 @@ uv run python mywi.py tag export --name=$LAND --type=matrix --minrel=1
 uv run python mywi.py tag export --name=$LAND --type=content --minrel=1
 ```
 
-> 💡 Si aucun tag n'a encore été posé, la commande sort proprement : le CSV est écrit avec sa
-> seule ligne d'en-tête et la console affiche `Successfully exported …` — ce n'est pas une
-> erreur. Notez le motif de nommage distinct : `export_tags_<land>_<type>_<horodatage>.csv`
-> (et non `export_land_*`). Le filtre `--minrel` s'applique aux
-> **expressions porteuses** des extraits taggés, pas aux tags eux-mêmes.
+> 💡 Le filtre `--minrel`, un entier, `1` par défaut, s'applique aux **expressions porteuses**
+> des extraits taggés, pas aux tags eux-mêmes : un extrait porté par une page de pertinence
+> inférieure au seuil, ou sans pertinence, est écarté. La commande le compte, sur la ligne
+> `Tagged content: <k> exported, <l> left out by --minrel=<m>` qui suit la ligne
+> `Successfully exported <n> records to <chemin>`. Si aucune ligne ne passe le seuil (aucun
+> tag posé, ou des extraits tous écartés), le CSV est écrit avec sa seule ligne d'en-tête, la
+> console affiche `No records to export …` et la ligne de comptes, et la commande sort en
+> code `1`, comme un `land export` sans enregistrement. Notez le motif de nommage distinct :
+> `export_tags_<land>_<type>_<horodatage>.csv` (et non `export_land_*`).
 
 <a id="sec15"></a>
 ## §15 — Exporter le corpus

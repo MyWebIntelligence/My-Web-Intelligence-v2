@@ -1783,13 +1783,20 @@ class Export:
             filename: Path to output CSV file.
 
         Returns:
-            int: 1 if export successful, 0 if export type not recognized.
+            int: the number of data rows written, header excluded: one per
+            expression for the matrix, one per tagged excerpt for the
+            content. 0 when no row passed the threshold (the file then holds
+            its header alone) or when the export type is not recognized (no
+            file is written).
 
         Notes:
             Matrix type: Creates tag co-occurrence matrix with expressions as rows.
             Content type: Exports tagged content snippets with hierarchical tag paths.
             Tag paths are constructed using recursive CTE with '_' separator.
             Only includes tags associated with expressions meeting relevance threshold.
+            An expression whose relevance is NULL never meets it.
+            `tagged_content_counts` tells how many excerpts the threshold kept
+            and left out.
         """
         if self.type == 'matrix':
             sql = """
@@ -1845,7 +1852,7 @@ class Export:
                 writer.writerow(['expression_id'] + tags)
                 for (expression_id, data) in matrix.items():
                     writer.writerow([expression_id] + list(data.values()))
-                return 1
+                return len(matrix)
         elif self.type == 'content':
             sql = """
             WITH RECURSIVE tagPath AS (
@@ -1878,10 +1885,45 @@ class Export:
             with open(filename, 'w', newline='\n', encoding="utf-8") as file:
                 writer = csv.writer(file, quoting=csv.QUOTE_ALL)
                 writer.writerow(['path', 'content', 'expression_id'])
+                count = 0
                 for row in cursor:
                     writer.writerow(row)
-                return 1
+                    count += 1
+                return count
         return 0
+
+    def tagged_content_counts(self) -> Tuple[int, int]:
+        """Count the tagged excerpts of the land that the threshold keeps.
+
+        Returns:
+            tuple: (kept, left_out). `kept` counts the `taggedcontent` rows of
+            the land's tags whose expression has a relevance at or above the
+            threshold and whose tag has a path to a root tag, the excerpts
+            behind either tag export; `left_out` the others, NULL relevance
+            included, and those of a tag whose parent is missing, which the
+            exports cannot write.
+        """
+        total, kept = model.DB.execute_sql(
+            """
+            WITH RECURSIVE tagPath AS (
+                SELECT id
+                FROM tag
+                WHERE parent_id IS NULL
+                UNION ALL
+                SELECT t.id
+                FROM tagPath AS p
+                JOIN tag AS t ON p.id = t.parent_id
+            )
+            SELECT COUNT(*),
+                   COALESCE(SUM(tp.id IS NOT NULL AND e.relevance >= ?), 0)
+            FROM taggedcontent AS tc
+            JOIN tag AS t ON t.id = tc.tag_id
+            LEFT JOIN tagPath AS tp ON tp.id = t.id
+            JOIN expression AS e ON e.id = tc.expression_id
+            WHERE t.land_id = ?
+            """,
+            (self.relevance, self.land.get_id())).fetchone()
+        return kept, total - kept
 
     def write_corpus(self, filename) -> int:
         """Write text corpus as multiple ZIP archives with batching.

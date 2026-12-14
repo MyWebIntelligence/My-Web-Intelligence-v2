@@ -8,7 +8,7 @@ import os
 import sqlite3
 import sys
 
-from peewee import JOIN, fn
+from peewee import JOIN, IntegrityError, fn
 import aiohttp
 
 import settings
@@ -47,6 +47,16 @@ def _lock_errors_outcome(count: int) -> int:
         print('Lock errors (database is locked): %d' % count)
         return 0
     return 1
+
+
+def _nothing_succeeded(done: int, failed: int) -> bool:
+    """Tell whether a command tried units of work and none succeeded.
+
+    Such a command did no work and fails (0), after its unchanged summary.
+    A partial failure (`done` above 0) keeps the success code, its errors
+    counted in the summary; nothing to do (no unit tried) is a success.
+    """
+    return done == 0 and failed > 0
 
 
 def _cascades_missing() -> bool:
@@ -317,7 +327,9 @@ class DbController:
                 - limit: Maximum number of expressions to process (for testing)
 
         Returns:
-            int: 1 if migration completed successfully.
+            int: 1 if migration completed, nothing to fix included; 0 if
+                expressions were examined and every one was an error
+                (`Updated: 0`, `Errors: N`).
 
         Notes:
             - Handles URLs in format: https://web.archive.org/web/{timestamp}/{original_url}
@@ -429,7 +441,7 @@ class DbController:
         if dryrun:
             print("\nThis was a DRY RUN. Run without --dry-run to apply changes.")
 
-        return 1
+        return 0 if _nothing_succeeded(updated, errors) else 1
 
 
 class LandController:
@@ -887,8 +899,9 @@ class LandController:
 
         Returns:
             int: 1 if consolidation completed successfully, 0 if land not
-            found or if an expression was skipped because the database was
-            locked by another writer.
+            found, if every expression attempted was an error, or if an
+            expression was skipped because the database was locked by
+            another writer.
 
         Notes:
             This is an async operation that uses the event loop. On Windows,
@@ -934,7 +947,8 @@ class LandController:
                 "%d expressions consolidated (%d errors, minrel=%d)"
                 % (consolidated, errors, min_relevance)
             )
-            return _lock_errors_outcome(len(lock_errors))
+            outcome = _lock_errors_outcome(len(lock_errors))
+            return 0 if _nothing_succeeded(consolidated, errors) else outcome
         return 0
 
     @staticmethod
@@ -953,10 +967,11 @@ class LandController:
 
         Returns:
             int: 1 if normalization completed (even with 0 changes), 0 if
-            land not found, if a write was lost to a lock held by another
-            writer, or if a real run is refused because the database file
-            lacks a cascade to expression (a dry run prints the same line
-            and goes on).
+            land not found, if nothing was renamed or merged while some
+            changes were skipped on an error, if a write was lost to a lock
+            held by another writer, or if a real run is refused because the
+            database file lacks a cascade to expression (a dry run prints
+            the same line and goes on).
         """
         from mwi import normalize_pipeline
         core.check_args(args, 'name')
@@ -1045,7 +1060,9 @@ class LandController:
             print(f'  Skipped (errors / disappeared): {totals["skipped"]}')
         if dry_run:
             print('Run again without --dry-run to apply.')
-        return _lock_errors_outcome(totals['lock_errors'])
+        outcome = _lock_errors_outcome(totals['lock_errors'])
+        done = totals['renamed'] + totals['merged']
+        return 0 if _nothing_succeeded(done, totals['skipped']) else outcome
 
     @staticmethod
     def list(args: core.Namespace):
@@ -1060,7 +1077,10 @@ class LandController:
                 argument 'name' filters to a specific land.
 
         Returns:
-            int: 1 if lands were found and displayed, 0 if no lands exist.
+            int: 1 if lands were found and displayed, or if the database
+            holds no land and no 'name' was given (nothing to list is not a
+            failure); 0 if 'name' matches no land. Both cases print
+            "No land created".
 
         Notes:
             For each land, displays: name, creation date, description, dictionary
@@ -1204,7 +1224,7 @@ class LandController:
                 print("\n")
             return 1
         print("No land created")
-        return 0
+        return 1 if name is None else 0
 
     @staticmethod
     def create(args: core.Namespace):
@@ -1219,7 +1239,9 @@ class LandController:
                 Optional argument 'lang' specifies language(s) for the land.
 
         Returns:
-            int: 1 indicating successful land creation.
+            int: 1 if the land was created, 0 if a land of that name already
+            exists (one line, `Land "<name>" already exists`, and nothing is
+            written).
 
         Notes:
             The language parameter can be a list or a single string. Multiple
@@ -1238,11 +1260,19 @@ class LandController:
         # Parse --fullhtml option (default FALSE for new lands)
         fullhtml_raw = core.get_arg_option('fullhtml', args, set_type=str, default=None)
         store_html = fullhtml_raw.upper() == 'TRUE' if fullhtml_raw else False
-        land = model.Land.create(
-            name=args.name,
-            description=args.desc,
-            lang=lang_str,
-            fullhtml=store_html)
+        try:
+            land = model.Land.create(
+                name=args.name,
+                description=args.desc,
+                lang=lang_str,
+                fullhtml=store_html)
+        except IntegrityError:
+            # The unique name is the expected cause; any other constraint
+            # keeps its traceback.
+            if model.Land.get_or_none(model.Land.name == args.name) is None:
+                raise
+            print('Land "%s" already exists' % args.name)
+            return 0
         os.makedirs(os.path.join(settings.data_location, 'lands/%s') % land.id, exist_ok=True)
         html_status = "enabled" if store_html else "disabled"
         print(f'Land "{args.name}" created (fullhtml={html_status})')
@@ -1363,7 +1393,9 @@ class LandController:
                 must be provided.
 
         Returns:
-            int: 1 if URLs were processed successfully, 0 if land not found.
+            int: 1 if URLs were processed successfully, none given included,
+                0 if land not found or if URLs were given and none was added
+                (every one refused as not crawlable).
 
         Notes:
             URLs from the file are read line by line with UTF-8 encoding. Each
@@ -1388,7 +1420,9 @@ class LandController:
                     urls_count += 1
                     print(f"Added URL: {url} to land {args.land}")
             print('%s URLs created in land %s' % (urls_count, args.land))
-            return 1
+            # A blank line of the file is not a URL given.
+            given = len([url for url in urls if url.strip()])
+            return 0 if _nothing_succeeded(urls_count, given - urls_count) else 1
         return 0
 
     @staticmethod
@@ -1731,8 +1765,10 @@ class LandController:
                 'depth' (expression depth filter).
 
         Returns:
-            int: 1 if crawl completed successfully, 0 if land not found or
-            if a write was lost to a lock held by another writer.
+            int: 1 if crawl completed successfully, nothing left to fetch
+            included; 0 if land not found, if every expression attempted was
+            an error, or if a write was lost to a lock held by another
+            writer.
 
         Notes:
             Uses asyncio event loop for concurrent requests. Respects
@@ -1790,7 +1826,8 @@ class LandController:
             store_html=store_html, retry_status=retry_status, issue_mode=issue_mode,
             lock_sink=lock_errors.append))
         print("%d expressions processed (%d errors)" % results)
-        return _lock_errors_outcome(len(lock_errors))
+        outcome = _lock_errors_outcome(len(lock_errors))
+        return 0 if _nothing_succeeded(*results) else outcome
 
     @staticmethod
     def readable(args: core.Namespace):
@@ -1808,7 +1845,10 @@ class LandController:
                 validation).
 
         Returns:
-            int: 1 if processing completed successfully, 0 if land not found.
+            int: 1 if processing completed successfully, nothing left to
+            process included; 0 if land not found, if every expression
+            attempted was an error, or if a write was lost to a lock held by
+            another writer.
 
         Notes:
             Merge strategies: 'smart_merge' (default, intelligent fusion),
@@ -1850,13 +1890,16 @@ class LandController:
         issue_mode = True if getattr(args, 'issuecrawl', False) else None
 
         loop = _get_event_loop()
+        lock_errors: List[Any] = []
         results = loop.run_until_complete(
             run_readable_pipeline(land, fetch_limit, depth_limit, merge_strategy,
-                                  llm_enabled, issue_mode=issue_mode)
+                                  llm_enabled, issue_mode=issue_mode,
+                                  lock_sink=lock_errors.append)
         )
 
         print("%d expressions processed (%d errors)" % results)
-        return 1
+        outcome = _lock_errors_outcome(len(lock_errors))
+        return 0 if _nothing_succeeded(*results) else outcome
 
     @staticmethod
     def export(args: core.Namespace):
@@ -1873,8 +1916,9 @@ class LandController:
                 expressions.
 
         Returns:
-            int: 1 if export completed successfully, 0 if land not found or
-                invalid export type specified.
+            int: 1 if at least one record was exported, 0 if land not found,
+                invalid export type specified, or no record passed the
+                filters ("No records to export"; the file is still written).
 
         Notes:
             Valid export types: 'pagecsv' (page metadata CSV), 'fullpagecsv'
@@ -1932,10 +1976,10 @@ class LandController:
                                                 set_type=str, default=None)
                 resolve_twins = (twins_raw is not None
                                  and twins_raw.upper() == 'TRUE')
-                core.export_land(land, args.type, minimum_relevance,
-                                 fullhtml=store_html, link_profile=link_profile,
-                                 method=method, resolve_twins=resolve_twins)
-                return 1
+                count = core.export_land(land, args.type, minimum_relevance,
+                                         fullhtml=store_html, link_profile=link_profile,
+                                         method=method, resolve_twins=resolve_twins)
+                return 1 if count > 0 else 0
             print('Invalid export type "%s" [%s]' % (args.type, ', '.join(valid_types)))
         return 0
 
@@ -2404,14 +2448,18 @@ class TagController:
                 content.
 
         Returns:
-            int: 1 if export completed successfully, 0 if land not found or
-                invalid export type specified.
+            int: 1 if at least one row was exported, 0 if land not found,
+                invalid export type specified, or no row passed the
+                threshold ("No records to export"; the file still holds its
+                header).
 
         Notes:
             Valid export types: 'matrix' (tag co-occurrence matrix), 'content'
             (tagged content snippets). Delegates to core.export_tags for the
             actual export logic. Minimum relevance filter applies to the
-            expressions containing the tagged content.
+            expressions containing the tagged content: an integer, 1 by
+            default; an excerpt whose expression is below it, or has no
+            relevance, is left out and counted on the `Tagged content` line.
         """
         minimum_relevance = 1
         core.check_args(args, ('name', 'type'))
@@ -2426,8 +2474,8 @@ class TagController:
             print('Land "%s" not found' % args.name)
         else:
             if args.type in valid_types:
-                core.export_tags(land, args.type, minimum_relevance)
-                return 1
+                count = core.export_tags(land, args.type, minimum_relevance)
+                return 1 if count > 0 else 0
             print('Invalid export type "%s" [%s]' % (args.type, ', '.join(valid_types)))
         return 0
 

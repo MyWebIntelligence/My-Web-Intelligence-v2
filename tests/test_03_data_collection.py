@@ -152,7 +152,8 @@ class TestLandReadableMocked:
         )
 
         # Mock readable pipeline
-        async def mock_readable_pipeline(land_obj, limit, depth, merge, llm, issue_mode=None):
+        async def mock_readable_pipeline(land_obj, limit, depth, merge, llm, issue_mode=None,
+                                         **kwargs):
             expr_upd = model.Expression.get(model.Expression.id == expr.id)
             expr_upd.readable = "Extracted readable content"
             expr_upd.title = "Article Title"
@@ -198,7 +199,8 @@ class TestLandReadableMocked:
 
         process_count = [0]
 
-        async def mock_readable_pipeline(land_obj, limit, depth, merge, llm, issue_mode=None):
+        async def mock_readable_pipeline(land_obj, limit, depth, merge, llm, issue_mode=None,
+                                         **kwargs):
             count = min(limit or 3, 3)
             process_count[0] = count
             return (count, 0)

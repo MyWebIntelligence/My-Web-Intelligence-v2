@@ -299,13 +299,28 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 ## Notes générales
 
-*   **Codes de sortie.** `0` succès ; `1` échec métier (land introuvable,
-    rien à faire, confirmation annulée, écriture perdue sur une base
-    verrouillée ou exception non rattrapée) ;
-    `2` erreur d'usage argparse. Jusqu'en 2026-09, toute exécution sortait en `0`,
-    si bien qu'un enchaînement comme `mywi.py land crawl ... && mywi.py land export ...`
-    continuait après une étape qui avait échoué. Si un de vos scripts comptait
-    là-dessus, il s'arrêtera désormais là où il aurait toujours dû s'arrêter.
+**Codes de sortie.** Le code dit comment le travail s'est passé, et non
+seulement que la commande est allée à son terme.
+
+| Code | Sens |
+|------|------|
+| 0 | Le travail est fait, ou il n'y avait rien à faire (`land list` sur une base sans land, un `land crawl` sans page restant à récupérer). |
+| 1 | Un land introuvable (`land list --name=<absent>` compris), un nom de land déjà pris (`Land "<nom>" already exists`), une valeur refusée (un type d'export inconnu), une confirmation refusée, un export sans enregistrement (`No records to export` ; le fichier est écrit quand même), une exécution dont toutes les unités tentées ont échoué, une écriture perdue sur une base verrouillée, un fichier `--db` introuvable, une exception non rattrapée. |
+| 2 | Une erreur d'usage signalée par argparse (une option inconnue, une valeur manquante). |
+
+Un échec partiel sort en `0` avec son compte : quand des unités échouent
+et qu'au moins une réussit, la ligne de résumé compte les erreurs
+(`N expressions processed (M errors)`). Six commandes échouent quand toutes
+les unités tentées ont échoué : `land crawl`, `land readable`,
+`land consolidate` et `db fix_archive_domains` (des expressions tentées,
+aucune traitée ou mise à jour), `land normalize` (des changements sautés
+sur une erreur, aucun renommage ni fusion) et `land addurl` (des URL
+données, aucune ajoutée, toutes refusées comme non crawlables). Jusqu'en
+2026-09, toute exécution sortait en `0`, si bien qu'un enchaînement comme
+`mywi.py land crawl ... && mywi.py land export ...` continuait après une
+étape qui avait échoué. Si un de vos scripts comptait là-dessus, il
+s'arrêtera désormais là où il aurait toujours dû s'arrêter.
+
 *   **Version.** `uv run python mywi.py --version` affiche
     `mywebintelligence <version>` et sort en `0`. La commande ne demande ni
     `settings.py` ni dossier de données, et `--help` ne la liste pas. Où que
@@ -373,6 +388,9 @@ uv run python mywi.py land create --name="MyResearchTopic" --desc="A description
 | --lang      | str    | Non    | fr      | Code de langue du land (défaut : fr)        |
 | --fullhtml  | str    | Non    | FALSE   | Si `TRUE`, les crawls de ce land stockent par défaut le HTML brut dans `expression.html` |
 
+Un nom déjà pris est refusé : la commande affiche
+`Land "<nom>" already exists`, n'écrit rien et sort en `1`.
+
 **Exemple :**
 ```bash
 uv run python mywi.py land create --name="AsthmaResearch" --desc="Research on asthma and air quality" --lang="en"
@@ -399,6 +417,10 @@ Lister tous les lands ou afficher les propriétés d'un land précis.
 | Option   | Type | Requis | Défaut | Description                          |
 |----------|------|--------|--------|--------------------------------------|
 | --name   | str  | Non    |        | Nom du land dont afficher le détail  |
+
+Sur une base sans land, `land list` affiche `No land created` et sort en
+`0` : rien à lister n'est pas un échec. Avec `--name` d'un land qui n'existe
+pas, la commande affiche la même ligne et sort en `1`.
 
 La vue détaillée affiche, pour chaque land :
 - Le nombre de termes du dictionnaire.
@@ -985,6 +1007,11 @@ uv run python mywi.py land export --name="MyResearchTopic" --type=EXPORT_TYPE [-
 | --type   | str    | Oui    |        | Type d'export (voir ci-dessous)                                             |
 | --minrel | int    | Non    |        | Pertinence minimale des expressions incluses dans l'export                  |
 
+Un export qui n'écrit aucun enregistrement affiche `No records to export,
+check crawling state or lower minimum relevance threshold` et sort en `1`.
+Le fichier est écrit quand même : vide, ou réduit à son en-tête, ou
+`{"nodes": [], "links": []}` pour les deux graphes JSON.
+
 **Valeurs d'EXPORT_TYPE :**
 - `pagecsv` : CSV des pages
 - `pagegexf` : graphe GEXF des pages — **arêtes inter-domaines uniquement**. Une arête entre deux pages du même site est écartée, alors que `nodelinkcsv` (`*_pageslinks.csv`) et `pagesjson` la conservent. C'est délibéré (une carte de pages dans Gephi se lit en général pour la circulation entre sites), mais cela signifie que le GEXF et le CSV d'un même land ne portent pas le même nombre d'arêtes : utilisez `nodelinkcsv` ou `pagesjson` pour le graphe de pages complet.
@@ -1114,11 +1141,25 @@ uv run python mywi.py tag export --name="MyResearchTopic" --type=EXPORT_TYPE [--
 |----------|--------|--------|--------|-----------------------------------------------------------------------------|
 | --name   | str    | Oui    |        | Nom du land dont on exporte les tags                                        |
 | --type   | str    | Oui    |        | Type d'export (voir ci-dessous)                                             |
-| --minrel | int    | Non    |        | Pertinence minimale du contenu tagué inclus dans l'export                   |
+| --minrel | int    | Non    | 1      | Pertinence minimale de la page qui porte un extrait tagué                   |
 
 **Valeurs d'EXPORT_TYPE :**
 - `matrix` : matrice de co-occurrence des tags
 - `content` : contenu associé aux tags
+
+`--minrel` est un entier, `1` par défaut. Un extrait est exporté quand la
+page qui le porte a une pertinence égale ou supérieure au seuil ; un
+extrait porté par une page en dessous, ou par une page sans pertinence, est
+écarté, et compté ; de même un extrait dont le tag a perdu son tag parent,
+qui n'a pas de chemin sous lequel s'écrire. La commande affiche la ligne de `land export`,
+`Successfully exported <n> records to <chemin>`, où `n` compte les lignes
+du fichier (une par page pour `matrix`, une par extrait pour `content`),
+puis les extraits du land que le seuil a gardés et écartés :
+`Tagged content: <k> exported, <l> left out by --minrel=<m>`. Sans ligne à
+écrire, elle affiche `No records to export, check tagging state or lower
+minimum relevance threshold` et la même ligne `Tagged content`, et sort en
+`1` ; le fichier ne contient que son en-tête. `--minrel=0` fait entrer les
+pages de pertinence 0, non les pages sans pertinence.
 
 **Exemples :**
 ```bash
@@ -1570,7 +1611,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
-- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur, elle est enregistrée sans son texte lisible, et le `land crawl` suivant la saute comme déjà récupérée. `land crawl --name=LAND --http=200` rend son texte à la page, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est un cas moindre : la page garde son texte, sans ces médias.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur, elle est enregistrée sans son texte lisible, et le `land crawl` suivant la saute comme déjà récupérée. `land crawl --name=LAND --http=200` rend son texte à la page, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est un cas moindre : la page garde son texte, sans ces médias.
 
 ## Bonnes pratiques — performance
 

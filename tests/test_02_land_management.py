@@ -82,11 +82,12 @@ class TestLandCreate:
         assert "fr" in land.lang
         assert "en" in land.lang
 
-    def test_create_duplicate_land_fails(self, fresh_db):
-        """Créer deux lands avec le même nom échoue."""
+    def test_create_duplicate_land_fails(self, fresh_db, capsys):
+        """Créer deux lands avec le même nom échoue : un message et le
+        retour 0, sans exception (la trace Python était la seule réponse)."""
         controller = fresh_db["controller"]
+        model = fresh_db["model"]
         core = fresh_db["core"]
-        import peewee
 
         name = rand_name("test")
 
@@ -96,27 +97,51 @@ class TestLandCreate:
         )
         assert ret1 == 1
 
-        # Deuxième création avec le même nom devrait lever IntegrityError
+        # Deuxième création avec le même nom : refusée, le premier land reste
+        ret2 = controller.LandController.create(
+            core.Namespace(name=name, desc="Other land", lang=["en"])
+        )
+
+        assert ret2 == 0
+        assert 'Land "%s" already exists' % name in capsys.readouterr().out
+        lands = list(model.Land.select().where(model.Land.name == name))
+        assert [land.description for land in lands] == ["Test land"]
+
+    def test_create_keeps_another_integrity_error(self, fresh_db, monkeypatch,
+                                                  capsys):
+        """Seul un nom déjà pris est reconnu : une autre contrainte en échec,
+        sur un nom libre, garde son exception et n'est pas annoncée comme
+        un doublon."""
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        import peewee
+
+        def failing_create(**fields):
+            raise peewee.IntegrityError("CHECK constraint failed: land")
+
+        monkeypatch.setattr(model.Land, "create", failing_create)
+
         with pytest.raises(peewee.IntegrityError):
             controller.LandController.create(
-                core.Namespace(name=name, desc="Test land", lang=["fr"])
-            )
+                core.Namespace(name=rand_name("test"), desc="d", lang=["fr"]))
+        assert "already exists" not in capsys.readouterr().out
 
 
 class TestLandList:
     """Tests for land listing."""
 
     def test_list_empty(self, fresh_db, capsys):
-        """land list sur DB vide retourne liste vide."""
+        """land list sur DB vide : rien à lister n'est pas un échec."""
         controller = fresh_db["controller"]
         core = fresh_db["core"]
 
         ret = controller.LandController.list(core.Namespace(name=None))
 
-        # Return 0 when no lands (expected behavior)
-        assert ret == 0, "List should return 0 when no lands exist"
+        # Nothing to list is a success; only an absent --name fails.
+        assert ret == 1, "List should succeed when no lands exist"
         output = capsys.readouterr().out
-        assert "No land" in output or len(output.strip()) == 0
+        assert "No land created" in output
 
     def test_list_shows_created_lands(self, fresh_db, capsys):
         """Après création, land list affiche le land."""

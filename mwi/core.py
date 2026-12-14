@@ -3356,6 +3356,11 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
         resolve_twins: nodelinkcsv only. Re-attach body links stored towards
             an out-of-network twin (URL variant) of a corpus page to that page.
 
+    Returns:
+        int: the number of records written, as counted by the writer of the
+        type. 0 when no record passed the filters; the file is written all
+        the same.
+
     Notes:
         - Output filename includes land name, export type, and timestamp.
         - Files are saved to settings.data_location directory.
@@ -3377,6 +3382,7 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
         print("Successfully exported %s records to %s" % (count, filename))
     else:
         print("No records to export, check crawling state or lower minimum relevance threshold")
+    return count
 
 
 def export_tags(land: model.Land, export_type: str, minimum_relevance: int):
@@ -3390,22 +3396,33 @@ def export_tags(land: model.Land, export_type: str, minimum_relevance: int):
         export_type: The export format (e.g., 'matrix', 'content').
         minimum_relevance: Minimum relevance score filter for expressions.
 
+    Returns:
+        int: the number of data rows written; 0 when no row passed the
+        threshold (the file holds its header alone).
+
     Notes:
         - Output filename includes land name, export type, and timestamp.
         - Always exports to CSV format.
         - Files are saved to settings.data_location directory.
-        - Prints success or error message.
+        - Prints the line of `land export`, `Successfully exported <n>
+          records to <path>` or `No records to export`, then
+          `Tagged content: <k> exported, <l> left out by --minrel=<m>`: the
+          excerpts of the land that the threshold kept and left out.
         - See Export class for tag export details.
     """
     date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     filename = path.join(settings.data_location, 'export_tags_%s_%s_%s.csv') \
         % (land.name, export_type, date_tag)
     export = Export(export_type, land, minimum_relevance)
-    res = export.export_tags(filename)
-    if res == 1:
-        print("Successfully exported %s" % filename)
+    count = export.export_tags(filename)
+    kept, left_out = export.tagged_content_counts()
+    if count > 0:
+        print("Successfully exported %s records to %s" % (count, filename))
     else:
-        print("Error exporting %s" % filename)
+        print("No records to export, check tagging state or lower minimum relevance threshold")
+    print("Tagged content: %d exported, %d left out by --minrel=%d"
+          % (kept, left_out, minimum_relevance))
+    return count
 
 
 def update_heuristic(land: Optional[model.Land] = None, *,

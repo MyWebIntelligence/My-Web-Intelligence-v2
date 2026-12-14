@@ -297,13 +297,27 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 ## General Notes
 
-*   **Exit codes.** `0` success; `1` business failure (land not found,
-    nothing to do, a cancelled confirmation, a write lost to a locked
-    database, or an unhandled exception);
-    `2` argparse usage error. Until 2026-09 every run exited `0`, so a chain
-    like `mywi.py land crawl ... && mywi.py land export ...` carried on after a
-    step that had failed. If a script of yours relied on that, it will now stop
-    where it should have stopped all along.
+**Exit codes.** The code tells how the work went, not merely that the
+command reached its end.
+
+| Code | Meaning |
+|------|---------|
+| 0 | The work was done, or there was nothing to do (`land list` on a database without land, a `land crawl` with no page left to fetch). |
+| 1 | A land not found (`land list --name=<absent>` included), a land name already taken (`Land "<name>" already exists`), a value refused (an unknown export type), a confirmation refused, an export without a record (`No records to export`; the file is written all the same), a run where every unit attempted failed, a write lost to a locked database, a `--db` file not found, an unhandled exception. |
+| 2 | A usage error reported by argparse (an unknown option, a missing value). |
+
+A partial failure exits `0` with its count: when some units fail and at
+least one succeeds, the summary line counts the errors
+(`N expressions processed (M errors)`). Six commands fail when every unit
+attempted failed: `land crawl`, `land readable`, `land consolidate` and
+`db fix_archive_domains` (expressions tried, none processed or updated),
+`land normalize` (changes skipped on an error, none renamed or merged) and
+`land addurl` (URLs given, none added, every one refused as not
+crawlable). Until 2026-09 every run exited `0`, so a chain like
+`mywi.py land crawl ... && mywi.py land export ...` carried on after a step
+that had failed. If a script of yours relied on that, it will now stop
+where it should have stopped all along.
+
 *   **Version.** `uv run python mywi.py --version` prints
     `mywebintelligence <version>` and exits `0`. It needs neither `settings.py`
     nor a data folder, and `--help` does not list it. Wherever `--version`
@@ -371,6 +385,9 @@ uv run python mywi.py land create --name="MyResearchTopic" --desc="A description
 | --lang      | str    | No       | fr      | Language code for the land (default: fr)    |
 | --fullhtml  | str    | No       | FALSE   | When `TRUE`, this land's crawls store the raw HTML in `expression.html` by default |
 
+A name already taken is refused: the command prints
+`Land "<name>" already exists`, writes nothing and exits `1`.
+
 **Example:**
 ```bash
 uv run python mywi.py land create --name="AsthmaResearch" --desc="Research on asthma and air quality" --lang="en"
@@ -397,6 +414,10 @@ List all lands or show properties of a specific land.
 | Option   | Type | Required | Default | Description                      |
 |----------|------|----------|---------|----------------------------------|
 | --name   | str  | No       |         | Name of the land to show details |
+
+On a database without land, `land list` prints `No land created` and exits
+`0`: nothing to list is not a failure. With `--name` of a land that does not
+exist, it prints the same line and exits `1`.
 
 The detailed view shows, for each land:
 - Number of dictionary terms.
@@ -971,6 +992,11 @@ uv run python mywi.py land export --name="MyResearchTopic" --type=EXPORT_TYPE [-
 | --type   | str    | Yes      |         | Export type (see below)                                                     |
 | --minrel | int    | No       |         | Minimum relevance for expressions to be included in the export              |
 
+An export that writes no record prints `No records to export, check
+crawling state or lower minimum relevance threshold` and exits `1`. The
+file is written all the same: empty, or holding its header, or
+`{"nodes": [], "links": []}` for the two JSON graphs.
+
 **EXPORT_TYPE values:**
 - `pagecsv`: CSV of pages
 - `pagegexf`: GEXF graph of pages — **inter-domain edges only**. An edge between two pages of the same site is dropped, while `nodelinkcsv` (`*_pageslinks.csv`) and `pagesjson` keep it. Deliberate (a Gephi page map is usually read for inter-site circulation), but it means the GEXF and the CSV of the same land do not carry the same edge count: use `nodelinkcsv` or `pagesjson` for the complete page graph.
@@ -1095,11 +1121,25 @@ uv run python mywi.py tag export --name="MyResearchTopic" --type=EXPORT_TYPE [--
 |----------|--------|----------|---------|-----------------------------------------------------------------------------|
 | --name   | str    | Yes      |         | Name of the land whose tags to export                                       |
 | --type   | str    | Yes      |         | Export type (see below)                                                     |
-| --minrel | int    | No       |         | Minimum relevance for tag content to be included in the export              |
+| --minrel | int    | No       | 1       | Minimum relevance of the page that carries a tagged excerpt                 |
 
 **EXPORT_TYPE values:**
 - `matrix`: Tag co-occurrence matrix
 - `content`: Content associated with tags
+
+`--minrel` is an integer, `1` by default. An excerpt is exported when the
+page that carries it has a relevance at or above the threshold; an excerpt
+on a page below it, or on a page without relevance, is left out, and
+counted; so is an excerpt whose tag has lost its parent tag, which has no
+path to be written under. The command prints the line of `land export`,
+`Successfully exported <n> records to <path>`, where `n` counts the rows of
+the file (one per page for `matrix`, one per excerpt for `content`), then
+the excerpts of the land that the threshold kept and left out:
+`Tagged content: <k> exported, <l> left out by --minrel=<m>`. Without a row
+to write, it prints `No records to export, check tagging state or lower
+minimum relevance threshold` and the same `Tagged content` line, and exits
+`1`; the file holds its header alone. `--minrel=0` takes in the pages of
+relevance 0, not the pages without relevance.
 
 **Examples:**
 ```bash
@@ -1545,7 +1585,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error, it is stored without its readable text, and the next `land crawl` skips it as already fetched. `land crawl --name=LAND --http=200` gives the page its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is a lesser case: the page keeps its text and misses those media.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error, it is stored without its readable text, and the next `land crawl` skips it as already fetched. `land crawl --name=LAND --http=200` gives the page its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is a lesser case: the page keeps its text and misses those media.
 
 ## Best Practices — Performance
 

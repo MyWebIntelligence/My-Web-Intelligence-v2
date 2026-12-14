@@ -8,12 +8,15 @@ import json
 import pytest
 
 
-def _export_graph(populated, export_type, minrel):
+def _export_graph(populated, export_type, minrel, expected_ret=1):
     """Run a JSON force-graph export and return the parsed {nodes, links} dict.
 
     Reads the produced file *immediately* after the export so that two exports
     issued within the same wall-clock second (identical timestamp -> identical
     filename, the file being overwritten in place) are each captured correctly.
+
+    `expected_ret` is the controller code: 0 for an export without a record,
+    which still writes its file.
     """
     controller = populated["controller"]
     core = populated["core"]
@@ -22,7 +25,7 @@ def _export_graph(populated, export_type, minrel):
     ret = controller.LandController.export(
         core.Namespace(name=name, type=export_type, minrel=minrel)
     )
-    assert ret == 1
+    assert ret == expected_ret
     files = sorted(
         glob.glob(os.path.join(data_dir, f"export_land_*{export_type}*.json"))
     )
@@ -306,8 +309,9 @@ class TestTagExport:
 
         assert ret == 1
 
-    def test_tag_export_matrix(self, land_with_tags):
-        """tag export --type=matrix génère la matrice de co-occurrence."""
+    def test_tag_export_matrix(self, land_with_tags, capsys):
+        """tag export --type=matrix génère la matrice de co-occurrence, une
+        ligne par expression taggée."""
         controller = land_with_tags["controller"]
         core = land_with_tags["core"]
         name = land_with_tags["name"]
@@ -317,6 +321,7 @@ class TestTagExport:
         )
 
         assert ret == 1
+        assert "Successfully exported 3 records to" in capsys.readouterr().out
 
     def test_tag_export_minrel(self, land_with_tags):
         """--minrel filtre le contenu exporté."""
@@ -330,6 +335,82 @@ class TestTagExport:
         )
 
         assert ret == 1
+
+    def test_counts_exported_and_left_out(self, land_with_tags, capsys):
+        """--minrel=2 : deux extraits sortent (pertinences 2 et 3), le
+        troisième (pertinence 1) est compté écarté au lieu de disparaître."""
+        controller = land_with_tags["controller"]
+        core = land_with_tags["core"]
+        name = land_with_tags["name"]
+
+        ret = controller.TagController.export(
+            core.Namespace(name=name, type="content", minrel=2)
+        )
+
+        out = capsys.readouterr().out
+        assert ret == 1
+        assert "Successfully exported 2 records to" in out
+        assert "Tagged content: 2 exported, 1 left out by --minrel=2" in out
+        path = out.split("Successfully exported 2 records to ")[1].splitlines()[0]
+        with open(path, encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        assert sorted(r["content"] for r in rows) == ["Tagged snippet 2", "Tagged snippet 3"]
+
+    def test_annotation_on_a_zero_relevance_page_is_reported(self, land_with_tags,
+                                                             fresh_db, capsys):
+        """Une annotation portée par une page de pertinence 0, ou sans
+        pertinence, est écartée par le seuil par défaut (1) : elle est
+        comptée, non tue."""
+        controller = land_with_tags["controller"]
+        core = land_with_tags["core"]
+        model = fresh_db["model"]
+        name = land_with_tags["name"]
+        for relevance in (0, None):
+            rejected = model.Expression.create(
+                land=land_with_tags["land"], domain=land_with_tags["expressions"][0].domain,
+                url="https://example.com/rejected-%s" % relevance, relevance=relevance)
+            model.TaggedContent.create(tag=land_with_tags["tags"][0], expression=rejected,
+                                       text="Tagged snippet 0", from_char=0, to_char=16)
+
+        ret = controller.TagController.export(
+            core.Namespace(name=name, type="content", minrel=None)
+        )
+
+        out = capsys.readouterr().out
+        assert ret == 1
+        assert "Successfully exported 3 records to" in out
+        assert "Tagged content: 3 exported, 2 left out by --minrel=1" in out
+
+    def test_excerpt_of_a_tag_without_root_is_left_out(self, fresh_db, capsys):
+        """Un tag dont le parent manque (base écrite sans clés étrangères) n'a
+        pas de chemin : l'export n'écrit pas son extrait, la ligne de comptes
+        le range parmi les écartés au lieu de l'annoncer exporté."""
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        model = fresh_db["model"]
+        controller.LandController.create(
+            core.Namespace(name="orphan_tag_land", desc="d", lang=["fr"]))
+        land = model.Land.get(model.Land.name == "orphan_tag_land")
+        expr = model.Expression.create(
+            land=land, domain=model.Domain.create(name="a.example"),
+            url="https://a.example/p", relevance=1)
+        model.DB.execute_sql("PRAGMA foreign_keys=OFF")
+        model.DB.execute_sql(
+            "INSERT INTO tag (land_id, parent_id, name, sorting, color) "
+            "VALUES (?, 9999, 'Orphan', 1, '#000000')", (land.id,))
+        model.DB.execute_sql("PRAGMA foreign_keys=ON")
+        tag = model.Tag.get(model.Tag.name == "Orphan")
+        model.TaggedContent.create(tag=tag, expression=expr, text="snippet",
+                                   from_char=0, to_char=7)
+
+        ret = controller.TagController.export(
+            core.Namespace(name="orphan_tag_land", type="content", minrel=None)
+        )
+
+        out = capsys.readouterr().out
+        assert ret == 0
+        assert "No records to export" in out
+        assert "Tagged content: 0 exported, 1 left out by --minrel=1" in out
 
 
 class TestLandExportNodesJSON:
@@ -421,8 +502,8 @@ class TestLandExportNodesJSON:
         assert high["links"] == []
 
     def test_empty_graph(self, populated_land):
-        """minrel=100 -> graphe vide écrit, ret==1, sans lever."""
-        graph = _export_graph(populated_land, "nodesjson", 100)
+        """minrel=100 -> graphe vide écrit, ret==0 (aucun enregistrement), sans lever."""
+        graph = _export_graph(populated_land, "nodesjson", 100, expected_ret=0)
 
         assert graph == {"nodes": [], "links": []}
 
@@ -586,8 +667,8 @@ class TestLandExportPagesJSON:
         assert graph["links"] == []
 
     def test_empty_graph(self, populated_land):
-        """minrel=100 -> graphe vide écrit, ret==1."""
-        graph = _export_graph(populated_land, "pagesjson", 100)
+        """minrel=100 -> graphe vide écrit, ret==0 (aucun enregistrement)."""
+        graph = _export_graph(populated_land, "pagesjson", 100, expected_ret=0)
 
         assert graph == {"nodes": [], "links": []}
 

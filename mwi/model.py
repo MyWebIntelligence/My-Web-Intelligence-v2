@@ -56,9 +56,10 @@ def is_lock_error(exc: BaseException) -> bool:
 
     True for a Peewee ``OperationalError`` whose message contains "locked":
     "database is locked" once ``busy_timeout`` has expired, "database table
-    is locked" for a table-level conflict. `land crawl`, `land consolidate`
-    and `land normalize` count these apart from their other errors, because
-    the cause is another writer, not the page or the row being processed.
+    is locked" for a table-level conflict. `land crawl`, `land readable`,
+    `land consolidate` and `land normalize` count these apart from their
+    other errors, because the cause is another writer, not the page or the
+    row being processed.
     """
     return isinstance(exc, OperationalError) and 'locked' in str(exc)
 

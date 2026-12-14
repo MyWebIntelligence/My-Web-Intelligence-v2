@@ -288,6 +288,51 @@ class TestLockErrors:
                 < out.index("Lock errors (database is locked): 1"))
         assert ret == 0
 
+    def test_readable_reports_and_fails(self, short_timeout_db, monkeypatch,
+                                        capsys):
+        """The readable pipeline counted the lost write as one more page
+        error and the command still succeeded. The lock is held around the
+        writes of one page of two: the other one goes through, so the
+        failure is the lock's alone, not that of a run without success."""
+        m, core = short_timeout_db["model"], short_timeout_db["core"]
+        controller = short_timeout_db["controller"]
+        land, locked = _page(m, "lock_readable", fetched_at=datetime.now(),
+                             http_status="200")
+        other = m.Expression.create(
+            land=land, domain=locked.domain, depth=0,
+            url="https://lock-readable.example/other",
+            fetched_at=datetime.now(), http_status="200")
+        from mwi.readable_pipeline import MercuryReadablePipeline, MercuryResult
+
+        async def extract(self, url):
+            return MercuryResult(title="Un titre", markdown="Un texte lisible.")
+
+        real_apply = MercuryReadablePipeline._apply_updates
+
+        async def apply_under_lock(self, expression, update, dictionary):
+            if expression.id != locked.id:
+                return await real_apply(self, expression, update, dictionary)
+            with _write_lock(m.DB.database):
+                return await real_apply(self, expression, update, dictionary)
+
+        monkeypatch.setattr(MercuryReadablePipeline, "_extract_with_mercury",
+                            extract)
+        monkeypatch.setattr(MercuryReadablePipeline, "_apply_updates",
+                            apply_under_lock)
+
+        ret = controller.LandController.readable(core.Namespace(
+            name="lock_readable", limit=0, depth=None, merge="smart_merge",
+            llm="false"))
+
+        out = capsys.readouterr().out
+        assert "1 expressions processed (1 errors)" in out
+        assert "Lock errors (database is locked): 1" in out
+        assert (out.index("1 expressions processed (1 errors)")
+                < out.index("Lock errors (database is locked): 1"))
+        assert ret == 0
+        assert m.Expression.get_by_id(locked.id).readable_at is None
+        assert m.Expression.get_by_id(other.id).readable_at is not None
+
     def test_normalize_reports_and_fails(self, short_timeout_db, dedup_rules,
                                          capsys):
         m, core = short_timeout_db["model"], short_timeout_db["core"]
@@ -395,12 +440,19 @@ class TestLockErrors:
     def test_a_page_error_is_not_a_lock_error(self, fresh_db, monkeypatch,
                                               capsys):
         """An extraction failure stays a page error, whatever its wording:
-        the command keeps its success code and prints no lock line."""
+        the command keeps its success code and prints no lock line. A second
+        page goes through, since a run where every page fails is a failure
+        of its own."""
         m, core = fresh_db["model"], fresh_db["core"]
-        _page(m, "page_error")
+        land, failing = _page(m, "page_error")
+        m.Expression.create(land=land, domain=failing.domain, depth=0,
+                            url="https://page-error.example/other")
+        saving_worker = _saving_worker()
 
         async def failing_worker(expr, dictionary, session, **kwargs):
-            raise RuntimeError("extraction failed: content locked by a wall")
+            if expr.id == failing.id:
+                raise RuntimeError("extraction failed: content locked by a wall")
+            return await saving_worker(expr, dictionary, session, **kwargs)
 
         monkeypatch.setattr(core, "crawl_expression_with_media_analysis",
                             failing_worker)
@@ -408,7 +460,7 @@ class TestLockErrors:
         ret = _crawl(fresh_db, "page_error")
 
         out = capsys.readouterr().out
-        assert "0 expressions processed (1 errors)" in out
+        assert "1 expressions processed (1 errors)" in out
         assert "Lock errors" not in out
         assert ret == 1
 
@@ -417,16 +469,22 @@ class TestLockErrors:
                                                      monkeypatch, capsys):
         """The same guard for `land normalize`: a rename that fails for
         another reason is skipped, whatever its wording, and the command
-        keeps its success code."""
+        keeps its success code. A second rename goes through, since a run
+        where every change fails is a failure of its own."""
         m, core = fresh_db["model"], fresh_db["core"]
         controller = fresh_db["controller"]
         land = m.Land.create(name="plain_failure", description="t", lang="fr")
         domain = m.Domain.create(name="a.eu")
+        solo = m.Expression.create(land=land, domain=domain, depth=0,
+                                   url="http://www.a.eu/solo")
         m.Expression.create(land=land, domain=domain, depth=0,
-                            url="http://www.a.eu/solo")
+                            url="http://www.a.eu/other")
+        real_rename = normalize_pipeline._rename_one
 
         def failing_rename(expr, new_url, reset_status):
-            raise RuntimeError("rename refused: row locked by a rule")
+            if expr.id == solo.id:
+                raise RuntimeError("rename refused: row locked by a rule")
+            return real_rename(expr, new_url, reset_status)
 
         monkeypatch.setattr(normalize_pipeline, "_rename_one", failing_rename)
 
@@ -434,7 +492,7 @@ class TestLockErrors:
             core.Namespace(name="plain_failure"))
 
         out = capsys.readouterr().out
-        assert "renamed: 0, merged: 0" in out
+        assert "renamed: 1, merged: 0" in out
         assert "Skipped (errors / disappeared): 1" in out
         assert "Lock errors" not in out
         assert ret == 1
