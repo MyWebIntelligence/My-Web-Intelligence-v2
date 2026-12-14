@@ -79,3 +79,60 @@ def test_relative_link_points_at_a_versioned_file(readme, target):
     assert resolved.name in os.listdir(parent), (
         "%s links to %s, which does not exist under that exact name"
         % (readme, target))
+
+
+# The subprocess call contract: its heading, and the words a row uses when no
+# test guards its rule.
+CONTRACT_SECTIONS = {
+    'README.md': ('## Subprocess call contract', 'not guarded'),
+    'README_fr.md': ("## Contrat d'appel par sous-processus", 'non gardée'),
+}
+TEST_REF_RE = re.compile(r'tests/([\w/]+\.py)((?:::\w+)+)')
+
+
+def _cited_tests(rows):
+    return {'tests/%s%s' % ref for row in rows for ref in TEST_REF_RE.findall(row)}
+
+
+def _contract_rows(readme):
+    """Rows of the table of the call contract, header and separator left out."""
+    heading, _ = CONTRACT_SECTIONS[readme]
+    lines = (REPO_ROOT / readme).read_text(encoding='utf-8').splitlines()
+    assert heading in lines, '%s has no "%s" section' % (readme, heading)
+    rows = []
+    for line in lines[lines.index(heading) + 1:]:
+        if re.match(r'#{1,2} ', line):
+            break
+        if line.startswith('|'):
+            rows.append(line)
+    return rows[2:]
+
+
+@pytest.mark.parametrize('readme', sorted(CONTRACT_SECTIONS))
+def test_call_contract_cites_existing_tests(readme):
+    """Each rule of the contract names the test that guards it, or says none does.
+
+    A cited test must exist under that name in that file: a contract that
+    points at a test nobody can run guards nothing. The French contract
+    cites the same tests as the English one.
+    """
+    _, unguarded = CONTRACT_SECTIONS[readme]
+    rows = _contract_rows(readme)
+    assert rows, '%s: the call contract has no table' % readme
+    problems = []
+    for row in rows:
+        refs = TEST_REF_RE.findall(row)
+        if not refs and unguarded not in row:
+            problems.append('neither a test nor "%s": %s' % (unguarded, row[:60]))
+        for path, names in refs:
+            source = REPO_ROOT / 'tests' / path
+            text = source.read_text(encoding='utf-8') if source.is_file() else ''
+            for name in names.strip(':').split('::'):
+                if not re.search(r'^\s*(?:class|def)\s+%s\b' % name, text, re.MULTILINE):
+                    problems.append('tests/%s has no %s' % (path, name))
+    assert not problems, problems
+    cited = _cited_tests(rows)
+    assert cited, '%s: the call contract cites no test' % readme
+    if readme != 'README.md':
+        assert cited == _cited_tests(_contract_rows('README.md')), (
+            '%s and README.md cite different tests' % readme)

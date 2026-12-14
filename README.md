@@ -73,6 +73,7 @@ This README is also available in French: [README_fr.md](README_fr.md)
     - [Settings](#settings)
     - [Testing (developer view)](#testing-developer-view)
     - [Extending](#extending)
+  - [Subprocess call contract](#subprocess-call-contract)
 - [License](#license)
 
 ## Features
@@ -2077,6 +2078,25 @@ line per window indicating the covered dates and how many URLs SerpAPI returned.
 - Change language: pass `--lang` at land creation.
 - Add headers/proxy: edit `settings` or patch session logic.
 - Custom tags: use tag hierarchy, export flattens to paths.
+
+## Subprocess call contract
+
+What a program that runs `mywi.py` as a subprocess (an API, a job runner, a
+shell script) can rely on. Each rule names the tests that guard it; a rule
+that no test guards says so.
+
+| Rule | Where | Test |
+|------|-------|------|
+| 1. Launch `python mywi.py <object> <verb> [options]` from the repository root, with the interpreter of the project environment. The engine is not an installable package: no entry point, `[tool.uv] package = false`. | `mywi.py`, `pyproject.toml` | not guarded |
+| 2. Environment. `MYWI_DATA_DIR`, an absolute path, is where the default database (`mwi.db`), the exports, `lands/<id>/` and `nltk_data/` go, when `settings.py` reads it as the template does; empty, it counts as unset. Standard output is line buffered by `mywi.py` itself, so `PYTHONUNBUFFERED=1` changes nothing. `PYTHONDONTWRITEBYTECODE=1` keeps `.pyc` files out of the code tree. | `settings-example.py`, `mwi/model.py`, `mwi/core.py`, `mywi.py` | `tests/test_01_installation.py::TestSettingsTemplateEnvironment::test_empty_string_variables_fall_back_to_defaults`, `tests/test_09_url_normalize.py::TestDbOverrideDoesNotMoveExports::test_exports_stay_in_settings_data_location`, `tests/test_45_exit_code.py::TestStdoutIsLineBuffered::test_a_printed_line_survives_a_hard_exit`; `PYTHONDONTWRITEBYTECODE`: not guarded |
+| 3. `--db PATH`: an absolute path to a file that exists. It rebinds the database and nothing else: the exports and `lands/<id>/` still go to the data folder. A missing file exits `1` with `--db: file not found: <path>`, and is not created. | `mwi/cli.py` (`_switch_database`) | `tests/test_09_url_normalize.py::TestDbOverride::test_switch_database_rebinds_to_new_path`, `tests/test_09_url_normalize.py::TestDbOverride::test_switch_database_missing_file_raises`, `tests/test_09_url_normalize.py::TestDbOverrideDoesNotMoveExports::test_exports_stay_in_settings_data_location` |
+| 4. No command is read-only for the database file: every command that runs ends with `PRAGMA optimize`, which can write the planner statistics, failure included. `search check` does not open the database. Every command but `db setup`, `db migrate` and `search check` first reads the schema level; when a migration is pending it exits `1` without running, and without `PRAGMA optimize`. | `mwi/cli.py` (`call`, `_refresh_planner_statistics`) | `tests/test_51_planner_stats.py::TestPlannerStatistics::test_command_leaves_planner_statistics_behind`, `tests/test_57_schema_level.py::TestLevelCheck::test_search_check_is_exempt`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_lagging_database_exits_one` |
+| 5. Standard input. Five sites ask a question: `db setup`, `land delete`, `land reanalyze --suppress` and the two of `embedding reset`. `--force` skips it for `land delete`, `land reanalyze --suppress` and `embedding reset`; `db setup` has no such option. A closed stdin is a refusal: `Aborted (no input)`, exit `1`. | `mwi/controller.py` | `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_closed_stdin_aborts_without_a_traceback`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_forced_delete_reads_no_stdin`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_cancelled_confirmation_exits_one_and_keeps_the_land` |
+| 6. Exit codes: `0` when the work was done or there was nothing to do (a partial failure too, its errors counted in the summary), `1` for a refused or failed run, `2` for a usage error, on one line of stderr without a traceback. The full table is under **Exit codes**, in the general notes. | `mywi.py` | `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_success_exits_zero`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_business_failure_exits_one`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_engine_usage_error_exits_two`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_argparse_usage_error_still_exits_two` |
+| 7. Resume by rerun, for four commands: `land crawl` selects the pages not fetched yet, `land readable` those not yet through the readable pipeline, `land seorank` those without an SEO rank (unless `--force`), and `land urlist` merges into the pages already in the land. A rerun after a killed run goes on where it stopped. No other command is documented to resume. | `mwi/core.py`, `mwi/readable_pipeline.py`, `mwi/controller.py` | `tests/test_41_batch_pagination.py::TestCrawlLandPagination::test_default_selection_processes_every_pending_expression` (`land crawl`); the three others: not guarded |
+| 8. Import effects, for every command but `--version`: the engine loads `settings.py`, creates `<data folder>/nltk_data` and adds it to the NLTK search path, downloads `punkt` and `punkt_tab` when they are missing (network), sets `SSL_CERT_FILE` when unset and replaces the default HTTPS context of the process with one built on `certifi`. Without the tokenizers it prints a warning and uses a fallback tokenizer. `--version` is answered before that import. | `mwi/core.py`, `mywi.py` | `tests/test_55_version.py::TestVersionOption::test_loads_neither_the_cli_nor_settings`; the other effects: not guarded |
+| 9. Every option is declared for every command: an option that the command does not read is accepted without an error and ignored (`land list --minrel=3` runs as `land list`). Only a name that no command declares is a usage error. | `mwi/cli.py` (`command_input`) | not guarded |
+| 10. Scripts outside the dispatch. `scripts/prune_malformed_links.py` and `scripts/reconstruct_domains.py` write a database without going through `mwi.py`: no schema level check, no cascade guard, no `PRAGMA optimize`. `scripts/sqlite_recover.sh` forces a WAL checkpoint on its input. Run them by hand, on a copy, with no other writer. | `scripts/` | `tests/test_61_maintenance_scripts.py::TestPruneMalformedLinks::test_db_option_targets_the_given_file`; the rule itself: not guarded |
 
 ---
 
