@@ -358,7 +358,9 @@ class MercuryReadablePipeline:
                     f"Mercury extraction failed for {expression.url}: "
                     f"{mercury_result.error}")
                 setattr(expression, 'readable_at', datetime.now())
-                expression.save()
+                # The attempt date alone: the row was loaded before the
+                # extraction and may have been written by another since.
+                expression.save(only=[model.Expression.readable_at])
                 print(f"🕒 Marked readable attempt (failure) for {expression.url}")
                 return None
 
@@ -1042,9 +1044,18 @@ class MercuryReadablePipeline:
     def _persist_updates(self,
                          expression: model.Expression,
                          update: ExpressionUpdate) -> None:
-        """Apply the prepared updates. Called inside a transaction (A03bis)."""
+        """Apply the prepared updates. Called inside a transaction (A03bis).
+
+        The expression is saved on the columns `_apply_updates` assigned and
+        no other: the fields of the update, `readable_at`, and `relevance`
+        with `approved_at` when the text changed. The row was loaded before
+        the extraction and may have been written by another since.
+        """
         # Sauvegarde de l'expression
-        expression.save()
+        written = list(update.field_updates) + ['readable_at']
+        if 'readable' in update.field_updates:
+            written += ['relevance', 'approved_at']
+        expression.save(only=written)
 
         # Réconciliation des médias par URL (A04). Le purge-puis-recrée
         # d'avant tournait à CHAQUE `land readable`, y compris sans aucune

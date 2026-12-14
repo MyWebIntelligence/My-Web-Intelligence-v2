@@ -203,3 +203,250 @@ class TestControllerWiring:
             name='L', dry_run=None, reset_status=None, verbose=None, limit=0))
 
         assert ret == 1
+
+
+CASCADE_KEYS = ('media_lost', 'paragraphs_lost', 'tagged_lost')
+
+
+def _duplicates_with_children(fresh_db):
+    """Two collision groups under `dedup_rules`, one duplicate each.
+
+    The duplicate of `/p` carries one Media and one Paragraph, the duplicate
+    of `/q` one tagged excerpt. Two duplicates on purpose: what happens to an
+    annotated duplicate must not decide the Media and Paragraph counts.
+    Returns (land, plain duplicate, annotated duplicate).
+    """
+    model = fresh_db['model']
+    land, made = _land_with_variants(
+        fresh_db, ['https://a.eu/p', 'http://www.a.eu/p',
+                   'https://a.eu/q', 'http://www.a.eu/q'])
+    plain, annotated = made[1], made[3]
+    model.Media.create(expression=plain, url='https://a.eu/i.png', type='img')
+    model.Paragraph.create(expression=plain, domain=plain.domain,
+                           para_index=0, text='x', text_hash='hash_x')
+    _annotate(model, land, annotated)
+    return land, plain, annotated
+
+
+def _annotate(model, land, expression):
+    """One tagged excerpt on `expression`."""
+    tag = model.Tag.create(land=land, name='t', sorting=0, color='#000000')
+    return model.TaggedContent.create(tag=tag, expression=expression,
+                                      text='x', from_char=0, to_char=1)
+
+
+def _row_counts(model):
+    return {table.__name__: table.select().count()
+            for table in (model.Expression, model.ExpressionLink, model.Media,
+                          model.Paragraph, model.TaggedContent)}
+
+
+def _simulate(fresh_db, capsys):
+    """Output of `land normalize --dry-run` on land `L`, and its return."""
+    capsys.readouterr()
+    ret = fresh_db['controller'].LandController.normalize(
+        fresh_db['core'].Namespace(name='L', dry_run='TRUE'))
+    return capsys.readouterr().out, ret
+
+
+class TestDryRunCascadeCounts:
+    """A simulation left the three cascade counters at 0 and printed them:
+    the operator read "Cascade-deleted Media: 0" on a land whose real run
+    then deleted media. The simulation follows the real run: the annotated
+    duplicate is kept by both (see TestAnnotatedDuplicates), so no tagged
+    excerpt is lost and none is announced."""
+
+    def test_dry_run_counts_what_the_merge_would_delete(self, fresh_db,
+                                                        dedup_rules):
+        land, _, _ = _duplicates_with_children(fresh_db)
+
+        simulated = normalize_pipeline.normalize_land(land, dry_run=True)
+        applied = normalize_pipeline.normalize_land(land)
+
+        assert [simulated[k] for k in CASCADE_KEYS] == [1, 1, 0]
+        assert [applied[k] for k in CASCADE_KEYS] == [1, 1, 0]
+        assert simulated['annotated_kept'] == applied['annotated_kept'] == 1
+
+    def test_controller_prints_the_counts(self, fresh_db, dedup_rules,
+                                          capsys):
+        _duplicates_with_children(fresh_db)
+
+        out, ret = _simulate(fresh_db, capsys)
+
+        assert ret == 1, out
+        assert 'Would renamed: 0, merged: 1' in out
+        assert '  Cascade-deleted Media: 1\n' in out
+        assert '  Cascade-deleted Paragraph: 1\n' in out
+        assert '  Cascade-deleted TaggedContent: 0\n' in out
+
+    def test_dry_run_does_not_print_link_counts_it_did_not_compute(
+            self, fresh_db, dedup_rules, capsys):
+        """The remapping is not simulated: four lines at 0 said it was."""
+        model = fresh_db['model']
+        _, plain, _ = _duplicates_with_children(fresh_db)
+        other = model.Expression.get(model.Expression.url == 'https://a.eu/q')
+        model.ExpressionLink.create(source=other, target=plain)
+
+        out, _ = _simulate(fresh_db, capsys)
+
+        assert 'Links remapped' not in out
+        assert 'Links dropped' not in out
+        assert 'not simulated' in out
+
+    def test_a_real_run_still_prints_the_link_counts(self, fresh_db,
+                                                     dedup_rules, capsys):
+        """Guard, green before and after: the four link lines of a real run
+        are not touched."""
+        model = fresh_db['model']
+        _, plain, _ = _duplicates_with_children(fresh_db)
+        other = model.Expression.get(model.Expression.url == 'https://a.eu/q')
+        model.ExpressionLink.create(source=other, target=plain)
+        capsys.readouterr()
+
+        ret = fresh_db['controller'].LandController.normalize(
+            fresh_db['core'].Namespace(name='L'))
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert '  Links remapped (incoming): 1\n' in out
+        assert '  Links dropped  (incoming): 0\n' in out
+        assert '  Links remapped (outgoing): 0\n' in out
+        assert '  Links dropped  (outgoing): 0\n' in out
+        assert 'not simulated' not in out
+
+    def test_dry_run_deletes_nothing(self, fresh_db, dedup_rules):
+        """Guard, green before and after: counting is a read."""
+        model = fresh_db['model']
+        land, _, _ = _duplicates_with_children(fresh_db)
+        before = _row_counts(model)
+
+        normalize_pipeline.normalize_land(land, dry_run=True)
+
+        assert _row_counts(model) == before
+        assert before['Expression'] == 4
+
+
+class TestAnnotatedDuplicates:
+    """A merge deleted the duplicate and, by CASCADE, its tagged excerpts:
+    manual annotations that nothing recomputes. A duplicate that carries one
+    is left as it is, in both modes, and counted."""
+
+    def test_an_annotated_duplicate_is_kept_and_counted(self, fresh_db,
+                                                        dedup_rules):
+        model = fresh_db['model']
+        land, plain, annotated = _duplicates_with_children(fresh_db)
+        holder = model.Expression.get(model.Expression.url == 'https://a.eu/q')
+        other = model.Expression.get(model.Expression.url == 'https://a.eu/p')
+        # A merge would drop the first as a self-loop and remap the second.
+        model.ExpressionLink.create(source=holder, target=annotated)
+        model.ExpressionLink.create(source=annotated, target=other)
+
+        totals = normalize_pipeline.normalize_land(land)
+
+        assert [excerpt.expression_id
+                for excerpt in model.TaggedContent.select()] == [annotated.id]
+        kept = model.Expression.get_or_none(
+            model.Expression.id == annotated.id)
+        assert kept is not None
+        assert kept.url == 'http://www.a.eu/q'
+        assert sorted((link.source_id, link.target_id)
+                      for link in model.ExpressionLink.select()) == sorted(
+            [(holder.id, annotated.id), (annotated.id, other.id)])
+        assert totals['annotated_kept'] == 1
+        assert totals['tagged_lost'] == 0
+        # The other duplicate, which carries no excerpt, is merged as before.
+        assert totals['merged'] == 1
+        assert model.Expression.get_or_none(
+            model.Expression.id == plain.id) is None
+
+    def test_dry_run_announces_the_skip(self, fresh_db, dedup_rules, capsys):
+        land, _, _ = _duplicates_with_children(fresh_db)
+
+        out, ret = _simulate(fresh_db, capsys)
+        simulated = normalize_pipeline.normalize_land(land, dry_run=True)
+
+        assert ret == 1, out
+        assert '  Merges skipped (annotated duplicate): 1\n' in out
+        assert 'Would renamed: 0, merged: 1' in out
+        assert simulated['annotated_kept'] == 1
+        assert simulated['merged'] == 1
+
+    def test_a_real_run_prints_the_skip_line_and_succeeds(
+            self, fresh_db, dedup_rules, capsys):
+        """A kept duplicate is an outcome, not a failure: the command keeps
+        its success code."""
+        _duplicates_with_children(fresh_db)
+        capsys.readouterr()
+
+        ret = fresh_db['controller'].LandController.normalize(
+            fresh_db['core'].Namespace(name='L'))
+
+        out = capsys.readouterr().out
+        assert '  Merges skipped (annotated duplicate): 1\n' in out
+        assert 'Done. renamed: 0, merged: 1' in out
+        assert ret == 1, out
+
+    @pytest.mark.parametrize('dry_run', [True, False])
+    def test_the_mapping_omits_a_skipped_merge(self, fresh_db, dedup_rules,
+                                               dry_run):
+        """The mapping tells a consumer which ids went away: a row for a
+        merge that does not happen would send it to the wrong node."""
+        land, plain, _ = _duplicates_with_children(fresh_db)
+        rows = []
+
+        normalize_pipeline.normalize_land(land, dry_run=dry_run,
+                                          mapping_sink=rows.append)
+
+        assert [row[0] for row in rows] == [plain.id]
+
+    @pytest.mark.parametrize('dry_run', [True, False])
+    def test_verbose_names_the_kept_duplicate(self, fresh_db, dedup_rules,
+                                              capsys, dry_run):
+        """A count alone does not say which row to look at."""
+        land, _, _ = _duplicates_with_children(fresh_db)
+        capsys.readouterr()
+
+        normalize_pipeline.normalize_land(land, dry_run=dry_run, verbose=True)
+
+        out = capsys.readouterr().out
+        assert '  KEEP http://www.a.eu/q' in out
+        assert 'MERGE http://www.a.eu/q' not in out
+        assert 'MERGE http://www.a.eu/p' in out
+
+    def test_a_promoted_group_keeps_its_annotated_variant(self, fresh_db,
+                                                          dedup_rules):
+        """No row holds the canonical URL: the winner (smallest id, all else
+        equal) is renamed to it and the annotated variant keeps its URL."""
+        model = fresh_db['model']
+        land, made = _land_with_variants(
+            fresh_db, ['http://www.a.eu/p', 'http://a.eu/p'])
+        _annotate(model, land, made[1])
+
+        totals = normalize_pipeline.normalize_land(land)
+
+        assert model.TaggedContent.select().count() == 1
+        assert {row.id: row.url for row in model.Expression.select()} == {
+            made[0].id: 'https://a.eu/p', made[1].id: 'http://a.eu/p'}
+        assert (totals['renamed'], totals['merged'],
+                totals['annotated_kept']) == (1, 0, 1)
+
+    def test_an_unannotated_duplicate_still_merges(self, fresh_db,
+                                                   dedup_rules, capsys):
+        """Guard, green before and after: an excerpt on the canonical row
+        does not hold the merge back, and stays on that row."""
+        model = fresh_db['model']
+        land, made = _land_with_variants(
+            fresh_db, ['https://a.eu/p', 'http://www.a.eu/p'])
+        _annotate(model, land, made[0])
+        capsys.readouterr()
+
+        ret = fresh_db['controller'].LandController.normalize(
+            fresh_db['core'].Namespace(name='L'))
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert 'Done. renamed: 0, merged: 1' in out
+        assert 'Merges skipped' not in out
+        assert [row.id for row in model.Expression.select()] == [made[0].id]
+        assert [excerpt.expression_id
+                for excerpt in model.TaggedContent.select()] == [made[0].id]

@@ -1284,19 +1284,28 @@ appartiennent à un même groupe) :
   `(validllm, validmodel)` ; `depth` prend le minimum ; `relevance` n'est pas
   touchée — lancez `land consolidate` ensuite pour la recalculer) à partir du
   doublon, sans jamais écraser un champ non vide, puis DELETE de l'Expression
-  redondante (la CASCADE supprime ses Media, Paragraph et TaggedContent).
+  redondante (la CASCADE supprime ses Media et Paragraph).
+- **Un doublon qui porte des extraits tagués n'est pas fusionné.** Les
+  extraits tagués (`TaggedContent`) sont des annotations manuelles : rien ne
+  peut les recalculer, et leurs positions visent le texte lisible du doublon
+  lui-même. Ce doublon garde son URL, ses liens et ses extraits, et reste hors
+  du fichier de `--mapping-out`. Le bilan le compte sur la ligne
+  `Merges skipped (annotated duplicate): N`, en `--dry-run` comme à
+  l'application, et `--verbose` nomme chaque ligne conservée (`KEEP <url>`).
+  Le land garde cette page en double et chaque passe suivante la recompte ;
+  aucune option ne force la fusion.
 - **Ce que la cascade détruit, et ce qui le rétablit.** `Media` revient avec
   `land consolidate` (et `land medianalyse` pour les mesures) ; `Paragraph` /
   embeddings / similarités reviennent avec `embedding generate` puis
-  `embedding similarity` ; **`TaggedContent` ne revient pas du tout**. Les
-  extraits tagués sont des annotations manuelles — rien ne peut les recalculer.
-  **Exportez-les avant de normaliser** : `uv run python mywi.py tag export --name=LAND
-  --type=content`. (Cette page affirmait jusqu'en 2026-09 que la consolidation
-  reconstruisait les trois ; elle n'a jamais touché à Paragraph ni à TaggedContent.)
+  `embedding similarity`. (Cette page affirmait jusqu'en 2026-09 que la
+  consolidation reconstruisait aussi Paragraph et TaggedContent ; elle n'a
+  jamais touché ni à l'un ni à l'autre.)
 - Les chaînes Wayback-de-Wayback sont résolues transitivement en une seule passe.
 - Le bilan compte `renamed`, `promoted`, `merged`, `collision groups` et les
-  champs `backfilled`. En `--dry-run`, les volumes de remappage de liens et de
-  cascade restent à 0 (ils ne sont calculés qu'à l'application).
+  champs `backfilled`. En `--dry-run`, les trois lignes `Cascade-deleted`
+  comptent ce que les fusions supprimeraient. Le remappage des liens et le
+  remplissage ne sont pas simulés : une ligne le dit à la place des quatre
+  comptes de liens.
 
 **Runbook de dédoublonnage** (doublons de variantes : http/https, www, slash
 final) — pour résorber un corpus existant pollué par des lignes qui sont des
@@ -1406,6 +1415,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_55` | Version unique : déclarations, `--version`, CHANGELOG daté, métadonnées de citation |
 | `test_56` | Verrou d'écriture : délai déclaré, erreurs de verrou comptées à part |
 | `test_57` | Niveau de schéma : noms de tables déclarés, migrations 001, 013 et 017, historique inscrit par `db setup`, contrôle du niveau avant une commande, garde des cascades |
+| `test_58` | Écritures restreintes : une commande n'écrit que les colonnes qu'elle modifie, une modification faite entre-temps par une autre connexion est conservée |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

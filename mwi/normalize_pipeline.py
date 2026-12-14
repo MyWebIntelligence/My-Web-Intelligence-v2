@@ -16,7 +16,12 @@ normalization yields the same target URL belongs to one group.
     to the canonical, drop self-loops and pre-existing duplicates,
     backfill the canonical's empty content fields from the duplicate
     (never overwriting), then delete the redundant Expression. CASCADE
-    removes the duplicate's Media, Paragraph, and TaggedContent rows.
+    removes the duplicate's Media and Paragraph rows. A duplicate that
+    carries TaggedContent rows is not merged: tagged excerpts are manual
+    annotations that nothing recomputes, and their offsets point into the
+    duplicate's own readable text. That row keeps its URL, its links and
+    its excerpts, stays out of the mapping and is counted in
+    `annotated_kept`, again on each later run.
   * **Promotion** — when several variants converge on a canonical URL that
     exists on NO row (e.g. http/www variants with force_https/strip_www
     newly enabled), the richest variant (html > readable > relevance >
@@ -175,8 +180,12 @@ def _rename_one(expr: model.Expression, new_url: str, reset_status: bool) -> Non
     """Rename an Expression in place to its canonical URL.
 
     Updates `domain` because the new URL may have a different host, and
-    fills `original_url` for provenance.
+    fills `original_url` for provenance. Only those columns are written,
+    with `http_status` and `fetched_at` under `reset_status`: the rest of
+    the row may have been changed by another writer since it was loaded.
     """
+    written = [model.Expression.url, model.Expression.domain,
+               model.Expression.original_url]
     raw_url = expr.url
     domain_name = core.get_domain_name(new_url)
     domain, _ = model.Domain.get_or_create(name=domain_name)
@@ -187,7 +196,8 @@ def _rename_one(expr: model.Expression, new_url: str, reset_status: bool) -> Non
     if reset_status:
         expr.http_status = None
         expr.fetched_at = None
-    expr.save()
+        written += [model.Expression.http_status, model.Expression.fetched_at]
+    expr.save(only=written)
 
 
 # Content/metadata fields copied to the canonical when its own value is
@@ -212,9 +222,12 @@ def _backfill_if_empty(canonical: model.Expression,
     applied to renamed expressions). (validllm, validmodel) move as a pair
     so the verdict stays traceable to the model that produced it.
     depth takes the minimum (the page is reachable at the shallowest depth
-    observed). Returns the number of fields filled.
+    observed). Returns the number of fields filled. Only the columns filled
+    here are written: a non-empty field of the canonical is left as another
+    writer may have set it since the row was loaded.
     """
     filled = 0
+    written: List[str] = []
     skip = {'fetched_at', 'http_status'} if reset_status else set()
     for field in _BACKFILL_FIELDS:
         if field in skip:
@@ -222,17 +235,20 @@ def _backfill_if_empty(canonical: model.Expression,
         if _is_empty(getattr(canonical, field)) and \
                 not _is_empty(getattr(duplicate, field)):
             setattr(canonical, field, getattr(duplicate, field))
+            written.append(field)
             filled += 1
     if _is_empty(canonical.validllm) and not _is_empty(duplicate.validllm):
         canonical.validllm = duplicate.validllm
         canonical.validmodel = duplicate.validmodel
+        written += ['validllm', 'validmodel']
         filled += 1
     if duplicate.depth is not None and (canonical.depth is None
                                         or duplicate.depth < canonical.depth):
         canonical.depth = duplicate.depth
+        written.append('depth')
         filled += 1
     if filled:
-        canonical.save()
+        canonical.save(only=written)
     return filled
 
 
@@ -278,6 +294,22 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
         if lock_sink is not None and model.is_lock_error(exc):
             lock_sink(exc)
         print(f"  link metadata absorption skipped: {exc}")
+
+
+def _cascade_counts(expression_id: int) -> Dict[str, int]:
+    """Count the rows that deleting this Expression removes by CASCADE.
+
+    Takes an id rather than an object: a simulation never loads the
+    duplicate it counts for.
+    """
+    return {
+        'media_lost': model.Media.select().where(
+            model.Media.expression == expression_id).count(),
+        'paragraphs_lost': model.Paragraph.select().where(
+            model.Paragraph.expression == expression_id).count(),
+        'tagged_lost': model.TaggedContent.select().where(
+            model.TaggedContent.expression == expression_id).count(),
+    }
 
 
 def _merge_one(duplicate: model.Expression,
@@ -336,12 +368,9 @@ def _merge_one(duplicate: model.Expression,
                 & (Link.target == tgt_id)).execute()
             remapped_out += 1
 
-    media_count = model.Media.select().where(
-        model.Media.expression == duplicate).count()
-    paragraph_count = model.Paragraph.select().where(
-        model.Paragraph.expression == duplicate).count()
-    tagged_count = model.TaggedContent.select().where(
-        model.TaggedContent.expression == duplicate).count()
+    # Counted again here, inside the caller's transaction: what the delete
+    # below really takes, whatever was counted before the merge was planned.
+    doomed = _cascade_counts(duplicate.id)
 
     backfilled = _backfill_if_empty(canonical, duplicate, reset_status)
 
@@ -352,9 +381,7 @@ def _merge_one(duplicate: model.Expression,
         'dropped_in': dropped_in,
         'remapped_out': remapped_out,
         'dropped_out': dropped_out,
-        'media_lost': media_count,
-        'paragraphs_lost': paragraph_count,
-        'tagged_lost': tagged_count,
+        **doomed,
         'backfilled': backfilled,
     }
 
@@ -368,7 +395,17 @@ def normalize_land(land: model.Land,
     """Apply the URL normalization pipeline retroactively to a Land.
 
     Returns a dict with operation counts. When `dry_run=True`, no DB write
-    occurs but the same counts are computed.
+    occurs. A simulation counts the plan (`renamed`, `promoted`, `merged`,
+    `collision_groups`) and the rows the merges would delete by CASCADE
+    (`media_lost`, `paragraphs_lost`, `tagged_lost`). It remaps no link and
+    backfills nothing: `remapped_*`, `dropped_*` and `backfilled` stay at 0
+    and mean "not simulated", not "none".
+
+    `annotated_kept` counts the duplicates left unmerged because they carry
+    tagged excerpts, in a simulation as in a real run. They are not sent to
+    `mapping_sink`. The check comes before the merge transaction:
+    `tagged_lost` is above 0 only when an excerpt was written to a duplicate
+    between its check and its merge.
 
     `lock_errors` counts the writes that failed on a lock held by another
     writer (`model.is_lock_error`). A rename or a merge it stopped is in
@@ -409,6 +446,7 @@ def normalize_land(land: model.Land,
         'backfilled': 0,
         'skipped': 0,
         'lock_errors': 0,
+        'annotated_kept': 0,
     }
 
     def _emit(old_id, new_id, old_url, canonical_url):
@@ -449,9 +487,21 @@ def normalize_land(land: model.Land,
             _count_lock(exc)
 
     for dup_id, dup_url, canon_id, canon_url in to_merge:
+        # Counted by id, before the merge is announced and in both modes: a
+        # duplicate that carries tagged excerpts is neither reported to the
+        # sink nor merged.
+        doomed = _cascade_counts(dup_id)
+        if doomed['tagged_lost']:
+            totals['annotated_kept'] += 1
+            if verbose:
+                print(f'  KEEP {dup_url}\n      annotated duplicate of '
+                      f'{canon_url}', flush=True)
+            continue
         _emit(dup_id, canon_id, dup_url, canon_url)
         if dry_run:
             totals['merged'] += 1
+            for k, count in doomed.items():
+                totals[k] += count
             if verbose:
                 print(f'  MERGE {dup_url}\n      -> {canon_url}', flush=True)
             continue

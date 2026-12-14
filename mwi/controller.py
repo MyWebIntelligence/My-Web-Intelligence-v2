@@ -929,7 +929,9 @@ class LandController:
 
         Uses the same `mwi.url_normalizer` rules as the live ingestion
         pipeline. Renames URLs in place where possible; merges duplicates
-        (with link remapping) where the canonical form already exists.
+        (with link remapping) where the canonical form already exists. A
+        duplicate that carries tagged excerpts is left unmerged and counted
+        on its own line; it does not change the return value.
 
         Args:
             args: Namespace with `name` (required), optional `dry_run`,
@@ -1009,13 +1011,22 @@ class LandController:
         if totals.get('backfilled'):
             print(f'  Backfilled fields (merge -> empty canonical): '
                   f'{totals["backfilled"]}')
-        print(f'  Links remapped (incoming): {totals["remapped_in"]}')
-        print(f'  Links dropped  (incoming): {totals["dropped_in"]}')
-        print(f'  Links remapped (outgoing): {totals["remapped_out"]}')
-        print(f'  Links dropped  (outgoing): {totals["dropped_out"]}')
+        if dry_run:
+            # The pipeline remaps and backfills on a real run only: four
+            # link lines at 0 would read as "no link to remap".
+            print('  Link remapping and backfill: not simulated, '
+                  'a real run counts them')
+        else:
+            print(f'  Links remapped (incoming): {totals["remapped_in"]}')
+            print(f'  Links dropped  (incoming): {totals["dropped_in"]}')
+            print(f'  Links remapped (outgoing): {totals["remapped_out"]}')
+            print(f'  Links dropped  (outgoing): {totals["dropped_out"]}')
         print(f'  Cascade-deleted Media: {totals["media_lost"]}')
         print(f'  Cascade-deleted Paragraph: {totals["paragraphs_lost"]}')
         print(f'  Cascade-deleted TaggedContent: {totals["tagged_lost"]}')
+        if totals['annotated_kept']:
+            print(f'  Merges skipped (annotated duplicate): '
+                  f'{totals["annotated_kept"]}')
         if totals['skipped']:
             print(f'  Skipped (errors / disappeared): {totals["skipped"]}')
         if dry_run:

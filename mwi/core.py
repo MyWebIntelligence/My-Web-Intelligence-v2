@@ -1850,6 +1850,23 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
     return content, links
 
 
+# Scoped saves of a crawl. A crawl loads its expression, then spends seconds
+# on the network and in the extractors: a full-row save() wrote every column
+# back as it was loaded, over whatever another writer had stored meanwhile.
+# The fetch columns are written by every crawl, the content columns when the
+# extraction yielded a text, and `html` when the crawl stored the page.
+# A column a crawl comes to assign must be added here, or it is not saved.
+_CRAWL_FETCH_COLUMNS = [model.Expression.fetched_at,
+                        model.Expression.http_status,
+                        model.Expression.fetch_method]
+_CRAWL_CONTENT_COLUMNS = [model.Expression.readable, model.Expression.title,
+                          model.Expression.description,
+                          model.Expression.keywords, model.Expression.lang,
+                          model.Expression.relevance,
+                          model.Expression.readable_at,
+                          model.Expression.approved_at]
+
+
 async def crawl_expression_with_media_analysis(
         expression: model.Expression, dictionary,
         session: aiohttp.ClientSession, store_html: bool = False,
@@ -1875,8 +1892,11 @@ async def crawl_expression_with_media_analysis(
         - Updates expression.http_status, expression.content, and expression.relevance.
         - Automatically calls analyze_media() for media extraction and analysis.
         - Sets fetched_at timestamp on the expression.
+        - Saves the columns it assigns and no other (_CRAWL_FETCH_COLUMNS,
+          _CRAWL_CONTENT_COLUMNS, and `html` under store_html).
     """
     print(f"Crawling expression #{expression.id} with media analysis: {expression.url}")
+    written = list(_CRAWL_FETCH_COLUMNS)
     expression.fetched_at = model.datetime.datetime.now()
 
     # Step 1+3 (fetch + URL-based fallbacks): delegated to mwi.fetcher
@@ -1893,6 +1913,7 @@ async def crawl_expression_with_media_analysis(
     # to protect the SQLite WAL cache from pathological oversized pages.
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
+        written.append(model.Expression.html)
 
     # Step 2: extract content from whichever raw_html we got (live or archived)
     content, links = _extract_content_and_links(
@@ -1989,7 +2010,7 @@ async def crawl_expression_with_media_analysis(
                                 dom_html=info.dom_html if info else None,
                                 kind=link.kind, kind_rule=link.kind_rule,
                                 origin=link.origin)
-        expression.save()
+        expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
         return 1
     else:
         if fetch_result.html is not None:
@@ -1997,7 +2018,7 @@ async def crawl_expression_with_media_analysis(
             print(
                 f"All extraction methods failed for {expression.url}. Final status: "
                 f"{expression.http_status}")
-        expression.save()
+        expression.save(only=written)
         return 0
 
 
@@ -2047,6 +2068,10 @@ async def consolidate_land(
           Target expressions created while resolving links (add_expression)
           stay in phase 1, in autocommit: creating them inside the
           transaction would leave phantom ids in url_index on rollback.
+        - Scoped save: the expression row is written on `relevance` alone,
+          plus `validllm` and `validmodel` when the gate returned a verdict.
+          Its other columns are left as another writer may have set them
+          since the row was loaded.
         - Deletes and recreates all expression links from content.
         - Resolves URL variants (http/https, www, trailing slash) onto the
           EXISTING corpus expression via the 3-key ladder (sprint
@@ -2057,6 +2082,12 @@ async def consolidate_land(
         - Does not re-fetch URLs; works with existing content in the database.
     """
     print(f"Consolidating land {land.id}")
+    # Columns the save() of phase 2 writes. A full-row save would write back
+    # every column as it was loaded, over what another writer stored during
+    # phase 1. The verdict pair is written only when the gate produced one.
+    written_relevance = [model.Expression.relevance]
+    written_verdict = written_relevance + [model.Expression.validllm,
+                                           model.Expression.validmodel]
     dictionary = get_land_dictionary(land)
 
     # Select expressions to process
@@ -2117,6 +2148,7 @@ async def consolidate_land(
                 # 1. Re-validation LLM optionnelle (--llm=true), puis recalcul
                 #    lexical, puis respect du verdict LLM existant.
                 #    En mémoire seulement : le save() a lieu en phase 2.
+                written = written_relevance
                 if (llm_revalidate and expr.readable and
                         len(str(expr.readable)) >= getattr(
                             settings, 'openrouter_readable_min_chars', 0)):
@@ -2128,9 +2160,11 @@ async def consolidate_land(
                     if verdict is True:
                         expr.validllm = 'oui'
                         expr.validmodel = settings.openrouter_model
+                        written = written_verdict
                     elif verdict is False:
                         expr.validllm = 'non'
                         expr.validmodel = settings.openrouter_model
+                        written = written_verdict
                     # verdict None (désactivé/budget/erreur) : ne pas toucher validllm
                 try:
                     new_rel = expression_relevance(dictionary, expr)
@@ -2227,7 +2261,7 @@ async def consolidate_land(
                     model.ExpressionLink.delete().where(
                         model.ExpressionLink.source == expr.id).execute()
                     expr.relevance = new_rel
-                    expr.save()
+                    expr.save(only=written)
                     for row in rows:
                         try:
                             model.ExpressionLink.create(**row)
@@ -2290,9 +2324,12 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
         - Calculates relevance score using the land's dictionary.
         - Updates expression.http_status, expression.content, and expression.relevance.
         - Sets fetched_at timestamp on the expression.
+        - Saves the columns it assigns and no other (_CRAWL_FETCH_COLUMNS,
+          _CRAWL_CONTENT_COLUMNS, and `html` under store_html).
         - Deprecated in favor of crawl_expression_with_media_analysis.
     """
     print(f"Crawling expression #{expression.id}: {expression.url}")
+    written = list(_CRAWL_FETCH_COLUMNS)
     expression.fetched_at = model.datetime.datetime.now()
 
     fetch_result = await fetch_html(str(expression.url), session=session)
@@ -2303,6 +2340,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
     # Persist raw HTML *before* extraction (sprint-html Sprint A + E)
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
+        written.append(model.Expression.html)
 
     content, links = _extract_content_and_links(
         raw_html, expression, source_method=fetch_result.method_used,
@@ -2386,13 +2424,13 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                                 dom_html=info.dom_html if info else None,
                                 kind=link.kind, kind_rule=link.kind_rule,
                                 origin=link.origin)
-        expression.save()
+        expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
         return 1
     else:
         print(
             f"All extraction methods failed for {expression.url}. Final status: "
             f"{expression.http_status}")
-        expression.save()
+        expression.save(only=written)
         return 0
 
 
@@ -3214,7 +3252,10 @@ def land_relevance(land: model.Land):
         - Updates expression.relevance field in the database.
         - Relevance is based on dictionary word frequency in title and content.
         - Higher scores indicate better match with land's topic/theme.
+        - Writes `relevance` alone: the other columns of a row may have been
+          changed by another writer since the row was loaded.
     """
+    written = [model.Expression.relevance]
     words = get_land_dictionary(land)
     select = model.Expression.select() \
         .where(model.Expression.land == land, model.Expression.readable.is_null(False))
@@ -3223,7 +3264,7 @@ def land_relevance(land: model.Land):
         print(f"Updating relevances for {row_count} expressions, it may take some time.")
         for expression in select:
             expression.relevance = expression_relevance(words, expression)
-            expression.save()
+            expression.save(only=written)
 
 
 def _resolve_text_lang(expression: model.Expression) -> str:
@@ -3392,9 +3433,12 @@ def update_heuristic(land: Optional[model.Land] = None, *,
       the caller and passed via ``html_map``.
     - ``dry_run``: report what WOULD change (count + sample) and write nothing.
 
-    Writes are batched in chunked transactions (WAL single-writer friendly).
+    Writes are batched in chunked transactions (WAL single-writer friendly)
+    and touch ``domain`` alone: every row is loaded before the first write,
+    so its other columns may have been changed by another writer meanwhile.
     Returns the number of expressions reassigned (or that would be, in dry-run).
     """
+    written = [model.Expression.domain]
     html_map = html_map or {}
     query = model.Expression.select().order_by(model.Expression.id)
     if land is not None:
@@ -3454,7 +3498,7 @@ def update_heuristic(land: Optional[model.Land] = None, *,
                     to_domain, _ = model.Domain.get_or_create(name=new_domain)
                     dom_cache[new_domain] = to_domain
                 expression.domain = to_domain
-                expression.save()
+                expression.save(only=written)
                 updated += 1
     return updated
 

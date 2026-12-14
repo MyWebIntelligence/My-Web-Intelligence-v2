@@ -635,7 +635,8 @@ deux cas pour chaque URL transformée :
   dans `original_url` ;
 - **Merge** : la forme canonique existe déjà → les liens (`expressionlink`) du doublon sont
   remappés vers l'expression canonique (déduplication des arêtes, suppression des boucles), puis
-  le doublon est **supprimé** (cascade sur ses médias, paragraphes, tags).
+  le doublon est **supprimé** (cascade sur ses médias et paragraphes). Un doublon qui porte des
+  extraits tagués n'est pas fusionné : il reste tel quel et le bilan le compte à part.
 
 > ⚠️ **Sauvegarde obligatoire avant toute opération qui supprime.** Le merge détruit des lignes.
 > Règle d'or : on ne lance jamais `normalize` sans backup ni sans `--dry-run` préalable.
@@ -655,19 +656,18 @@ uv run python mywi.py land normalize --name=$LAND --dry-run --verbose
 
 ```text
 Would renamed: 212, merged: 87
-  Links remapped (incoming): 0
-  Links dropped  (incoming): 0
-  Links remapped (outgoing): 0
-  Links dropped  (outgoing): 0
+  Link remapping and backfill: not simulated, a real run counts them
   Cascade-deleted Media: 0
   Cascade-deleted Paragraph: 0
   Cascade-deleted TaggedContent: 0
 Run again without --dry-run to apply.
 ```
 
-> 💡 En `--dry-run`, seuls `renamed`/`merged` sont estimés ; les compteurs de remapping et de
-> cascade restent **structurellement à 0** — ils ne sont calculés que lors de l'application
-> réelle, qui imprime alors les volumes effectifs. `--verbose` liste chaque RENAME/MERGE prévu.
+> 💡 En `--dry-run`, `renamed`/`merged` sont estimés et les trois lignes `Cascade-deleted` comptent
+> ce que les fusions supprimeraient. Le remappage des liens et le remplissage ne sont pas simulés :
+> une ligne le dit, et l'application réelle imprime leurs volumes. Un doublon annoté apparaît sur
+> une ligne `Merges skipped (annotated duplicate): N`. `--verbose` liste chaque RENAME, MERGE ou
+> KEEP prévu.
 
 Si l'aperçu est cohérent (pas de fusion aberrante), on applique :
 

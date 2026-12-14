@@ -1263,19 +1263,27 @@ group (every variant converging on the same target belongs to one group):
   the minimum; `relevance` is left untouched — run `land consolidate`
   afterwards to recompute it) from the duplicate without ever overwriting
   a non-empty field, then DELETE the redundant Expression (CASCADE removes
-  its Media, Paragraph and TaggedContent).
+  its Media and Paragraph).
+- **A duplicate that carries tagged snippets is not merged.** Tagged
+  snippets (`TaggedContent`) are manual annotations: nothing can recompute
+  them, and their offsets point into the duplicate's own readable text.
+  Such a duplicate keeps its URL, its links and its snippets, and is left
+  out of the `--mapping-out` file. The report counts it on the line
+  `Merges skipped (annotated duplicate): N`, in `--dry-run` as in a real
+  run, and `--verbose` names each kept row (`KEEP <url>`). The land keeps
+  that page twice and each later run counts it again; no option forces the
+  merge.
 - **What the cascade destroys, and what brings it back.** `Media` comes back
   with `land consolidate` (and `land medianalyse` for the measurements);
   `Paragraph` / embeddings / similarities come back with `embedding generate`
-  then `embedding similarity`; **`TaggedContent` does not come back at all**.
-  Tagged snippets are manual annotations — nothing can recompute them. **Export
-  them before normalising**: `uv run python mywi.py tag export --name=LAND
-  --type=content`. (This page claimed consolidation rebuilt all three until
-  2026-09; it never touched Paragraph or TaggedContent.)
+  then `embedding similarity`. (Until 2026-09 this page claimed that
+  consolidation also rebuilt Paragraph and TaggedContent; it never touched
+  either.)
 - Wayback-of-Wayback chains are resolved transitively in one pass.
 - The report counts `renamed`, `promoted`, `merged`, `collision groups`
-  and `backfilled` fields. In `--dry-run`, link-remap and cascade volumes
-  stay at 0 (apply-only).
+  and `backfilled` fields. In `--dry-run`, the three `Cascade-deleted`
+  lines count what the merges would delete. Link remapping and backfill are
+  not simulated: one line says so in place of the four link counts.
 
 **Deduplication runbook** (variant duplicates: http/https, www, trailing
 slash) — to collapse an existing corpus polluted by URL-variant rows:
@@ -1383,6 +1391,7 @@ worth copying here.
 | `test_55` | One version: declarations, `--version`, dated changelog, citation metadata |
 | `test_56` | Write lock: declared busy timeout, lock errors counted apart |
 | `test_57` | Schema level: declared table names, migrations 001, 013 and 017, history written by `db setup`, level check before a command, cascade guard |
+| `test_58` | Scoped saves: a command writes the columns it changes, an edit made meanwhile by another connection survives |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 

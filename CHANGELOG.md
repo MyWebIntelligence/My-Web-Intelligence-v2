@@ -7,6 +7,16 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### BREAKING — behaviour a script driving `mywi.py` will notice
 
+- **`land normalize` no longer merges an annotated duplicate.** A duplicate
+  that carries tagged excerpts (`taggedcontent` rows) was merged like any
+  other and the cascade deleted its excerpts. It is now left as it is: the
+  row, its links and its excerpts stay, it is absent from the
+  `--mapping-out` file, and the summary gains one line,
+  `Merges skipped (annotated duplicate): N`, with `--dry-run` as without.
+  The exit code does not change. Symptom: `merged:` is lower than the
+  number of duplicates announced by the scan line, a second run reports the
+  same duplicates again, and a script that expected one row per page after
+  `land normalize` still finds the annotated variants.
 - **Deletes that count on a missing cascade are refused.** `land normalize`,
   `land delete --maxrel` and `land delete --prune-orphans` delete
   expressions and count on `ON DELETE CASCADE` to remove their links, media,
@@ -39,6 +49,89 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   processed as before. Symptom: a job reported as failed while another
   process was writing to the same database; run it again once that process
   is done.
+
+### Fixed — `land crawl` and `land readable` save the columns they write
+
+- **The defect.** Same full-row `save()` as in the entry below, at six more
+  places: the two ends of `crawl_expression_with_media_analysis` and of
+  `crawl_expression`, and the two saves of the readable pipeline. A crawl
+  loads its expression, then spends seconds on the network: a `seorank`
+  payload or an edited text stored by another process in that interval went
+  back to the value loaded before the fetch.
+- **What.** A crawl whose extraction yields a text writes `fetched_at`,
+  `http_status`, `fetch_method`, `readable`, `title`, `description`,
+  `keywords`, `lang`, `relevance`, `readable_at` and `approved_at`. A crawl
+  whose extraction yields nothing writes `fetched_at`, `http_status` and
+  `fetch_method`, and no longer touches the stored text. Both write `html`
+  when the land keeps the raw page (`--fullhtml`). `land readable` writes
+  the fields its extraction changed and `readable_at`, plus `relevance` and
+  `approved_at` when the text changed; a failed attempt writes
+  `readable_at` alone.
+- **For whoever extends a crawl.** The two lists are
+  `_CRAWL_FETCH_COLUMNS` and `_CRAWL_CONTENT_COLUMNS` in `mwi/core.py`. A
+  column that a crawl comes to assign and that is in neither is computed
+  and not saved, without an error.
+- Tests: `tests/test_58_scoped_saves.py`.
+
+### Fixed — relevance, consolidation, heuristic and normalization save their own columns
+
+- **The defect.** Peewee's `save()` without `only=` writes every column of
+  the row from the values the object held when it was loaded. Five such
+  saves came after a relevance recomputation, an extraction or the scan of a
+  whole land. A column that another process changed in that interval (a
+  readable text edited from an interface, a verdict stored by
+  `land llm validate`, a status stored by a crawl) went back to its former
+  value, without an error.
+- **What.** Each of these saves names its columns. `land addterm` and
+  `land relemm` write `relevance`. `land consolidate` writes `relevance`,
+  and `validllm` with `validmodel` only when `--llm` returned a verdict.
+  `heuristic update` writes `domain`. A rename of `land normalize` writes
+  `url`, `domain` and `original_url`, plus `http_status` and `fetched_at`
+  under `--reset-status`. A merge writes on the canonical row the fields it
+  filled from the duplicate.
+- **Not covered.** On a land of several rows, a commit by another process
+  while `land addterm` or `land relemm` iterates still makes their next
+  write fail at once with `database is locked`: the command stops on the
+  error and can be run again. `land urlist` keeps its full-row saves.
+- Tests: `tests/test_58_scoped_saves.py`.
+
+### Changed — `land normalize` keeps a duplicate that carries tagged excerpts
+
+- **The defect.** A merge deletes the duplicate, and `ON DELETE CASCADE`
+  deleted its tagged excerpts with it. They are manual annotations: no
+  command recomputes them. The summary reported the loss after the fact
+  (`Cascade-deleted TaggedContent: N`) and nothing asked for a
+  confirmation.
+- **What.** Before a merge is announced, `normalize_land` counts the rows
+  its delete would take. A duplicate with at least one tagged excerpt is
+  neither merged nor sent to the mapping, in a simulation as in a real run
+  (see the breaking changes above). The totals gain `annotated_kept`, the
+  controller prints it when it is above 0, and `--verbose` prints one
+  `KEEP <url>` line per kept row. When no row holds the canonical URL, the
+  winner of the group is still renamed and the annotated variant keeps its
+  own URL.
+- **Not covered.** The excerpts are not moved to the canonical row: their
+  offsets point into the duplicate's own readable text. No option forces
+  the merge. The check comes before the merge transaction: an excerpt
+  written to a duplicate by another process between the two is still
+  deleted, and counted on `Cascade-deleted TaggedContent`.
+- Tests: `tests/test_38_normalize_pipeline.py::TestAnnotatedDuplicates`.
+
+### Fixed — `land normalize --dry-run` counts what the merges would delete
+
+- **The defect.** A simulation left the three cascade counters at 0 and
+  printed them: `Cascade-deleted Media: 0` on a land whose real run then
+  deleted media. It printed the four link lines at 0 as well, although it
+  remaps no link. The docstring said both modes computed the same counts.
+- **What.** For each duplicate it would merge, a simulation counts the
+  `media` and `paragraph` rows the delete would take and prints them on
+  the `Cascade-deleted` lines. The `TaggedContent` line stays at 0, since
+  an annotated duplicate is no longer merged (entry above). In a simulation
+  only, the four link lines are replaced by
+  `Link remapping and backfill: not simulated, a real run counts them`.
+  The `Would renamed: N, merged: N` line and the output of a real run are
+  unchanged.
+- Tests: `tests/test_38_normalize_pipeline.py::TestDryRunCascadeCounts`.
 
 ### Added — a guard on the deletes that count on a cascade
 
