@@ -997,8 +997,11 @@ class MercuryReadablePipeline:
         Notes:
             - Updates all changed fields on the expression
             - Always sets readable_at timestamp to now
-            - Recalculates relevance if readable content changed
-            - Optionally validates relevance using OpenRouter LLM if enabled
+            - Recalculates relevance if readable content changed, under the
+              durable gates (language, stored verdict)
+            - Optionally validates relevance using OpenRouter LLM if enabled,
+              and stores its 'oui' or 'non' in validllm/validmodel; a page
+              that the language gate rejects is not sent to it
             - Sets approved_at if relevance is positive
             - Deletes existing media before adding new ones (ensures consistency)
             - Creates new ExpressionLink records for discovered links
@@ -1014,14 +1017,21 @@ class MercuryReadablePipeline:
         print(f"🕒 Updated timestamp for URL {expression.url}: {expression.readable_at}")
 
         # Recalcul de la pertinence si le contenu a changé (avec garde-fou OpenRouter)
+        verdict_columns: List[Any] = []
         if 'readable' in update.field_updates:
-            # A scoring error is raised to the batch, which counts the page
-            # as an error and saves nothing; a gate error keeps the score.
-            relevance = self._calculate_relevance(dictionary, expression)
+            # The lexical score comes before the gate: a scoring error is
+            # raised to the batch, which counts the page as an error and
+            # saves nothing, before any LLM call is paid for it.
+            lexical = self._calculate_relevance(dictionary, expression)
+            verdict = None
+            # A page that the language gate rejects scores 0 whatever the
+            # answer: it is not sent to the LLM gate, as in the crawl.
+            from .core import rejected_by_language
             try:
                 import settings
                 if (
                         self.llm_enabled
+                        and not rejected_by_language(expression)
                         and getattr(settings, 'openrouter_enabled', False)
                         and settings.openrouter_api_key
                         and settings.openrouter_model):
@@ -1032,10 +1042,14 @@ class MercuryReadablePipeline:
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression,
                         issue_mode=self.issue_mode)
-                    if verdict is False:
-                        relevance = 0
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
+            # The answer is stored like the crawl's, before the gates that
+            # read it; an unreadable answer or no gate keeps the stored one,
+            # and a gate error keeps the score.
+            from .core import record_verdict, rejected_by_gate
+            verdict_columns = record_verdict(expression, verdict)
+            relevance = 0 if rejected_by_gate(expression) else lexical
 
             setattr(expression, 'relevance', relevance)
             if relevance and relevance > 0:
@@ -1048,22 +1062,26 @@ class MercuryReadablePipeline:
         # (gate LLM incluse) est terminée à ce point : rien de réseau ne reste
         # à cheval sur la transaction.
         with model.DB.atomic():
-            self._persist_updates(expression, update)
+            self._persist_updates(expression, update, verdict_columns)
 
     def _persist_updates(self,
                          expression: model.Expression,
-                         update: ExpressionUpdate) -> None:
+                         update: ExpressionUpdate,
+                         verdict_columns: Optional[List[Any]] = None) -> None:
         """Apply the prepared updates. Called inside a transaction (A03bis).
 
         The expression is saved on the columns `_apply_updates` assigned and
-        no other: the fields of the update, `readable_at`, and `relevance`
-        with `approved_at` when the text changed. The row was loaded before
-        the extraction and may have been written by another since.
+        no other: the fields of the update, `readable_at`, `relevance` with
+        `approved_at` when the text changed, and `verdict_columns`
+        (`validllm`, `validmodel`) when the LLM gate answered. The row was
+        loaded before the extraction and may have been written by another
+        since.
         """
         # Sauvegarde de l'expression
         written = list(update.field_updates) + ['readable_at']
         if 'readable' in update.field_updates:
             written += ['relevance', 'approved_at']
+        written += verdict_columns or []
         expression.save(only=written)
 
         # Réconciliation des médias par URL (A04). Le purge-puis-recrée
@@ -1184,9 +1202,15 @@ class MercuryReadablePipeline:
             Integer relevance score (typically 0-100+ range).
 
         Notes:
-            Delegates to core.expression_relevance for the actual calculation.
+            0 for a language outside the land's (core.rejected_by_language),
+            without scoring; core.expression_relevance otherwise. The stored
+            verdict is applied after the LLM gate, by _apply_updates
+            (core.rejected_by_gate): the two steps follow the rule of
+            core.gated_relevance.
         """
-        from .core import expression_relevance
+        from .core import expression_relevance, rejected_by_language
+        if rejected_by_language(expression):
+            return 0
         return expression_relevance(dictionary, expression)
 
     def _parse_date(self, date_str: Optional[str]) -> Optional[datetime]:

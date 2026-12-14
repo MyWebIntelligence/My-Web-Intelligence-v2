@@ -233,6 +233,47 @@ class TestExpressionRelevance:
         assert m.ExpressionLink.select().where(
             m.ExpressionLink.source == expr.id).count() == 1
 
+    def test_consolidate_does_not_score_a_foreign_page(self, fresh_db,
+                                                       monkeypatch, capsys):
+        """The language gate decides before the lexical score, as in
+        land_relevance: a page outside the land's languages gets 0, and a
+        scoring error cannot keep its stored score."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, expr = self._scored_page(fresh_db, "ml_err_cons_en", title="The house",
+                                       readable="A house in English.", relevance=7,
+                                       lang="en", readable_at=datetime.now())
+        self._failing_stemmer(core, monkeypatch)
+
+        ret = fresh_db["controller"].LandController.consolidate(
+            core.Namespace(name="ml_err_cons_en", limit=0, depth=None, minrel=0))
+
+        out = capsys.readouterr().out
+        assert "Error consolidating" not in out
+        assert "1 expressions consolidated (0 errors, minrel=0)" in out
+        assert ret == 1
+        assert m.Expression.get_by_id(expr.id).relevance == 0
+
+    def test_readable_does_not_score_a_foreign_page(self, fresh_db, monkeypatch):
+        """land readable applies the language gate before the lexical score
+        too: a scoring error on a page outside the land's languages is no
+        error of the page, which gets 0."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, expr = self._scored_page(fresh_db, "ml_err_read_en", lang="en",
+                                       relevance=7, fetched_at=datetime.now())
+        from mwi.readable_pipeline import ExpressionUpdate, MercuryReadablePipeline
+        update = ExpressionUpdate(
+            expression_id=expr.id,
+            field_updates={'readable': (None, "A house in English.")},
+            media_additions=[], link_additions=[], update_reason="test")
+        self._failing_stemmer(core, monkeypatch)
+
+        asyncio.run(MercuryReadablePipeline(llm_enabled=False)._apply_updates(
+            expr, update, core.get_land_dictionary(land)))
+
+        stored = m.Expression.get_by_id(expr.id)
+        assert stored.readable == "A house in English."
+        assert stored.relevance == 0
+
     @staticmethod
     def _serve(core, monkeypatch):
         from mwi.fetcher import FetchResult

@@ -1895,6 +1895,22 @@ _CRAWL_CONTENT_COLUMNS = [model.Expression.readable, model.Expression.title,
                           model.Expression.relevance,
                           model.Expression.readable_at,
                           model.Expression.approved_at]
+_VERDICT_COLUMNS = [model.Expression.validllm, model.Expression.validmodel]
+
+
+def record_verdict(expression: model.Expression, verdict: Optional[bool]) -> list:
+    """Store the answer of the LLM gate on the row, as `land llm validate` does.
+
+    True or False sets `validllm` to 'oui' or 'non' and `validmodel` to the
+    model of the settings. None, an unreadable answer or a gate that did not
+    run, leaves the stored verdict as it is. Returns the columns to add to
+    the save of the row.
+    """
+    if verdict is None:
+        return []
+    expression.validllm = 'oui' if verdict else 'non'
+    expression.validmodel = settings.openrouter_model
+    return list(_VERDICT_COLUMNS)
 
 
 async def crawl_expression_with_media_analysis(
@@ -1922,8 +1938,13 @@ async def crawl_expression_with_media_analysis(
         - Updates expression.http_status, expression.content, and expression.relevance.
         - Automatically calls analyze_media() for media extraction and analysis.
         - Sets fetched_at timestamp on the expression.
+        - The relevance is `gated_relevance`: 0 for a language outside the
+          land's or a stored `validllm == 'non'`, the lexical score
+          otherwise. The LLM gate, when enabled and the language passes,
+          stores its 'oui' or 'non' (`record_verdict`).
         - Saves the columns it assigns and no other (_CRAWL_FETCH_COLUMNS,
-          _CRAWL_CONTENT_COLUMNS, and `html` under store_html).
+          _CRAWL_CONTENT_COLUMNS, `html` under store_html, and the verdict
+          pair when the gate answered).
     """
     print(f"Crawling expression #{expression.id} with media analysis: {expression.url}")
     written = list(_CRAWL_FETCH_COLUMNS)
@@ -1963,16 +1984,15 @@ async def crawl_expression_with_media_analysis(
         expression.keywords = str(get_keywords(soup)) if get_keywords(soup) else None
         html_lang = str(soup.html.get('lang', '')) if soup.html else ''
         expression.lang = detect_content_language(content, html_lang)
-        # Check language compatibility BEFORE any relevance calculation
+        # Check language compatibility BEFORE any relevance calculation: a
+        # page outside the land's languages is not sent to the LLM gate.
         if expression.lang and not is_language_compatible(expression.lang, expression.land.lang):
-            expression.relevance = 0
             print(
                 f"Language mismatch for expression #{expression.id}: lang='{expression.lang}' not "
                 f"in land langs='{expression.land.lang}'")
         else:
-            # Compute relevance with OpenRouter gate when enabled. A gate
-            # error falls back on the lexical score; a scoring error is
-            # raised to the batch, which counts the page as an error.
+            # OpenRouter gate when enabled. A gate error falls back on the
+            # lexical score.
             verdict = None
             try:
                 # O01: the async variant — the gate is a synchronous
@@ -1985,10 +2005,11 @@ async def crawl_expression_with_media_analysis(
                         expression.land, expression, issue_mode=issue_mode)
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
-            if verdict is False:
-                expression.relevance = 0
-            else:
-                expression.relevance = expression_relevance(dictionary, expression)
+            written += record_verdict(expression, verdict)
+        # The durable gates (language, stored verdict), then the lexical
+        # score; a scoring error is raised to the batch, which counts the
+        # page as an error.
+        expression.relevance = gated_relevance(dictionary, expression)
         expression.readable_at = model.datetime.datetime.now()
         if expression.relevance is not None and expression.relevance > 0:
             expression.approved_at = model.datetime.datetime.now()
@@ -2085,12 +2106,16 @@ async def consolidate_land(
           any write: the stored score, links and media stay.
         - Respects existing LLM verdicts: an expression with validllm='non'
           keeps relevance=0 (it is never resurrected by the lexical recompute).
+          The language gate holds too: a page whose language is outside the
+          land's keeps relevance=0 and is not scored (`rejected_by_language`,
+          then `rejected_by_gate`, the rule of `gated_relevance`).
           Without a verdict of this run, the verdict is read again when the
           expression is written, under the write lock: one that another
           process stored since the row was loaded decides the score.
         - With llm_revalidate=True, re-runs the OpenRouter gate (issue_mode
           honoured, None => settings.openrouter_issue_mode) and refreshes
-          validllm/validmodel before applying the verdict.
+          validllm/validmodel before applying the verdict. A page that the
+          language gate rejects is not sent to it.
         - Atomic per expression (A03): each expression is first prepared
           (LLM gate, relevance, extraction, link rows) with NO relational
           mutation, then mutated inside a single short transaction. A lock,
@@ -2184,7 +2209,10 @@ async def consolidate_land(
                 #    lexical, puis respect du verdict LLM existant.
                 #    En mémoire seulement : le save() a lieu en phase 2.
                 written = written_relevance
+                # Une page que le garde de langue rejette vaut 0 quelle que
+                # soit la réponse : elle n'est pas envoyée au juge.
                 if (llm_revalidate and expr.readable and
+                        not rejected_by_language(expr) and
                         len(str(expr.readable)) >= getattr(
                             settings, 'openrouter_readable_min_chars', 0)):
                     # O01 exclusion: consolidate_land IS a coroutine, but
@@ -2203,8 +2231,11 @@ async def consolidate_land(
                     # verdict None (désactivé/budget/erreur) : ne pas toucher validllm
                 # Une erreur de calcul du score rejoint le compteur de la
                 # boucle, avant toute écriture : le score stocké reste.
-                # Le verdict LLM s'applique en phase 2.
-                lexical_rel = expression_relevance(dictionary, expr)
+                # Le garde de langue passe avant le score, comme dans
+                # gated_relevance : une page qu'il rejette n'est pas notée.
+                # Le verdict LLM, relu, s'applique en phase 2.
+                lexical_rel = (0 if rejected_by_language(expr)
+                               else expression_relevance(dictionary, expr))
 
                 # 2. Extraire les liens sortants du contenu lisible
                 # sprint body-links T2: quand le HTML brut est stocké
@@ -2297,12 +2328,16 @@ async def consolidate_land(
                     # sauvegarde ciblée le garde, le score doit le suivre. Le
                     # DELETE ci-dessus tient déjà le verrou d'écriture : la
                     # valeur lue ne change plus avant le commit.
+                    # Les deux gardes durables (langue, verdict) via
+                    # rejected_by_gate, la règle de gated_relevance : le
+                    # score lexical, calculé en phase 1, ne s'écrit que
+                    # pour une page qu'aucun garde ne rejette.
                     if written is written_relevance:
                         expr.validllm = (model.Expression
                                          .select(model.Expression.validllm)
                                          .where(model.Expression.id == expr.id)
                                          .scalar())
-                    expr.relevance = 0 if expr.validllm == 'non' else lexical_rel
+                    expr.relevance = 0 if rejected_by_gate(expr) else lexical_rel
                     expr.save(only=written)
                     for row in rows:
                         try:
@@ -2363,11 +2398,14 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
         - Pipeline stages: Direct fetch -> Trafilatura -> BeautifulSoup -> Mercury -> Archive.org
         - Preserves original HTTP status code throughout the pipeline.
         - Extracts links from content for building the expression graph.
-        - Calculates relevance score using the land's dictionary.
+        - Calculates relevance score using the land's dictionary, under the
+          durable gates (`gated_relevance`); the LLM gate stores its answer
+          (`record_verdict`).
         - Updates expression.http_status, expression.content, and expression.relevance.
         - Sets fetched_at timestamp on the expression.
         - Saves the columns it assigns and no other (_CRAWL_FETCH_COLUMNS,
-          _CRAWL_CONTENT_COLUMNS, and `html` under store_html).
+          _CRAWL_CONTENT_COLUMNS, `html` under store_html, and the verdict
+          pair when the gate answered).
         - Deprecated in favor of crawl_expression_with_media_analysis.
     """
     print(f"Crawling expression #{expression.id}: {expression.url}")
@@ -2396,13 +2434,11 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
         html_lang = str(soup.html.get('lang', '')) if soup.html else ''
         expression.lang = detect_content_language(content, html_lang)
         if expression.lang and not is_language_compatible(expression.lang, expression.land.lang):
-            expression.relevance = 0
             print(
                 f"Language mismatch for expression #{expression.id}: lang='{expression.lang}' not "
                 f"in land langs='{expression.land.lang}'")
         else:
-            # A gate error falls back on the lexical score; a scoring error
-            # is raised to the caller.
+            # A gate error falls back on the lexical score.
             verdict = None
             try:
                 from .llm_openrouter import is_relevant_via_openrouter_async
@@ -2412,10 +2448,10 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                         expression.land, expression, issue_mode=issue_mode)
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
-            if verdict is False:
-                expression.relevance = 0
-            else:
-                expression.relevance = expression_relevance(dictionary, expression)
+            written += record_verdict(expression, verdict)
+        # The durable gates, then the lexical score; a scoring error is
+        # raised to the caller.
+        expression.relevance = gated_relevance(dictionary, expression)
         expression.readable_at = model.datetime.datetime.now()
         if expression.relevance is not None and expression.relevance > 0:
             expression.approved_at = model.datetime.datetime.now()
@@ -3290,7 +3326,9 @@ def land_relevance(land: model.Land):
 
     Notes:
         - Only processes expressions with non-null content.
-        - Uses expression_relevance() to calculate individual scores.
+        - Uses gated_relevance() to calculate individual scores: a page
+          whose language is outside the land's, or whose stored verdict is
+          validllm='non', stays at 0; the others get expression_relevance().
         - Updates expression.relevance field in the database.
         - Relevance is based on dictionary word frequency in title and content.
         - Higher scores indicate better match with land's topic/theme.
@@ -3310,7 +3348,7 @@ def land_relevance(land: model.Land):
         updated = errors = 0
         for expression in select:
             try:
-                score = expression_relevance(words, expression)
+                score = gated_relevance(words, expression)
             except Exception as e:
                 print(f"Error computing relevance for #{expression.id} "
                       f"({expression.url}): {e}")
@@ -3389,6 +3427,42 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
     title_relevance = get_relevance(expression.title, 10)
     content_relevance = get_relevance(expression.readable, 1)
     return sum(title_relevance) + sum(content_relevance)
+
+
+def rejected_by_language(expression: model.Expression) -> bool:
+    """Whether the language gate rejects the page: a detected language
+    outside the land's languages (`is_language_compatible`; an unknown
+    language is no rejection). A page it rejects is not scored."""
+    if expression.lang:
+        return not is_language_compatible(expression.lang, expression.land.lang)
+    return False
+
+
+def rejected_by_gate(expression: model.Expression) -> bool:
+    """Whether one of the two durable gates rejects the page.
+
+    The language gate (`rejected_by_language`). The stored verdict:
+    `validllm == 'non'`, whichever run of the LLM gate wrote it. Both are
+    read from the row, so a page rejected once stays rejected through every
+    recalculation until its language or its verdict changes.
+    """
+    return rejected_by_language(expression) or expression.validllm == 'non'
+
+
+def gated_relevance(dictionary, expression: model.Expression) -> int:
+    """Relevance of an expression under the durable gates.
+
+    The rule of the four relevance computations (crawl, readable,
+    consolidate, `land_relevance`): 0 when `rejected_by_gate`, the lexical
+    score of `expression_relevance` otherwise. A scoring error is raised to
+    the caller, which counts it as the error of its unit. Readable and
+    consolidate apply it in two steps, around the LLM gate or the verdict
+    read again: the lexical score unless `rejected_by_language`, then 0 when
+    `rejected_by_gate`.
+    """
+    if rejected_by_gate(expression):
+        return 0
+    return expression_relevance(dictionary, expression)
 
 
 def export_land(land: model.Land, export_type: str, minimum_relevance: int,

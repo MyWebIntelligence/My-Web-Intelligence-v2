@@ -90,6 +90,72 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `Successfully exported <path>`, without a count, whatever it wrote.
   Symptom: a script that read the path from the old line reads it after
   `records to`.
+- **Stored relevances can change at the next recalculation of a
+  database.** A page that the LLM gate or the language had rejected stays
+  at `0` in every computation of the relevance: `land crawl`,
+  `land readable`, `land consolidate`, `land addterm` and `land relemm`.
+  Such a page that one of those commands had scored again above `0` goes
+  back to `0` the next time one of them scores it: `land addterm` and
+  `land relemm` score every page with a readable text, `land consolidate`
+  the pages it selects, `land crawl` and `land readable` the pages they
+  fetch or update. A recrawl of a page that carries `validllm='non'`, the
+  gate off or its answer unreadable, deletes the outgoing links of the
+  page without rebuilding them, adds none of its targets to the land and
+  sets no `approved_at`, as for a page the gate rejects during the run;
+  `land consolidate` rebuilds those links. `land llm validate` selects
+  the pages without a verdict: it no longer asks again for the pages that
+  `land crawl` or `land readable --llm=true` judged with the gate on;
+  `--force` adds back the `non` ones, and no option asks again for an
+  `oui`. Symptom: after `land addterm`, `land relemm` or
+  `land consolidate`, an export with `--minrel=1` lists fewer pages, and
+  `tag export --minrel=1` leaves out the tagged content of those pages,
+  and a link export made after such a recrawl misses the links of those
+  pages until `land consolidate` has run, and a `land llm validate` run
+  after a `land crawl` or a `land readable --llm=true` with the gate on
+  examines fewer pages. Run the command on a copy of the database first
+  and compare the relevances when its scores are in use.
+
+### Fixed — a page rejected by the language or by the LLM gate stays rejected
+
+- **The defect.** Neither gate left a lasting trace in the score. On a
+  "no" of the LLM gate, `land crawl` and `land readable --llm=true` set
+  `relevance=0` without writing `validllm`; on a detected language
+  outside the land's languages, `land crawl` set `relevance=0` and the
+  language alone remained. The later computations rebuilt a lexical
+  score: `land addterm` and `land relemm` applied no gate,
+  `land consolidate` the stored verdict alone, `land readable` and a
+  `land crawl` with the gate off the verdict of their own run alone. A
+  rejected page came back above `0` and into every `--minrel=1` export.
+- **The fix.** One rule, `core.gated_relevance`: `0` for a page whose
+  detected language is outside the land's languages (a page without a
+  detected language is not rejected) or whose stored verdict is
+  `validllm='non'`, the lexical score otherwise. The two crawl workers
+  and `land readable` store the answer of the gate, `oui` or `non` with
+  the model in `validmodel`, as `land llm validate` does, and leave the
+  stored verdict as it is on an unreadable answer or when the gate does
+  not run; the relevance they write follows that rule. `land readable`
+  computes the lexical score before it calls the gate, as it did, so that
+  a scoring error costs no call. `land addterm` and `land relemm`
+  (`core.land_relevance`) score with that rule too. `land consolidate`
+  scores no page of another language and applies the same two gates
+  (`core.rejected_by_gate`) to the lexical score it computes before its
+  write, where it tested `validllm='non'` alone. `land crawl`,
+  `land readable` and `land consolidate --llm=true` send no page of
+  another language to the LLM. A scoring error stays the error of its
+  unit, and a page that the language gate rejects is not scored.
+- **Stored relevances can change** at the next recalculation of a
+  database: pages rejected by the judge or by the language go back to
+  `0`. The schema does not change.
+- Tests: `tests/test_54_durable_gates.py`, fourteen tests:
+  `TestCrawlRecordsTheVerdict` (six, both crawl workers),
+  `TestReadableRecordsTheVerdict` (two) and
+  `TestRecalculationsApplyTheGates` (six). In
+  `tests/test_26_multilang.py::TestExpressionRelevance`, consolidate and
+  readable do not score a page of another language (two tests). In
+  `tests/test_48_llm_gate_async.py`, `land crawl` (both workers),
+  `land consolidate --llm=true` and `land readable` send no page of
+  another language to the gate, and a scoring error of `land readable`
+  makes no gate call.
 
 ### Fixed — a media of unknown size is not judged, `land readable` names `land consolidate`
 

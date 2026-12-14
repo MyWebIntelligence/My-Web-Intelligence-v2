@@ -197,6 +197,66 @@ class TestCallersAwaitTheGate:
             assert fresh.relevance == 0
         assert html  # keep the fixture honest
 
+    @pytest.mark.parametrize('worker', ['with_media_analysis', 'legacy'])
+    def test_crawl_sends_no_foreign_page_to_the_gate(self, gate_on, worker,
+                                                     capsys):
+        """A page outside the land's languages scores 0 without a call."""
+        from mwi import core
+
+        m = gate_on["model"]
+        land, expr = _land_with_page(gate_on, "gate_foreign_%s" % worker)
+        calls = []
+
+        class _Fetched:
+            status_code = '200'
+            html = ("<html lang='en'><body><p>%s</p></body></html>"
+                    % ("The weather is changing fast in the north. " * 20))
+            method_used = 'aiohttp'
+            error = None
+
+        async def fake_fetch(url, session=None, **kwargs):
+            return _Fetched()
+
+        func = (core.crawl_expression_with_media_analysis
+                if worker == 'with_media_analysis' else core.crawl_expression)
+
+        with patch.object(core, 'fetch_html', fake_fetch):
+            with patch.object(llm_openrouter, 'ask_openrouter_yesno',
+                              lambda prompt: calls.append(prompt) or "oui"):
+                _run(func(expr, core.get_land_dictionary(land), None))
+
+        fresh = m.Expression.get_by_id(expr.id)
+        assert calls == []
+        assert fresh.lang == 'en'
+        assert fresh.relevance == 0
+        assert fresh.validllm is None
+        assert "Language mismatch for expression #%d" % expr.id in capsys.readouterr().out
+
+    def test_consolidate_sends_no_foreign_page_to_the_gate(self, gate_on):
+        """land consolidate --llm=true: a page outside the land's languages
+        scores 0 whatever the answer, so it is not sent to the gate and no
+        verdict is stored for it."""
+        from mwi import core
+
+        m = gate_on["model"]
+        land, expr = _land_with_page(
+            gate_on, "gate_consolidate_foreign",
+            readable="The climate is changing fast in the north. " * 10)
+        expr.lang = 'en'
+        expr.readable_at = datetime.now()
+        expr.save()
+        calls = []
+
+        with patch.object(llm_openrouter, 'ask_openrouter_yesno',
+                          lambda prompt: calls.append(prompt) or "oui"):
+            _run(core.consolidate_land(land, llm_revalidate=True))
+
+        fresh = m.Expression.get_by_id(expr.id)
+        assert calls == []
+        assert fresh.relevance == 0
+        assert fresh.validllm is None
+        assert fresh.validmodel is None
+
 
 class TestReadablePipelineAwaitsTheGate:
 
@@ -224,3 +284,63 @@ class TestReadablePipelineAwaitsTheGate:
         fresh = m.Expression.get_by_id(expr.id)
         assert fresh.relevance == 0
         assert fresh.readable == "Le climat " * 30
+
+    def test_a_scoring_error_makes_no_gate_call(self, gate_on, monkeypatch):
+        """The lexical score comes before the gate: a page whose score raises
+        is not saved and is tried again at the next run, so a call made
+        before the error would be paid again at each run."""
+        from mwi.readable_pipeline import (ExpressionUpdate,
+                                           MercuryReadablePipeline)
+
+        m, core = gate_on["model"], gate_on["core"]
+        land, expr = _land_with_page(gate_on, "gate_readable_err")
+        pipeline = MercuryReadablePipeline(llm_enabled=True)
+        update = ExpressionUpdate(
+            expression_id=expr.id,
+            field_updates={'readable': (expr.readable, "Le climat " * 30)},
+            media_additions=[], link_additions=[], update_reason="test")
+        dictionary = core.get_land_dictionary(land)
+        calls = []
+
+        def stem_word(token, lang='fr'):
+            raise RuntimeError("stemmer down")
+
+        monkeypatch.setattr(core, "stem_word", stem_word)
+        with patch.object(llm_openrouter, 'ask_openrouter_yesno',
+                          lambda prompt: calls.append(prompt) or "oui"):
+            with pytest.raises(RuntimeError, match="stemmer down"):
+                _run(pipeline._apply_updates(expr, update, dictionary))
+
+        assert calls == []
+        assert m.Expression.get_by_id(expr.id).readable == "Le climat change vite. " * 10
+
+    def test_a_foreign_page_makes_no_gate_call(self, gate_on):
+        """The language gate comes before the LLM gate, as in the crawl: a
+        page outside the land's languages scores 0 whatever the answer, so
+        it is not sent and no verdict is stored for it."""
+        from mwi.readable_pipeline import (ExpressionUpdate,
+                                           MercuryReadablePipeline)
+
+        m, core = gate_on["model"], gate_on["core"]
+        land, expr = _land_with_page(gate_on, "gate_readable_foreign")
+        expr.lang = 'en'
+        expr.save()
+        pipeline = MercuryReadablePipeline(llm_enabled=True)
+        update = ExpressionUpdate(
+            expression_id=expr.id,
+            field_updates={'readable': (
+                expr.readable, "The climate is changing fast. " * 10)},
+            media_additions=[], link_additions=[], update_reason="test")
+        calls = []
+
+        with patch.object(llm_openrouter, 'ask_openrouter_yesno',
+                          lambda prompt: calls.append(prompt) or "oui"):
+            _run(pipeline._apply_updates(expr, update,
+                                         core.get_land_dictionary(land)))
+
+        fresh = m.Expression.get_by_id(expr.id)
+        assert calls == []
+        assert fresh.readable == "The climate is changing fast. " * 10
+        assert fresh.relevance == 0
+        assert fresh.validllm is None
+        assert fresh.validmodel is None

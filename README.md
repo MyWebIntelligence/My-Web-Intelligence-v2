@@ -651,6 +651,10 @@ Key facts:
   tokenizer (Cyrillic, Arabic and Greek scripts are fully supported).
 - Each page is tokenized and stemmed in **its own language** when it belongs
   to the land's languages, otherwise in the land's primary language.
+- A page whose detected language is outside the land's languages scores
+  `0`, at the crawl and in every recalculation (`land readable`,
+  `land consolidate`, `land addterm`, `land relemm`). A page without a
+  detected language is not rejected.
 - `search run` and `land urlist` inherit the land's primary language when
   `--language` / `--lang` is not given.
 - **Existing non-French lands** created before this feature were lemmatized
@@ -1243,7 +1247,7 @@ The `land consolidate` pipeline is designed to re-compute and repair the interna
 - **Reconciles** media (Media) by URL rather than rebuilding them: a media still referenced by the page keeps its row — same `id`, same measurements (dimensions, EXIF, hashes, dominant colours) — one that disappeared from the content is removed, and a new one is added. Before 2026-09 every consolidation wiped and recreated these rows, so the twelve enrichment columns went back to NULL and the `id` changed, which silently broke external joins on `mediacsv.id` (mwiR). If your measurements were lost that way, `land medianalyse` (or `land reanalyze`) recomputes them.
 - Adds any missing documents referenced by links.
 - Rebuilds the link graph, replacing any outdated or inconsistent data.
-- **Respects stored LLM verdicts**: after the lexical recompute, any expression with `validllm='non'` keeps `relevance=0` — consolidation never resurrects a page the LLM previously rejected (`validllm='oui'` or NULL applies the lexical score as before). Without `--llm=true`, the verdict is read again when the page is written: a verdict stored by another process during the run (a `land llm validate`, say) is the one that decides the score.
+- **Respects stored LLM verdicts**: after the lexical recompute, any expression with `validllm='non'` keeps `relevance=0` — consolidation never resurrects a page the LLM previously rejected (`validllm='oui'` or NULL applies the lexical score as before). Without `--llm=true`, the verdict is read again when the page is written: a verdict stored by another process during the run (a `land llm validate`, say) is the one that decides the score. The language gate of the crawl holds too: a page whose detected language is outside the land's languages keeps `relevance=0`, and `--llm=true` does not send it to the LLM.
 
 **When to use:**  
 - After importing or modifying data in the database with external tools (e.g., MyWebClient).
@@ -1949,7 +1953,7 @@ Notes:
 
 #### Optional: OpenRouter Relevance Gate (AI yes/no filter)
 
-If enabled, pages are first judged by an LLM (via OpenRouter) as relevant (yes) or not (no). A "no" sets `relevance=0` and skips further processing; otherwise, the classic weighted relevance is computed. This applies during crawl/readable/`llm validate`, but not during bulk recomputation (`land addterm`). `land consolidate` does not call the LLM by default but **respects** any stored `validllm='non'` verdict (and can re-run the gate with `--llm=true`).
+If enabled, pages are first judged by an LLM (via OpenRouter) as relevant (yes) or not (no). A "no" sets `relevance=0` and skips further processing; otherwise, the classic weighted relevance is computed. `land crawl`, `land readable --llm=true`, `land consolidate --llm=true` and `land llm validate` store the answer in `validllm` (`oui` or `non`) and the model in `validmodel`; an unreadable answer, or a gate that did not run, leaves the stored verdict as it is. A stored `validllm='non'` keeps the page at `relevance=0` through every later recalculation, the gate on or off, until a later run of the gate answers `oui`: `land crawl`, `land readable`, `land consolidate`, `land addterm` and `land relemm`. The language gate holds the same way: a page whose detected language is outside the land's languages scores `0` in each of them, and `land crawl`, `land readable --llm=true` and `land consolidate --llm=true` do not send it to the LLM. A page without a detected language is not rejected.
 
 A gate error falls back on the weighted relevance. An error of the weighted
 relevance itself (the tokenizer or the stemmer raising) is not a relevance of

@@ -661,6 +661,10 @@ Points clés :
   entièrement prises en charge).
 - Chaque page est tokenisée et stemmée dans **sa propre langue** quand elle
   appartient aux langues du land, sinon dans la langue primaire du land.
+- Une page dont la langue détectée est hors des langues du land obtient `0`,
+  au crawl et dans chaque recalcul (`land readable`, `land consolidate`,
+  `land addterm`, `land relemm`). Une page sans langue détectée n'est pas
+  rejetée.
 - `search run` et `land urlist` héritent de la langue primaire du land quand
   `--language` / `--lang` n'est pas fourni.
 - Les **lands non francophones existants**, créés avant cette fonctionnalité, ont
@@ -1265,7 +1269,7 @@ Le pipeline `land consolidate` sert à recalculer et à réparer la structure in
 - **Réconcilie** les médias (Media) par URL au lieu de les reconstruire : un média encore référencé par la page garde sa ligne — même `id`, mêmes mesures (dimensions, EXIF, empreintes, couleurs dominantes) —, un média disparu du contenu est supprimé, et un nouveau est ajouté. Avant 2026-09, chaque consolidation effaçait puis recréait ces lignes : les douze colonnes d'enrichissement revenaient à NULL et l'`id` changeait, ce qui cassait silencieusement les jointures externes sur `mediacsv.id` (mwiR). Si vos mesures ont été perdues ainsi, `land medianalyse` (ou `land reanalyze`) les recalcule.
 - Ajoute les documents manquants référencés par des liens.
 - Reconstruit le graphe de liens, en remplaçant toute donnée périmée ou incohérente.
-- **Respecte les verdicts LLM stockés** : après le recalcul lexical, toute expression avec `validllm='non'` garde `relevance=0` — la consolidation ne ressuscite jamais une page que le LLM a rejetée auparavant (`validllm='oui'` ou NULL applique le score lexical comme avant). Sans `--llm=true`, le verdict est relu au moment d'écrire la page : un verdict posé par un autre processus pendant la passe (un `land llm validate`, par exemple) est celui qui décide du score.
+- **Respecte les verdicts LLM stockés** : après le recalcul lexical, toute expression avec `validllm='non'` garde `relevance=0` — la consolidation ne ressuscite jamais une page que le LLM a rejetée auparavant (`validllm='oui'` ou NULL applique le score lexical comme avant). Sans `--llm=true`, le verdict est relu au moment d'écrire la page : un verdict posé par un autre processus pendant la passe (un `land llm validate`, par exemple) est celui qui décide du score. Le garde de langue du crawl tient aussi : une page dont la langue détectée est hors des langues du land garde `relevance=0`, et `--llm=true` ne l'envoie pas au LLM.
 
 **Quand l'utiliser :**  
 - Après avoir importé ou modifié des données dans la base avec des outils externes (par ex. MyWebClient).
@@ -1976,7 +1980,7 @@ Remarques :
 
 #### Optionnel : gate de pertinence OpenRouter (filtre IA oui/non)
 
-Si elle est activée, les pages sont d'abord jugées par un LLM (via OpenRouter) comme pertinentes (oui) ou non (non). Un « non » fixe `relevance=0` et interrompt la suite du traitement ; sinon, la pertinence pondérée classique est calculée. Cela s'applique pendant crawl/readable/`llm validate`, mais pas lors du recalcul en masse (`land addterm`). `land consolidate` n'appelle pas le LLM par défaut mais **respecte** tout verdict `validllm='non'` stocké (et peut relancer la gate avec `--llm=true`).
+Si elle est activée, les pages sont d'abord jugées par un LLM (via OpenRouter) comme pertinentes (oui) ou non (non). Un « non » fixe `relevance=0` et interrompt la suite du traitement ; sinon, la pertinence pondérée classique est calculée. `land crawl`, `land readable --llm=true`, `land consolidate --llm=true` et `land llm validate` enregistrent la réponse dans `validllm` (`oui` ou `non`) et le modèle dans `validmodel` ; une réponse illisible, ou une gate qui n'a pas tourné, laisse le verdict stocké tel quel. Un `validllm='non'` stocké maintient la page à `relevance=0` à travers chaque recalcul ultérieur, gate activée ou non, jusqu'à ce qu'un passage ultérieur de la gate réponde `oui` : `land crawl`, `land readable`, `land consolidate`, `land addterm` et `land relemm`. Le garde de langue tient de la même façon : une page dont la langue détectée est hors des langues du land obtient `0` dans chacun d'eux, et `land crawl`, `land readable --llm=true` et `land consolidate --llm=true` ne l'envoient pas au LLM. Une page sans langue détectée n'est pas rejetée.
 
 Une erreur de la gate se replie sur la pertinence pondérée. Une erreur de la
 pertinence pondérée elle-même (le tokeniseur ou la racinisation qui lèvent)
