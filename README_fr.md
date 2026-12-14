@@ -228,6 +228,11 @@ uv run python mywi.py db setup
 uv run python mywi.py land list
 ```
 
+`db setup` supprime toutes les tables de la base avant de construire le
+schéma. Son invite donne le chemin absolu du fichier et ce qui serait perdu
+(nombre de lands, d'expressions et d'extraits tagués ; `0` pour un fichier
+neuf) ; toute autre réponse que `Y` imprime `Aborted` et sort en code `1`.
+
 `uv run <cmd>` s'exécute dans le venv du projet et le re-synchronise à la volée —
 pas besoin de `source .venv/bin/activate` (vous pouvez toujours activer `.venv`
 manuellement si vous préférez). Vous modifiez les dépendances ? Changez
@@ -593,8 +598,13 @@ Supprimer un land entier, ou seulement les expressions situées sous un seuil de
 
   ```text
   the ENTIRE land "MyResearchTopic" and all its data (1843 expression(s)) will be deleted, type 'Y' to proceed :
-  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" will be deleted, type 'Y' to proceed :
+  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" and 3 tagged content(s) will be deleted, type 'Y' to proceed :
   ```
+
+  Avec `--maxrel`, les extraits tagués comptés sont ceux que portent ces
+  pages : la cascade les supprime avec elles. `--dry-run` imprime la même
+  annonce. Toute autre réponse que `Y` imprime `Aborted`, ne supprime rien et
+  sort en code `1`.
 - Supprimer les pages peu pertinentes **et** les liens non crawlés qu'elles ont laissés orphelins :
   ```bash
   # Prévisualiser d'abord (compte les orphelins, ne supprime rien)

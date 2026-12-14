@@ -834,3 +834,56 @@ class TestLandDeleteMaxrelGuard:
         assert model.Land.get_or_none(model.Land.name == name) is not None
         assert model.Expression.select().where(
             model.Expression.land == land).count() == 2
+
+    def test_refusal_prints_aborted(self, fresh_db, monkeypatch, capsys):
+        """A refused prompt printed nothing: the command ended on the prompt
+        line and exited 1 without saying that nothing was deleted."""
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land = self._land_with_content(fresh_db)
+        monkeypatch.setattr(core, "confirm", lambda msg: False, raising=True)
+        capsys.readouterr()
+
+        ret = controller.LandController.delete(
+            core.Namespace(name=name, maxrel=None))
+
+        assert ret == 0
+        assert capsys.readouterr().out.splitlines() == ["Aborted"]
+        assert model.Land.get_or_none(model.Land.name == name) is not None
+
+    def test_maxrel_scope_counts_the_tagged_content(self, fresh_db,
+                                                     monkeypatch, capsys):
+        """`--maxrel` deletes expressions, and the cascade takes the tagged
+        content they carry: the announcement counted the expressions only.
+        The excerpt of the page kept by the threshold is not counted."""
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land = self._land_with_content(fresh_db)
+        kept = model.Expression.get(
+            model.Expression.url == "https://example.com/a")
+        doomed = model.Expression.get(
+            model.Expression.url == "https://example.com/b")
+        tag = model.Tag.create(land=land, name="Topic", parent=None, sorting=1,
+                               color="#000000")
+        for expression in (kept, doomed):
+            model.TaggedContent.create(tag=tag, expression=expression,
+                                       text="snippet", from_char=0, to_char=7)
+        seen = []
+        monkeypatch.setattr(core, "confirm",
+                            lambda msg: seen.append(msg) or False, raising=True)
+        scope = ('1 crawled expression(s) with relevance < 1 in land "%s" and '
+                 '1 tagged content(s)' % name)
+
+        dry = controller.LandController.delete(
+            core.Namespace(name=name, maxrel=1, dry_run="TRUE"))
+        out = capsys.readouterr().out
+        ret = controller.LandController.delete(
+            core.Namespace(name=name, maxrel=1))
+
+        assert dry == 1
+        assert "[dry-run] %s would be deleted" % scope in out.splitlines()
+        assert ret == 0
+        assert seen == ["%s will be deleted, type 'Y' to proceed : " % scope]
+        assert model.TaggedContent.select().count() == 2

@@ -211,10 +211,14 @@ class DbController:
                 the migration manager could not be located.
 
         Notes:
-            This method destroys all existing data. Tables created include:
-            Land, Domain, Expression, ExpressionLink, Word, LandDictionary,
-            Media, Paragraph, ParagraphEmbedding, ParagraphSimilarity, Tag,
-            and TaggedContent. User must type 'Y' to confirm the operation.
+            This method destroys all existing data. The 14 tables dropped
+            and created: Land, Domain, Expression, ExpressionLink, Word,
+            LandDictionary, Media, Paragraph, ParagraphEmbedding,
+            ParagraphSimilarity, Tag, TaggedContent, SearchQuery and
+            SearchResultLog. User must type 'Y' to confirm the operation:
+            the prompt gives the absolute path of the database and the
+            number of lands, expressions and tagged contents it holds, a
+            table not created yet counting 0; a refusal prints `Aborted`.
             The schema built from the model is at the level of the last
             migration: every migration version is recorded in
             schema_migrations, in place of any earlier history, so that
@@ -247,7 +251,23 @@ class DbController:
             print("[setup] Error: unable to locate migration manager module")
             return 0
 
-        if core.confirm("Warning, existing data will be lost, type 'Y' to proceed : "):
+        # The prompt names the file and what it holds: with --db or another
+        # data folder, nothing else on the screen says which corpus goes. A
+        # table that is not there yet (a new file) counts 0.
+        present = set(model.DB.get_tables())
+
+        def rows(table):
+            if table._meta.table_name not in present:
+                return 0
+            return model.DB.execute_sql(
+                'SELECT COUNT(*) FROM "%s"' % table._meta.table_name).fetchone()[0]
+
+        prompt = ("Warning, existing data will be lost: every table of %s is "
+                  "dropped, with %d land(s), %d expression(s) and %d tagged "
+                  "content(s), type 'Y' to proceed : "
+                  % (os.path.abspath(model.DB.database), rows(model.Land),
+                     rows(model.Expression), rows(model.TaggedContent)))
+        if core.confirm(prompt):
             # Filter out None entries (older versions)
             tables_clean = [t for t in tables if t is not None]
             model.DB.drop_tables(tables_clean)
@@ -1659,7 +1679,10 @@ class LandController:
             If maxrel is provided and greater than 0, only deletes fetched
             expressions with relevance below the threshold. Otherwise, deletes
             the entire land and all related data (expressions, links, media,
-            etc.) via recursive deletion. User must type 'Y' to confirm.
+            etc.) via recursive deletion. User must type 'Y' to confirm;
+            a refusal prints `Aborted`. With maxrel, the announcement, in the
+            dry run as in the prompt, also counts the tagged content that
+            the cascade deletes with those expressions.
             The `maxrel` and `prune_orphans` deletes count on ON DELETE
             CASCADE: they are refused on a file where a key to expression
             does not cascade, and a dry run prints the warning.
@@ -1707,8 +1730,14 @@ class LandController:
                 (model.Expression.land == land)
                 & (model.Expression.relevance < maxrel)
                 & (model.Expression.fetched_at.is_null(False))).count()
+            # The cascade takes the tagged content of those expressions with
+            # them: the announcement counts it, on the same filter.
+            tagged = model.TaggedContent.select().join(model.Expression).where(
+                (model.Expression.land == land)
+                & (model.Expression.relevance < maxrel)
+                & (model.Expression.fetched_at.is_null(False))).count()
             scope = ('%d crawled expression(s) with relevance < %d in land "%s"'
-                     % (n, maxrel, args.name))
+                     ' and %d tagged content(s)' % (n, maxrel, args.name, tagged))
             if prune:
                 scope += " + %d uncrawled orphan(s)" % orphans
         elif prune:
@@ -1730,6 +1759,7 @@ class LandController:
             return 1
 
         if not core.confirm("%s will be deleted, type 'Y' to proceed : " % scope):
+            print('Aborted')
             return 0
         if maxrel is not None:
             query = model.Expression.delete().where(

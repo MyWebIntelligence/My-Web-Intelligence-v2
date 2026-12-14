@@ -269,6 +269,67 @@ class TestDbSetupRefusal:
         assert 'Aborted' in capsys.readouterr().out
         assert m.Land.get_or_none(m.Land.name == "a09_keep") is not None
 
+    def test_prompt_names_the_database_and_the_losses(self, fresh_db,
+                                                      monkeypatch):
+        """The prompt said "existing data will be lost" without naming the
+        file: with `--db` or a data folder set elsewhere, nothing on the
+        screen told which database, and how much of a corpus, would go."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="setup_keep", desc="d", lang=["fr"]))
+        land = m.Land.get(m.Land.name == "setup_keep")
+        domain = m.Domain.create(name="setup.example")
+        pages = [m.Expression.create(land=land, domain=domain, depth=0,
+                                     url="https://setup.example/%d" % i)
+                 for i in range(2)]
+        tag = m.Tag.create(land=land, name="Topic", parent=None, sorting=1,
+                           color="#000000")
+        # Three excerpts on two pages under one tag: no other count is 3.
+        for page in (pages[0], pages[0], pages[1]):
+            m.TaggedContent.create(tag=tag, expression=page, text="snippet",
+                                   from_char=0, to_char=7)
+        prompts = []
+        monkeypatch.setattr(controller.core, "confirm",
+                            lambda msg: prompts.append(msg) or False,
+                            raising=True)
+
+        ret = controller.DbController.setup(core.Namespace())
+
+        assert ret == 0
+        assert len(prompts) == 1
+        assert os.path.abspath(m.DB.database) in prompts[0]
+        assert ("1 land(s), 2 expression(s) and 3 tagged content(s)"
+                in prompts[0])
+        assert m.Land.select().count() == 1
+
+    def test_prompt_resolves_a_relative_database_path(self, fresh_db,
+                                                      monkeypatch):
+        """The default database path is relative (`data/mwi.db`): the
+        prompt gives it resolved, so that it names the file wherever the
+        command runs."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        path = m.DB.database
+        monkeypatch.chdir(os.path.dirname(path))
+        m.DB.close()
+        m.DB.init(os.path.basename(path), pragmas=m.SQLITE_PRAGMAS)
+        prompts = []
+        monkeypatch.setattr(controller.core, "confirm",
+                            lambda msg: prompts.append(msg) or False,
+                            raising=True)
+        try:
+            ret = controller.DbController.setup(core.Namespace())
+        finally:
+            m.DB.close()
+            m.DB.init(path, pragmas=m.SQLITE_PRAGMAS)
+
+        assert ret == 0
+        assert len(prompts) == 1
+        assert ("every table of %s is dropped"
+                % os.path.join(os.getcwd(), os.path.basename(path))
+                in prompts[0]), prompts[0]
+
 
 @pytest.mark.skipif(not HAS_SETTINGS,
                     reason="settings.py is not versioned; subprocess run needs it")

@@ -228,6 +228,11 @@ uv run python mywi.py db setup
 uv run python mywi.py land list
 ```
 
+`db setup` drops every table of the database before it builds the schema. Its
+prompt gives the absolute path of the file and what would be lost (the number
+of lands, expressions and tagged contents; `0` for a new file); any answer
+other than `Y` prints `Aborted` and exits `1`.
+
 `uv run <cmd>` executes inside the project venv and re-syncs it on the fly — no
 `source .venv/bin/activate` required (you may still activate `.venv` manually if
 you prefer). Editing dependencies? Change `pyproject.toml`, then run `make lock`
@@ -587,8 +592,12 @@ Delete an entire land or only expressions below a relevance threshold.
 
   ```text
   the ENTIRE land "MyResearchTopic" and all its data (1843 expression(s)) will be deleted, type 'Y' to proceed :
-  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" will be deleted, type 'Y' to proceed :
+  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" and 3 tagged content(s) will be deleted, type 'Y' to proceed :
   ```
+
+  With `--maxrel`, the tagged content counted is the one those pages carry:
+  the cascade deletes it with them. `--dry-run` prints the same announcement.
+  Any answer other than `Y` prints `Aborted`, deletes nothing and exits `1`.
 - Delete low-relevance pages **and** the uncrawled links they orphaned:
   ```bash
   # Preview first (counts orphans, deletes nothing)

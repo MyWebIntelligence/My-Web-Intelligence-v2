@@ -63,6 +63,26 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   dynamic media of a page are extracted leaves the page with its text,
   without those media.
 
+### Changed — `land delete` and `db setup` say what a prompt destroys
+
+- **The defect.** A refused `land delete` printed nothing after its prompt.
+  Its `--maxrel` announcement counted the expressions only, while the
+  cascade also deletes the tagged content they carry. The prompt of
+  `db setup` said `Warning, existing data will be lost` without naming the
+  file: with `--db` or another data folder, nothing told which database,
+  and how much of a corpus, was about to go.
+- **The fix.** A refused `land delete` prints `Aborted`; the exit code stays
+  `1`. With `--maxrel`, the announcement of the dry run and of the prompt
+  reads `N crawled expression(s) with relevance < M in land "<name>" and
+  K tagged content(s)`. The prompt of `db setup` keeps its first words and
+  goes on with the absolute path of the database and the number of lands,
+  expressions and tagged contents it holds, `0` for a table not created
+  yet. Both prompts still wait for `Y`.
+- Tests: `tests/test_02_land_management.py::TestLandDeleteMaxrelGuard::test_refusal_prints_aborted`
+  and `::test_maxrel_scope_counts_the_tagged_content`;
+  `tests/test_45_exit_code.py::TestDbSetupRefusal::test_prompt_names_the_database_and_the_losses`
+  and `::test_prompt_resolves_a_relative_database_path`.
+
 ### Fixed — a failed media pass keeps the text, `land consolidate` follows the stored verdict
 
 - **The defect, crawl.** The readable text of a page was assigned, and its
