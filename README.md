@@ -1382,6 +1382,7 @@ worth copying here.
 | `test_53` | Twin re-attachment at export (`--resolve-twins`) |
 | `test_55` | One version: declarations, `--version`, dated changelog, citation metadata |
 | `test_56` | Write lock: declared busy timeout, lock errors counted apart |
+| `test_57` | Schema level: declared table names, migrations 001, 013 and 017 |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 

@@ -16,6 +16,48 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   process was writing to the same database; run it again once that process
   is done.
 
+### Fixed — migration 013 no longer indexes a column sequence twice
+
+- **The defect.** The model declares the five composite indexes of
+  `expression` that migration 013 also creates under its own names
+  (`idx_expression_land_*`). On a database built by `db setup` and then
+  passed through `db migrate`, each of the five column sequences was indexed
+  twice. The second copy takes space and is maintained on every write,
+  without serving any query the first does not serve.
+- **What.** Migration 013 skips a composite when an index of another name
+  already carries the same column sequence, and says which one. A table
+  without indexes still gets the five composites and the two single-column
+  ones. A partial index does not count as a duplicate.
+- **Not undone.** A database that already ran the former 013 keeps its
+  duplicates: the migration is recorded there and does not run again.
+- Tests: `tests/test_57_schema_level.py::TestMigration013`.
+
+### Fixed — migration 017 creates the two content columns of `media`
+
+- **The defect.** `media.content_tags` and `media.nsfw_score` are declared
+  by the model and written by the media analysis, but no migration created
+  them. A `media` table older than these columns and upgraded by
+  `db migrate` alone lacked both.
+- **What.** Migration `017_add_media_content_columns` adds them, nullable
+  and without backfill. It is idempotent: on a database that already
+  carries both columns it changes nothing and only enters the history.
+- Tests: `tests/test_57_schema_level.py::TestMigration017`.
+
+### Changed — every model declares its table name, peewee floor at 4.1.0
+
+- **The defect.** Six models out of fourteen declared `table_name`. The
+  other eight (`land`, `domain`, `expression`, `word`, `tag`,
+  `taggedcontent`, `searchquery`, `searchresultlog`) took their name from
+  Peewee's naming convention, although `mwi/export.py` and the API read
+  several of them in raw SQL.
+- **What.** Each model now declares its name in its `Meta`, with the value
+  it already had. The schema that `db setup` creates is unchanged.
+- **Dependency floor.** `pyproject.toml` asked for `peewee>=3.15.0` while
+  the lock and the suite run 4.1.0. The floor is now `peewee>=4.1.0`, the
+  only version the tests exercise; `pyproject.example.toml` and the
+  specifier recorded in `uv.lock` follow.
+- Tests: `tests/test_57_schema_level.py::TestTableNames`.
+
 ### Changed — lock errors are counted apart from the other errors
 
 - **The defect.** `database is locked` on one expression was reported as an

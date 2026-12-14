@@ -1405,6 +1405,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_53` | Rattachement des jumelles d'URL à l'export (`--resolve-twins`) |
 | `test_55` | Version unique : déclarations, `--version`, CHANGELOG daté, métadonnées de citation |
 | `test_56` | Verrou d'écriture : délai déclaré, erreurs de verrou comptées à part |
+| `test_57` | Niveau de schéma : noms de tables déclarés, migrations 001, 013 et 017 |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

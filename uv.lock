@@ -1775,7 +1775,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=4.9.0" },
     { name = "nltk", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26.4" },
-    { name = "peewee", specifier = ">=3.15.0" },
+    { name = "peewee", specifier = ">=4.1.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "playwright", specifier = ">=1.42.0" },
     { name = "requests", specifier = ">=2.31.0" },

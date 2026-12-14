@@ -76,6 +76,9 @@ class BaseModel(Model):
     Notes:
         This base model is configured to use the SQLite database with WAL mode,
         optimized cache settings, and foreign key constraints enabled.
+        Every subclass declares its table name in its own Meta. Raw SQL in
+        `mwi/export.py` and the API read these names, so none of them is left
+        to Peewee's naming convention (its `legacy_table_names` option).
     """
 
     class Meta:
@@ -116,6 +119,14 @@ class Land(BaseModel):
     fullhtml = BooleanField(default=False)
     created_at = DateTimeField(default=datetime.datetime.now)
 
+    class Meta:
+        """Meta configuration for Land model.
+
+        Attributes:
+            table_name (str): Declared table name 'land'.
+        """
+        table_name = 'land'
+
 
 class Domain(BaseModel):
     """Website domain model with metadata.
@@ -147,6 +158,14 @@ class Domain(BaseModel):
     keywords = TextField(null=True)
     created_at = DateTimeField(default=datetime.datetime.now)
     fetched_at = DateTimeField(null=True)
+
+    class Meta:
+        """Meta configuration for Domain model.
+
+        Attributes:
+            table_name (str): Declared table name 'domain'.
+        """
+        table_name = 'domain'
 
 
 class Expression(BaseModel):
@@ -243,6 +262,7 @@ class Expression(BaseModel):
         id)`` also covers any bare ``WHERE land_id = ?`` via its leftmost
         prefix, so no standalone land index is needed.
         """
+        table_name = 'expression'
         indexes = (
             (('land', 'relevance', 'id'), False),
             (('land', 'http_status'), False),
@@ -339,6 +359,14 @@ class Word(BaseModel):
     term = CharField(max_length=30)
     lemma = CharField(max_length=30)
     lang = CharField(max_length=10, default='fr')
+
+    class Meta:
+        """Meta configuration for Word model.
+
+        Attributes:
+            table_name (str): Declared table name 'word'.
+        """
+        table_name = 'word'
 
 
 class LandDictionary(BaseModel):
@@ -753,6 +781,14 @@ class Tag(BaseModel):
     sorting = IntegerField()
     color = CharField(max_length=7)
 
+    class Meta:
+        """Meta configuration for Tag model.
+
+        Attributes:
+            table_name (str): Declared table name 'tag'.
+        """
+        table_name = 'tag'
+
 
 class TaggedContent(BaseModel):
     """Content snippet associated with a tag.
@@ -782,6 +818,14 @@ class TaggedContent(BaseModel):
     text = TextField()
     from_char = IntegerField()
     to_char = IntegerField()
+
+    class Meta:
+        """Meta configuration for TaggedContent model.
+
+        Attributes:
+            table_name (str): Declared table name 'taggedcontent'.
+        """
+        table_name = 'taggedcontent'
 
 
 class SearchQuery(BaseModel):
@@ -814,6 +858,14 @@ class SearchQuery(BaseModel):
     created_at = DateTimeField(default=datetime.datetime.now)
     completed_at = DateTimeField(null=True)
     usage_report = TextField(null=True)
+
+    class Meta:
+        """Meta configuration for SearchQuery model.
+
+        Attributes:
+            table_name (str): Declared table name 'searchquery'.
+        """
+        table_name = 'searchquery'
 
 
 class SearchResultLog(BaseModel):
@@ -855,6 +907,7 @@ class SearchResultLog(BaseModel):
 
     class Meta:
         database = DB
+        table_name = 'searchresultlog'
         indexes = (
             (('search_query', 'url'), True),
         )

@@ -2,10 +2,6 @@
 Migration pour ajouter les champs d'analyse média
 """
 
-import datetime
-import os
-import sys
-import importlib.util
 from mwi import model
 
 def upgrade():
@@ -81,90 +77,3 @@ def downgrade():
         model.DB.execute_sql('DROP TABLE media_backup')
     
     print("Media analysis migration reverted")
-
-
-class MigrationManager:
-    def __init__(self):
-        self.migrations_dir = 'migrations'
-        self.migration_table = 'schema_migrations'
-        self._ensure_migration_table()
-    
-    def _ensure_migration_table(self):
-        """Crée la table des migrations si elle n'existe pas"""
-        model.DB.execute_sql('''
-            CREATE TABLE IF NOT EXISTS schema_migrations (
-                version VARCHAR(255) PRIMARY KEY,
-                executed_at DATETIME NOT NULL
-            )
-        ''')
-    
-    def get_executed_migrations(self):
-        """Retourne la liste des migrations déjà exécutées"""
-        cursor = model.DB.execute_sql(
-            'SELECT version FROM schema_migrations ORDER BY version'
-        )
-        return [row[0] for row in cursor.fetchall()]
-    
-    def get_pending_migrations(self):
-        """Retourne la liste des migrations à exécuter"""
-        executed = set(self.get_executed_migrations())
-        
-        # Liste tous les fichiers de migration
-        migration_files = []
-        if os.path.exists(self.migrations_dir):
-            for filename in sorted(os.listdir(self.migrations_dir)):
-                if filename.endswith('.py') and not filename.startswith('__'):
-                    version = filename[:-3]  # Enlève .py
-                    if version not in executed:
-                        migration_files.append(filename)
-        
-        return migration_files
-    
-    def run_migration(self, filename):
-        """Exécute une migration"""
-        version = filename[:-3]
-        filepath = os.path.join(self.migrations_dir, filename)
-        
-        # Charge le module de migration
-        spec = importlib.util.spec_from_file_location(version, filepath)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Cannot load migration module: {filepath}")
-            
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        
-        # Exécute la migration
-        print(f"Running migration: {version}")
-        module.upgrade()
-        
-        # Enregistre la migration
-        model.DB.execute_sql(
-            'INSERT INTO schema_migrations (version, executed_at) VALUES (?, ?)',
-            (version, datetime.datetime.now())
-        )
-        
-        print(f"Migration {version} completed")
-    
-    def migrate(self):
-        """Exécute toutes les migrations en attente"""
-        pending = self.get_pending_migrations()
-        
-        if not pending:
-            print("No pending migrations")
-            return
-        
-        print(f"Found {len(pending)} pending migrations")
-        
-        for migration in pending:
-            try:
-                with model.DB.atomic():
-                    self.run_migration(migration)
-            except Exception as e:
-                print(f"Error running migration {migration}: {e}")
-                sys.exit(1)
-        
-        print("All migrations completed successfully")
-
-if __name__ == '__main__':
-    manager = MigrationManager()
-    manager.migrate()

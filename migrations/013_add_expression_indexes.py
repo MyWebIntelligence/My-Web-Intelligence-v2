@@ -13,6 +13,9 @@ Idempotent and defensive:
 - an index is skipped if one of its columns does not exist (legacy bases
   missing e.g. `fetch_method` are not broken — migration 009 adds it first
   in the normal in-order run);
+- a composite is skipped when an index of another name already carries the
+  same column sequence: a base built by `db setup` has the five of them from
+  the model, as `expression_land_id_*`, and would index each sequence twice;
 - the single-column heal indexes (url, domain_id) are created only when no
   existing index already leads with that column, so a fresh `db setup`
   (which already has Peewee's `expression_url` / `expression_domain_id`) is
@@ -25,7 +28,9 @@ leftmost prefix, so no standalone land_id index is created here.
 from mwi import model
 
 
-# Composite indexes (new names, never pre-exist on any base).
+# Composite indexes. The names are new; the column sequences are not always:
+# the model declares the same five, so a base built by `db setup` already
+# carries them under Peewee's names. `upgrade()` compares columns, not names.
 _COMPOSITE_INDEXES = (
     ("idx_expression_land_relevance", ["land_id", "relevance", "id"]),
     ("idx_expression_land_status",    ["land_id", "http_status"]),
@@ -60,16 +65,40 @@ def _leading_columns(table: str) -> set:
     return cols
 
 
+def _index_columns(table: str) -> dict:
+    """Return {index name: [columns in order]} for the indexes of `table`.
+
+    A partial index (created with a WHERE clause) is left out: it does not
+    serve the queries of a full index on the same columns.
+    """
+    indexes = {}
+    rows = model.DB.execute_sql(f"PRAGMA index_list('{table}')").fetchall()
+    for row in rows:
+        if row[4]:  # partial
+            continue
+        info = model.DB.execute_sql(
+            f"PRAGMA index_info('{row[1]}')").fetchall()
+        indexes[row[1]] = [col[2] for col in info]
+    return indexes
+
+
 def upgrade() -> None:
     """Create the expression read-path indexes (idempotent)."""
     columns = _table_columns('expression')
     with model.DB.atomic():
+        existing = _index_columns('expression')
         for name, index_cols in _COMPOSITE_INDEXES:
             missing = [c for c in index_cols if c not in columns]
             if missing:
                 print(f"Skipping {name}: missing column(s) {missing}")
                 continue
             cols_sql = ', '.join(index_cols)
+            same = sorted(other for other, other_cols in existing.items()
+                          if other != name and other_cols == index_cols)
+            if same:
+                print(f"Columns ({cols_sql}) already indexed by {same[0]}, "
+                      f"skipping {name}")
+                continue
             model.DB.execute_sql(
                 f"CREATE INDEX IF NOT EXISTS {name} ON expression({cols_sql})")
             print(f"Ensured index {name} ON expression({cols_sql})")
