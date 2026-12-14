@@ -11,13 +11,23 @@ expressions: a test that imported the answer could not see what is written.
 The migrations are loaded by path, as the manager loads them, and run on a
 database built for the test: an older table written out in DDL, or the
 schema of `fresh_db`.
+
+The second half is about the level itself: the history that `db setup`
+writes, the check every command makes before it opens the database, and the
+guard of the deletes that count on a cascade of the file. A database that
+lags, or a table without its keys, is made from the one of `fresh_db`.
 """
 import ast
+import hashlib
 import importlib.util
+import os
 import re
+import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import peewee
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -371,3 +381,679 @@ class TestMigration001:
         assert callable(migration.downgrade)
         assert not hasattr(migration, 'MigrationManager')
         assert '__main__' not in source
+
+
+def _numbered_migrations():
+    """Versions of the numbered files of `migrations/`, in order."""
+    return sorted(path.stem
+                  for path in (ROOT / "migrations").glob("[0-9]*.py"))
+
+
+def _record_every_migration(model):
+    """Write a complete history by hand, so that `db migrate` finds no
+    migration to run."""
+    model.DB.execute_sql(
+        "CREATE TABLE IF NOT EXISTS schema_migrations"
+        " (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+    for version in _numbered_migrations():
+        model.DB.execute_sql(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at)"
+            " VALUES (?, 'by the test')", (version,))
+
+
+def _fail_on(monkeypatch, db, fragment, exc):
+    """Make `db.execute_sql` raise `exc` on a statement that contains
+    `fragment`; every other statement runs."""
+    real = db.execute_sql
+
+    def execute_sql(sql, *args, **kwargs):
+        if fragment in sql:
+            raise exc
+        return real(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute_sql", execute_sql)
+
+
+class TestMigrateColumnNet:
+    """After the pending migrations, `db migrate` checks nine columns and
+    adds the missing ones. The net stays: it repairs a database whose
+    history says more than its columns. But a failure of the net was printed
+    as a warning and the command still reported a success."""
+
+    def test_a_failing_column_check_fails_the_command(self, fresh_db,
+                                                      monkeypatch, capsys):
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        _record_every_migration(m)
+        m.DB.execute_sql("ALTER TABLE expression DROP COLUMN validllm")
+        _fail_on(monkeypatch, m.DB, "ADD COLUMN validllm",
+                 peewee.OperationalError("disk I/O error"))
+        capsys.readouterr()
+
+        ret = controller.DbController.migrate(core.Namespace())
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert "[migrate] Error: columns check failed: disk I/O error" in out
+        assert 'validllm' not in _columns(m.DB, 'expression')
+
+    @pytest.mark.parametrize('table,column', [
+        ('expression', 'validllm'),
+        ('land', 'fullhtml'),
+        ('expressionlink', 'context'),
+    ])
+    def test_the_net_restores_a_missing_column(self, fresh_db, capsys,
+                                               table, column):
+        """Guard, green before and after: one column per table of the net,
+        on a history that leaves no migration to add it."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        _record_every_migration(m)
+        m.DB.execute_sql("ALTER TABLE %s DROP COLUMN %s" % (table, column))
+        assert column not in _columns(m.DB, table)
+        capsys.readouterr()
+
+        ret = controller.DbController.migrate(core.Namespace())
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert column in _columns(m.DB, table)
+        assert "[migrate] Added missing column %s.%s" % (table, column) in out
+        assert "Applying migration" not in out
+
+    def test_a_failing_migration_is_not_swallowed(self, fresh_db,
+                                                  monkeypatch):
+        """Guard, green before and after. Nothing catches the exception
+        between the controller and the interpreter: the process ends on a
+        traceback and exits 1, and the version is not recorded."""
+        m = fresh_db["model"]
+        cli = fresh_db["cli"]
+        for column in CONTENT_COLUMNS:
+            m.DB.execute_sql("ALTER TABLE media DROP COLUMN %s" % column)
+        _forget_migration(m, MIGRATION_017)
+        _fail_on(monkeypatch, m.DB, "ADD COLUMN content_tags",
+                 RuntimeError("boom"))
+
+        with pytest.raises(RuntimeError, match="boom"):
+            cli.command_run({'object': 'db', 'verb': 'migrate'})
+
+        assert 'content_tags' not in _columns(m.DB, 'media')
+        assert MIGRATION_017 not in _recorded_versions(m)
+
+
+def _applying_lines(out):
+    return [line for line in out.splitlines()
+            if line.startswith("Applying migration ")]
+
+
+class TestSetupRecordsVersions:
+    """`db setup` builds the schema of the last migration without running
+    any, and left no history: the next `db migrate` replayed every migration
+    on tables that already had what they add."""
+
+    def test_setup_records_every_migration(self, fresh_db):
+        m = fresh_db["model"]
+
+        assert 'schema_migrations' in m.DB.get_tables()
+        assert sorted(_recorded_versions(m)) == _numbered_migrations()
+        assert len(_numbered_migrations()) >= 17
+
+    def test_setup_resets_a_stale_history(self, fresh_db):
+        """A history left by an earlier life of the file does not survive
+        `db setup`: neither a version this code does not know, nor the
+        `executed_at` column that the second manager of migration 001
+        wrote."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        m.DB.execute_sql("DROP TABLE IF EXISTS schema_migrations")
+        m.DB.execute_sql(
+            "CREATE TABLE schema_migrations"
+            " (version TEXT PRIMARY KEY, executed_at TEXT NOT NULL)")
+        m.DB.execute_sql(
+            "INSERT INTO schema_migrations (version, executed_at)"
+            " VALUES ('999_from_elsewhere', 'by the test')")
+
+        ret = controller.DbController.setup(core.Namespace())
+
+        assert ret == 1
+        assert sorted(_recorded_versions(m)) == _numbered_migrations()
+        assert set(_columns(m.DB, 'schema_migrations')) == {
+            'version', 'applied_at'}
+
+    def test_a_failed_recording_keeps_the_former_history(self, fresh_db,
+                                                         monkeypatch):
+        """The history is replaced in one transaction: a failure while the
+        versions are written does not leave the file without any."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        before = _recorded_versions(m)
+        _fail_on(monkeypatch, m.DB, "INSERT INTO schema_migrations",
+                 RuntimeError("boom"))
+
+        with pytest.raises(RuntimeError, match="boom"):
+            controller.DbController.setup(core.Namespace())
+
+        assert _recorded_versions(m) == before
+
+    def test_migrate_after_setup_applies_nothing(self, fresh_db, capsys):
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        capsys.readouterr()
+
+        ret = controller.DbController.migrate(core.Namespace())
+
+        out = capsys.readouterr().out
+        assert ret == 1
+        assert _applying_lines(out) == []
+
+    def test_migrate_replays_everything_on_an_empty_history(self, fresh_db,
+                                                            capsys):
+        """Guard, green before and after: what the `db migrate` tests of
+        `tests/test_01_installation.py` covered without saying so, as long
+        as `db setup` left the history empty."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        if 'schema_migrations' in m.DB.get_tables():
+            m.DB.execute_sql("DELETE FROM schema_migrations")
+        capsys.readouterr()
+
+        ret = controller.DbController.migrate(core.Namespace())
+
+        out = capsys.readouterr().out
+        assert ret == 1
+        assert _applying_lines(out) == [
+            "Applying migration %s..." % version
+            for version in _numbered_migrations()]
+        assert len(_applying_lines(out)) >= 17
+        assert sorted(_recorded_versions(m)) == _numbered_migrations()
+
+    @pytest.mark.parametrize('verb', ['setup', 'migrate'])
+    def test_a_missing_manager_fails_the_command(self, fresh_db, monkeypatch,
+                                                 capsys, verb):
+        """Without `migrations/migrate.py` neither command can record a
+        level. `db setup` says so before it drops anything."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        controller.LandController.create(
+            core.Namespace(name="kept", desc="d", lang=["fr"]))
+        # raising=False: before the lookup was a function of the module the
+        # patch did nothing, and the test failed on the return code.
+        monkeypatch.setattr(controller, "_migration_module", lambda: None,
+                            raising=False)
+        capsys.readouterr()
+
+        ret = getattr(controller.DbController, verb)(core.Namespace())
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert ("[%s] Error: unable to locate migration manager module"
+                % verb) in out
+        assert m.Land.get_or_none(m.Land.name == "kept") is not None
+
+
+@pytest.fixture()
+def rebound(fresh_db):
+    """Let a test point `model.DB` at another file, or close it: the
+    database of `fresh_db` is bound again afterwards."""
+    model = fresh_db["model"]
+    path = model.DB.database
+    yield fresh_db
+    if not model.DB.is_closed():
+        model.DB.close()
+    model.DB.init(path, pragmas=model.SQLITE_PRAGMAS)
+
+
+def _lag_behind(model, level):
+    """Take every version after the migration numbered `level` out of the
+    history; return those versions, in order."""
+    model.DB.execute_sql(
+        "DELETE FROM schema_migrations WHERE substr(version, 1, 3) > ?",
+        (level,))
+    return [version for version in _numbered_migrations()
+            if version[:3] > level]
+
+
+def _land(env, name):
+    env["controller"].LandController.create(
+        env["core"].Namespace(name=name, desc="d", lang=["fr"]))
+
+
+def _list(env, name=None):
+    args = {'object': 'land', 'verb': 'list'}
+    if name:
+        args['name'] = name
+    return env["cli"].command_run(args)
+
+
+class TestLevelCheck:
+    """No command read the history. A database behind the code was used as
+    it was and failed on the first column it lacked; an empty file ended on
+    `no such table: land`."""
+
+    # The levels of the two databases read on 2026-11-26.
+    @pytest.mark.parametrize('level', ['014', '016'])
+    def test_a_lagging_database_is_refused(self, fresh_db, monkeypatch,
+                                           capsys, level):
+        m = fresh_db["model"]
+        cli = fresh_db["cli"]
+        _land(fresh_db, "lagging")
+        pending = _lag_behind(m, level)
+        optimized = []
+        monkeypatch.setattr(cli, "_refresh_planner_statistics",
+                            lambda: optimized.append(1))
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "lagging")
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        lines = out.splitlines()
+        assert len(lines) == 1, out
+        assert "%d migration(s) pending" % len(pending) in lines[0]
+        assert "first %s" % pending[0] in lines[0]
+        assert "db migrate" in lines[0]
+        assert m.DB.database in lines[0]
+        # A refused database is not handed to PRAGMA optimize.
+        assert optimized == []
+
+    def test_a_database_without_history_is_behind(self, fresh_db, capsys):
+        """The case of a database built by `db setup` before it recorded
+        anything: every migration is pending, `db migrate` is the answer."""
+        m = fresh_db["model"]
+        _land(fresh_db, "old_setup")
+        m.DB.execute_sql("DROP TABLE schema_migrations")
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "old_setup")
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert ("%d migration(s) pending, first %s"
+                % (len(_numbered_migrations()), _numbered_migrations()[0])
+                ) in out
+        assert "db migrate" in out
+
+    def test_an_empty_file_is_told_to_run_setup(self, rebound, tmp_path,
+                                                capsys):
+        cli = rebound["cli"]
+        empty = tmp_path / "empty.db"
+        empty.write_bytes(b"")
+        cli._switch_database(str(empty))
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        lines = out.splitlines()
+        assert len(lines) == 1, out
+        assert "db setup" in lines[0]
+        assert "db migrate" not in lines[0]
+
+        # What the line asks for is enough: the next command runs.
+        assert cli.command_run({'object': 'db', 'verb': 'setup'}) == 1
+        capsys.readouterr()
+        _list(rebound)
+        assert capsys.readouterr().out.splitlines() == ["No land created"]
+
+    def test_an_unknown_version_warns_and_runs(self, fresh_db, capsys):
+        """A database migrated by a later revision is not refused: this
+        code cannot tell what the unknown migration changed."""
+        m = fresh_db["model"]
+        _land(fresh_db, "ahead")
+        m.DB.execute_sql(
+            "INSERT INTO schema_migrations (version, applied_at)"
+            " VALUES ('999_from_later', 'by the test')")
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "ahead")
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        warnings = [line for line in out.splitlines() if 'Warning' in line]
+        assert len(warnings) == 1, out
+        assert "999_from_later" in warnings[0]
+        assert "ahead" in out.replace(warnings[0], "")
+
+    def test_a_level_that_cannot_be_read_is_refused(self, fresh_db,
+                                                    monkeypatch, capsys):
+        """Without `migrations/migrate.py` the level is unknown: the command
+        does not run on a schema that nothing vouches for."""
+        controller = fresh_db["controller"]
+        _land(fresh_db, "unread")
+        monkeypatch.setattr(controller, "_migration_module", lambda: None)
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "unread")
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert out.splitlines() == [
+            "[schema] Error: unable to locate migration manager module"]
+
+    def test_a_current_database_prints_nothing_more(self, fresh_db, capsys):
+        """Guard, green before and after: the check is silent on a database
+        at its level."""
+        _land(fresh_db, "current")
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "current")
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert "[schema]" not in out
+
+    @pytest.mark.parametrize('verb,marker', [
+        ('setup', "Model created, setup complete"),
+        ('migrate', "Applying migration %s..." % MIGRATION_017),
+    ])
+    def test_setup_and_migrate_are_exempt(self, fresh_db, capsys, verb,
+                                          marker):
+        """Guard, green before and after: the two commands that bring a
+        database to its level run on a database that is not there."""
+        m = fresh_db["model"]
+        cli = fresh_db["cli"]
+        _lag_behind(m, '016')
+        capsys.readouterr()
+
+        ret = cli.command_run({'object': 'db', 'verb': verb})
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert marker in out
+        assert "[schema]" not in out
+        assert sorted(_recorded_versions(m)) == _numbered_migrations()
+
+    def test_search_check_is_exempt(self, rebound, tmp_path, capsys):
+        """Guard, green before and after: `search check` reads the settings
+        and never opened the database. On an empty file it answers as it
+        did, and the file stays empty."""
+        cli = rebound["cli"]
+        empty = tmp_path / "empty.db"
+        empty.write_bytes(b"")
+        cli._switch_database(str(empty))
+        capsys.readouterr()
+
+        ret = cli.command_run({'object': 'search', 'verb': 'check'})
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert "Provider" in out
+        assert "[schema]" not in out
+        assert empty.stat().st_size == 0
+
+
+def _file_state(path):
+    """(size, SHA-256, journal mode) of a database file. The mode is byte 18
+    of the header: 1 for a rollback journal, 2 for WAL."""
+    data = Path(path).read_bytes()
+    mode = {1: 'delete', 2: 'wal'}.get(data[18]) if len(data) > 18 else None
+    return len(data), hashlib.sha256(data).hexdigest(), mode
+
+
+class TestRefusalLeavesTheFileAlone:
+    """Opening the engine connection is a write: it creates an absent file,
+    gives an empty one its first page and turns a rollback-journal database
+    into a WAL one, for good. The level is therefore read before that
+    connection opens, through a read-only one."""
+
+    def test_a_rollback_journal_database_is_not_turned_into_wal(
+            self, rebound, capsys):
+        m = rebound["model"]
+        path = m.DB.database
+        m.DB.close()
+        other = sqlite3.connect(path)
+        try:
+            assert other.execute(
+                "PRAGMA journal_mode=delete").fetchone()[0] == 'delete'
+            other.execute("DELETE FROM schema_migrations"
+                          " WHERE substr(version, 1, 3) > '014'")
+            other.commit()
+        finally:
+            other.close()
+        before = _file_state(path)
+        folder = sorted(os.listdir(os.path.dirname(path)))
+        assert before[2] == 'delete'
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert _file_state(path) == before
+        # Neither -wal nor -shm nor -journal next to it.
+        assert sorted(os.listdir(os.path.dirname(path))) == folder
+        assert m.DB.is_closed()
+        assert ret == 0, out
+        assert "3 migration(s) pending" in out
+
+    def test_an_empty_file_stays_empty(self, rebound, tmp_path):
+        m = rebound["model"]
+        cli = rebound["cli"]
+        folder = tmp_path / "alone"
+        folder.mkdir()
+        empty = folder / "empty.db"
+        empty.write_bytes(b"")
+        cli._switch_database(str(empty))
+
+        ret = _list(rebound)
+
+        assert empty.stat().st_size == 0
+        assert sorted(os.listdir(str(folder))) == ["empty.db"]
+        assert m.DB.is_closed()
+        assert ret == 0
+
+    def test_an_absent_path_is_not_created(self, rebound, tmp_path, capsys):
+        """The default database of an installation where `db setup` never
+        ran. `--db` already refuses an absent path by itself."""
+        m = rebound["model"]
+        folder = tmp_path / "alone"
+        folder.mkdir()
+        absent = folder / "mwi.db"
+        m.DB.close()
+        m.DB.init(str(absent), pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert os.listdir(str(folder)) == []
+        assert m.DB.is_closed()
+        assert ret == 0, out
+        assert "db setup" in out
+
+
+# The keys to `expression` that three deletes count on, as
+# `model.missing_cascades` names them.
+CASCADES_TO_EXPRESSION = {
+    'expressionlink': ['expressionlink.source_id',
+                       'expressionlink.target_id'],
+    'media': ['media.expression_id'],
+    'paragraph': ['paragraph.expression_id'],
+    'taggedcontent': ['taggedcontent.expression_id'],
+}
+
+# `taggedcontent` with its key to `expression`, but without ON DELETE.
+TAGGEDCONTENT_DDL_WITHOUT_CASCADE = """
+CREATE TABLE taggedcontent (
+    id INTEGER PRIMARY KEY,
+    tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+    expression_id INTEGER NOT NULL REFERENCES expression(id),
+    text TEXT NOT NULL, from_char INTEGER NOT NULL, to_char INTEGER NOT NULL
+)
+"""
+
+
+def _rebuild_without_keys(model, table):
+    """Recreate `table` the way CREATE TABLE AS does, as the `downgrade()`
+    of migration 001 does for `media`: its columns and its rows, no key."""
+    model.DB.execute_sql(
+        "CREATE TABLE %s_copy AS SELECT * FROM %s" % (table, table))
+    model.DB.execute_sql("DROP TABLE %s" % table)
+    model.DB.execute_sql(
+        "ALTER TABLE %s_copy RENAME TO %s" % (table, table))
+
+
+def _rows_without_expression(model, table):
+    return model.DB.execute_sql(
+        "SELECT COUNT(*) FROM %s WHERE expression_id NOT IN"
+        " (SELECT id FROM expression)" % table).fetchone()[0]
+
+
+@pytest.fixture()
+def dedup_rules(monkeypatch):
+    """force_https + strip_www + strip, the collision configuration of
+    tests/test_38_normalize_pipeline.py."""
+    from mwi import url_normalizer
+    monkeypatch.setattr(url_normalizer.settings, 'url_normalization',
+                        {'force_https': True, 'strip_www': True,
+                         'trailing_slash': 'strip'}, raising=False)
+
+
+def _land_with_children(env, *tables):
+    """Land `L` with three expressions, each carrying one row of every table
+    in `tables` ('media', 'taggedcontent'). `land normalize` merges
+    `duplicate` into `canonical` under `dedup_rules`; `--maxrel=1` deletes
+    `crawled`; `--prune-orphans` deletes `duplicate`, uncrawled at depth 1
+    with no incoming link.
+
+    One kind of child at a time on purpose: a duplicate that carries a
+    tagged excerpt may stop being merged at all, and the media case must
+    not depend on it."""
+    model = env["model"]
+    _land(env, "L")
+    land = model.Land.get(model.Land.name == "L")
+    domain = model.Domain.create(name="a.eu")
+    tag = model.Tag.create(land=land, name="t", sorting=0, color="#000000")
+    rows = {
+        'canonical': model.Expression.create(
+            land=land, domain=domain, url="https://a.eu/p", depth=0,
+            relevance=1),
+        'duplicate': model.Expression.create(
+            land=land, domain=domain, url="http://www.a.eu/p", depth=1,
+            relevance=1),
+        'crawled': model.Expression.create(
+            land=land, domain=domain, url="https://a.eu/q", depth=0,
+            relevance=0, fetched_at=datetime.now()),
+    }
+    for expression in rows.values():
+        if 'media' in tables:
+            model.Media.create(expression=expression,
+                               url="https://a.eu/i.png", type="img")
+        if 'taggedcontent' in tables:
+            model.TaggedContent.create(tag=tag, expression=expression,
+                                       text="x", from_char=0, to_char=1)
+    return rows
+
+
+# (verb, arguments, the expression the real run deletes, what the
+# simulation prints)
+DELETES_THAT_CASCADE = [
+    pytest.param('normalize', {}, 'duplicate', "Would renamed: 0, merged: 1",
+                 id="normalize"),
+    pytest.param('delete', {'maxrel': 1}, 'crawled',
+                 "[dry-run] 1 crawled expression(s) with relevance < 1",
+                 id="delete_maxrel"),
+    pytest.param('delete', {'maxrel': None, 'prune_orphans': True},
+                 'duplicate', "[dry-run] 1 uncrawled orphan(s) would be pruned",
+                 id="delete_prune_orphans"),
+]
+
+
+class TestCascadeGuard:
+    """`land normalize`, `land delete --maxrel` and `--prune-orphans` delete
+    expressions and count on ON DELETE CASCADE to take their links, media,
+    paragraphs and tagged excerpts with them. The model declares those
+    cascades; only the file says whether a table has them."""
+
+    def test_a_model_built_database_misses_no_cascade(self, fresh_db):
+        assert fresh_db["model"].missing_cascades() == []
+
+    @pytest.mark.parametrize('table', sorted(CASCADES_TO_EXPRESSION))
+    def test_a_table_rebuilt_without_keys_is_named(self, fresh_db, table):
+        m = fresh_db["model"]
+        _rebuild_without_keys(m, table)
+
+        assert m.missing_cascades() == CASCADES_TO_EXPRESSION[table]
+
+    def test_a_key_that_does_not_cascade_is_named(self, fresh_db):
+        m = fresh_db["model"]
+        m.DB.execute_sql("DROP TABLE taggedcontent")
+        m.DB.execute_sql(TAGGEDCONTENT_DDL_WITHOUT_CASCADE)
+
+        assert m.missing_cascades() == ['taggedcontent.expression_id']
+
+    @pytest.mark.parametrize('table', ['media', 'taggedcontent'])
+    @pytest.mark.parametrize('verb,arguments,doomed,simulated',
+                             DELETES_THAT_CASCADE)
+    def test_a_database_without_cascades_is_refused(
+            self, fresh_db, dedup_rules, tmp_path, capsys, table, verb,
+            arguments, doomed, simulated):
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        rows = _land_with_children(fresh_db, table)
+        assert m.DB.execute_sql(
+            "SELECT COUNT(*) FROM %s" % table).fetchone()[0] == 3
+        _rebuild_without_keys(m, table)
+        if verb == 'normalize':
+            arguments = dict(arguments,
+                             mapping_out=str(tmp_path / "mapping.csv"))
+        capsys.readouterr()
+
+        ret = getattr(fresh_db["controller"].LandController, verb)(
+            core.Namespace(name="L", **arguments))
+
+        out = capsys.readouterr().out
+        assert _rows_without_expression(m, table) == 0, out
+        assert m.Expression.get_or_none(
+            m.Expression.id == rows[doomed].id) is not None
+        assert ret == 0, out
+        assert len(out.splitlines()) == 1, out
+        assert CASCADES_TO_EXPRESSION[table][0] in out
+        # Refused before the mapping file is opened.
+        assert not (tmp_path / "mapping.csv").exists()
+
+    @pytest.mark.parametrize('verb,arguments,doomed,simulated',
+                             DELETES_THAT_CASCADE)
+    def test_dry_run_warns_and_simulates(self, fresh_db, dedup_rules, capsys,
+                                         verb, arguments, doomed, simulated):
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        _land_with_children(fresh_db, 'media')
+        _rebuild_without_keys(m, 'media')
+        capsys.readouterr()
+
+        ret = getattr(fresh_db["controller"].LandController, verb)(
+            core.Namespace(name="L", dry_run='TRUE', **arguments))
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert 'media.expression_id' in out.splitlines()[0]
+        assert simulated in out
+        assert m.Expression.select().count() == 3
+
+    def test_deleting_a_whole_land_is_not_guarded(self, fresh_db, capsys):
+        """Guard, green before and after: the recursive delete of a land
+        removes the dependent rows by queries of its own and does not count
+        on the cascades of the file."""
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        _land_with_children(fresh_db, 'media', 'taggedcontent')
+        for table in ('media', 'taggedcontent'):
+            _rebuild_without_keys(m, table)
+        capsys.readouterr()
+
+        ret = fresh_db["controller"].LandController.delete(
+            core.Namespace(name="L", maxrel=None))
+
+        out = capsys.readouterr().out
+        assert ret == 1, out
+        assert "Land L deleted" in out
+        assert m.Expression.select().count() == 0
+        for table in ('media', 'taggedcontent'):
+            assert _rows_without_expression(m, table) == 0

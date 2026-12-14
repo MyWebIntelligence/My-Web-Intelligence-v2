@@ -131,7 +131,7 @@ Avant de toucher au projet, on vérifie l'instrument. Quatre contrôles :
 
 | Contrôle | Commande | Ce qu'on vérifie |
 |---|---|---|
-| Schéma de base à jour | `db migrate` | Les migrations 001…014 sont appliquées (idempotent) |
+| Schéma de base à jour | `db migrate` | Les migrations en attente sont appliquées (idempotent) ; sans cela, toute autre commande refuse la base |
 | Fournisseurs de recherche | `search check` | Quels moteurs sont configurés pour la collecte des graines |
 | Chaîne embeddings | `embedding check` | Provider, FAISS, sentence-transformers, tables DB |
 | Mercury Parser | `mercury-parser --version` | Requis par `land readable` (§7) |

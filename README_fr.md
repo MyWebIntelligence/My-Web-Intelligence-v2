@@ -1405,7 +1405,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_53` | Rattachement des jumelles d'URL à l'export (`--resolve-twins`) |
 | `test_55` | Version unique : déclarations, `--version`, CHANGELOG daté, métadonnées de citation |
 | `test_56` | Verrou d'écriture : délai déclaré, erreurs de verrou comptées à part |
-| `test_57` | Niveau de schéma : noms de tables déclarés, migrations 001, 013 et 017 |
+| `test_57` | Niveau de schéma : noms de tables déclarés, migrations 001, 013 et 017, historique inscrit par `db setup`, contrôle du niveau avant une commande, garde des cascades |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1722,13 +1722,23 @@ Affiche la configuration du fournisseur, les bibliothèques optionnelles (faiss/
 
 ## Garder le schéma de base à jour
 
-Lorsque vous récupérez une version plus récente de MyWI, assurez-vous que votre base existante dispose des dernières colonnes et des derniers index.
+Lorsque vous récupérez une version plus récente de MyWI, amenez votre base existante au niveau de schéma du code.
 
 ```bash
 uv run python mywi.py db migrate
 ```
 
-Cette commande est idempotente : elle inspecte `data/mwi.db` (ou l'emplacement indiqué par `MYWI_DATA_DIR`) et ajoute les champs manquants. Lancez-la après chaque mise à jour ou avant de partager une base. Par précaution, sauvegardez d'abord le fichier :
+Cette commande est idempotente : elle applique les migrations que l'historique de `data/mwi.db` (ou de l'emplacement indiqué par `MYWI_DATA_DIR`) ne porte pas encore, puis ajoute quelques colonnes si elles manquent toujours. Lancez-la après chaque mise à jour ou avant de partager une base. `db setup` inscrit toutes les migrations comme appliquées : une base qu'il vient de créer n'a rien à migrer.
+
+Toute autre commande contrôle ce niveau avant d'ouvrir la base (sauf `db setup`, `db migrate` et `search check`). Sur une base en retard, elle imprime une ligne et sort en code `1` sans s'exécuter :
+
+```text
+[schema] /chemin/vers/mwi.db is behind this code: 3 migration(s) pending, first 015_paragraph_occurrences. Back up the file, then run "db migrate" on it.
+```
+
+Un fichier sans table `land` (fichier vide, base que `db setup` n'a jamais construite) est renvoyé vers `db setup`. Une commande refusée laisse le fichier tel quel : il n'est pas créé, et une base en journal de reprise (`delete`) ne passe pas en WAL. Il n'y a pas de contournement : pour lire une base que vous gardez à un niveau antérieur, utilisez la révision qui l'a produite. Une base migrée par une révision plus récente donne un avertissement et la commande s'exécute.
+
+Par précaution, sauvegardez le fichier avant de migrer :
 
 ```bash
 # Sauvegarde compatible WAL. Un simple `cp data/mwi.db` ne suffit PAS : la base
@@ -1913,7 +1923,7 @@ uv run python mywi.py land llm validate --name=LAND [--limit N] [--force] [--iss
 
 Prérequis :
 - Dans `settings.py` : réglez `openrouter_enabled=True` et renseignez `openrouter_api_key` et `openrouter_model`.
-- Si votre base est ancienne : `uv run python mywi.py db migrate` (ajoute les colonnes manquantes).
+- Si votre base est ancienne : `uv run python mywi.py db migrate` (applique les migrations en attente).
 
 Option `--issuecrawl` :
 - Force la gate en mode analyse de controverse pour ce run (remplace la valeur par défaut du réglage `openrouter_issue_mode`). Voir [Gate de pertinence OpenRouter](#optionnel--gate-de-pertinence-openrouter-filtre-ia-ouinon).

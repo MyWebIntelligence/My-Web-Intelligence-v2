@@ -1,7 +1,54 @@
 import os
 import importlib.util
+import pathlib
+import sqlite3
 from datetime import datetime
 from mwi import model
+
+
+def available_versions():
+    """Versions of the migration files of this directory, in the order they
+    apply. Every .py file is one, except this module and dunder files."""
+    migrations_dir = os.path.dirname(__file__)
+    return [os.path.splitext(filename)[0]
+            for filename in sorted(os.listdir(migrations_dir))
+            if filename.endswith('.py') and not filename.startswith('__')
+            and filename != 'migrate.py']
+
+
+def schema_status():
+    """Compare the history of the database file with the migration files.
+
+    Returns `(pending, unknown, tables)`: the versions that have a migration
+    file and no line in `schema_migrations`, in the order they apply; the
+    recorded versions that have no file; the names of the tables of the file.
+    An absent or empty file has no table and no history.
+
+    The file is read through a connection of its own, opened read-only and
+    given no pragma, never through `model.DB`. Opening the engine connection
+    is a write: it creates an absent file and turns a rollback-journal
+    database into a WAL one. A command that is about to be refused must leave
+    the file as it found it, so nothing is created here either.
+    """
+    path = model.DB.database
+    tables = set()
+    applied = set()
+    if os.path.exists(path):
+        uri = pathlib.Path(os.path.abspath(path)).as_uri() + '?mode=ro'
+        connection = sqlite3.connect(uri, uri=True)
+        try:
+            tables = {row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if 'schema_migrations' in tables:
+                applied = {row[0] for row in connection.execute(
+                    'SELECT version FROM schema_migrations')}
+        finally:
+            connection.close()
+    available = available_versions()
+    pending = [version for version in available if version not in applied]
+    unknown = sorted(applied - set(available))
+    return pending, unknown, tables
+
 
 class MigrationManager:
     def __init__(self):
@@ -25,11 +72,27 @@ class MigrationManager:
     def run_pending_migrations(self):
         applied = self.get_applied_migrations()
         
-        for filename in sorted(os.listdir(self.migrations_dir)):
-            if filename.endswith('.py') and not filename.startswith('__') and filename != 'migrate.py':
-                version = os.path.splitext(filename)[0]
-                if version not in applied:
-                    self.apply_migration(version)
+        for version in available_versions():
+            if version not in applied:
+                self.apply_migration(version)
+
+    def stamp_all(self):
+        """Record every available version as applied, in place of any history.
+
+        For a schema that `db setup` has just built from the model: it is at
+        the level of the last migration without having run any. The table is
+        recreated, so a history left by an earlier life of the file is gone,
+        and the whole write is one transaction.
+        """
+        applied_at = datetime.now().isoformat()
+        with model.DB.atomic():
+            model.DB.execute_sql(f'DROP TABLE IF EXISTS {self.migration_table}')
+            self._ensure_migration_table()
+            for version in available_versions():
+                model.DB.execute_sql(
+                    f'INSERT INTO {self.migration_table} (version, applied_at) VALUES (?, ?)',
+                    (version, applied_at)
+                )
 
     def apply_migration(self, version):
         module_path = os.path.join(self.migrations_dir, f'{version}.py')

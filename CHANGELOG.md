@@ -7,6 +7,30 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### BREAKING — behaviour a script driving `mywi.py` will notice
 
+- **Deletes that count on a missing cascade are refused.** `land normalize`,
+  `land delete --maxrel` and `land delete --prune-orphans` delete
+  expressions and count on `ON DELETE CASCADE` to remove their links, media,
+  paragraphs and tagged excerpts. On a database file where one of those keys
+  to `expression` is absent or does not cascade, the command prints one line
+  that names the columns
+  (`[cascade] No ON DELETE CASCADE to expression on <table.column>, ...`)
+  and exits `1` without deleting anything. With `--dry-run` the line is
+  printed and the simulation goes on. Deleting a whole land is not affected,
+  and a database built by `db setup` has every cascade. Symptom: the three
+  commands fail with that line on a database whose tables this model did not
+  create (imported, or rebuilt by `CREATE TABLE AS`).
+- **A database behind the code is refused.** Every command except
+  `db setup`, `db migrate` and `search check` reads the migration history
+  before it runs. When a migration is pending it prints one line and exits
+  `1` without running:
+  `[schema] <path> is behind this code: N migration(s) pending, first
+  <version>. Back up the file, then run "db migrate" on it.` A file without
+  a `land` table, empty or not created yet, is told to run `db setup`
+  instead of ending on `no such table: land`. There is no override: a
+  database kept at an older level is read with the revision that wrote it.
+  Symptom: after the upgrade, every command on an existing database fails
+  with that line until `db migrate` has run. This includes a database
+  created by an earlier `db setup`, which recorded no history.
 - **`land crawl`, `land consolidate` and `land normalize` exit `1` when a
   write met a lock.** A write that another writer blocked past the 5 s delay
   was counted as one more error and the command still exited `0`. The
@@ -15,6 +39,78 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   processed as before. Symptom: a job reported as failed while another
   process was writing to the same database; run it again once that process
   is done.
+
+### Added — a guard on the deletes that count on a cascade
+
+- **The defect.** The model declares the cascades, but only the file says
+  whether a table has them. On a table without its key, deleting an
+  expression left the rows that pointed at it: one media or one tagged
+  excerpt per deleted expression in the tests, with no error.
+- **What.** `model.missing_cascades()` reads `PRAGMA foreign_key_list` of
+  `expressionlink`, `media`, `paragraph` and `taggedcontent` and returns the
+  columns whose key to `expression` is absent or is not `CASCADE`.
+  `LandController.normalize` and the `--maxrel` and `--prune-orphans`
+  branches of `LandController.delete` refuse a real run when it returns any
+  (see the breaking changes above). The check comes before the mapping file
+  of `land normalize` is opened and before the confirmation of
+  `land delete`.
+- **Not covered.** The keys from `paragraph_embedding` and
+  `paragraph_similarity` to `paragraph` and the `SET NULL` key of
+  `searchresultlog` are not read. No command rebuilds a table that lacks its
+  keys.
+- Tests: `tests/test_57_schema_level.py::TestCascadeGuard`.
+
+### Added — the schema level is checked before a command runs
+
+- **The defect.** No command read `schema_migrations`. A database behind
+  the code was used as it was and failed on the first column it lacked.
+- **What.** `cli.call`, the point every command passes through, asks
+  `DbController.schema_is_current()` first. A pending migration refuses the
+  command (see the breaking changes above). A recorded version that this
+  code does not know, left by a newer revision, prints a warning and lets
+  the command run.
+- **A refusal does not touch the file.** `migrations/migrate.py::schema_status`
+  reads the history through a read-only connection of its own, before the
+  engine opens its connection. That connection is a write: it creates an
+  absent file, gives an empty one its first page and switches a
+  rollback-journal database to WAL. After a refusal the file has the same
+  size, the same content and the same journal mode. Next to a database
+  already in WAL mode, the read may leave its `-wal` and `-shm` files.
+- Tests: `tests/test_57_schema_level.py::TestLevelCheck`,
+  `::TestRefusalLeavesTheFileAlone`;
+  `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_lagging_database_exits_one`.
+
+### Changed — `db setup` records the schema level
+
+- **The defect.** `db setup` builds the tables of the model, which are at
+  the level of the last migration, but left no history. The next
+  `db migrate` replayed all seventeen migrations on tables that already had
+  what they add.
+- **What.** `db setup` writes every migration version into
+  `schema_migrations`, in place of any history the file carried. A
+  `db migrate` run after it prints no `Applying migration` line and applies
+  nothing. A history emptied by hand is still replayed in full.
+- **`db setup` needs the migrations folder.** When `migrations/migrate.py`
+  cannot be located, `db setup` prints
+  `[setup] Error: unable to locate migration manager module` and exits `1`
+  before it drops anything, as `db migrate` already did.
+- **Symptom.** A script that counted the `applied successfully.` lines of
+  `db migrate` after `db setup` now counts zero.
+- Tests: `tests/test_57_schema_level.py::TestSetupRecordsVersions`.
+
+### Fixed — `db migrate` fails when its column check fails
+
+- **The defect.** After the pending migrations, `db migrate` checks nine
+  columns of `expression`, `land` and `expressionlink` and adds the missing
+  ones. When that check raised, the command printed
+  `[migrate] Warning: columns check failed` and still exited `0`: a schema
+  that had not been verified was reported as current.
+- **What.** The same failure now prints
+  `[migrate] Error: columns check failed: <reason>` and the command exits
+  `1`. The check itself is kept: it still repairs a database whose history
+  says more than its columns. A migration that raises was never caught and
+  still ends the command on its traceback.
+- Tests: `tests/test_57_schema_level.py::TestMigrateColumnNet`.
 
 ### Fixed — migration 013 no longer indexes a column sequence twice
 

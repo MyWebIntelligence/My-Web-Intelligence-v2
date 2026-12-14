@@ -137,6 +137,26 @@ class TestRealProcessExitCodes:
         assert 'Traceback' not in proc.stderr
         assert m.Land.get_or_none(m.Land.name == "a09_cancel") is not None
 
+    def test_lagging_database_exits_one(self, fresh_db):
+        """A database behind the code is refused before the command runs:
+        one line that names `db migrate`, no traceback."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_lagging", desc="d", lang=["fr"]))
+        m.DB.execute_sql(
+            "DELETE FROM schema_migrations WHERE version ="
+            " (SELECT MAX(version) FROM schema_migrations)")
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        proc = _run_mywi(['land', 'list', '--name=a09_lagging'], db_path)
+
+        assert proc.returncode == 1, proc.stdout
+        assert '1 migration(s) pending' in proc.stdout
+        assert 'db migrate' in proc.stdout
+        assert 'a09_lagging' not in proc.stdout
+        assert 'Traceback' not in proc.stderr
+
     def test_argparse_usage_error_still_exits_two(self, fresh_db):
         db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
 

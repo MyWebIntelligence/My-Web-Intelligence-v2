@@ -911,3 +911,35 @@ class SearchResultLog(BaseModel):
         indexes = (
             (('search_query', 'url'), True),
         )
+
+
+def missing_cascades() -> list:
+    """List the keys to `expression` that the database file does not cascade.
+
+    The model declares ON DELETE CASCADE from `expressionlink`, `media`,
+    `paragraph` and `taggedcontent` to `expression`, and three commands
+    delete expressions counting on it (`land normalize`, `land delete
+    --maxrel` and `--prune-orphans`). The declaration only holds for a table
+    this model created: a table imported from an older system, or rebuilt by
+    CREATE TABLE AS, has the keys its own DDL gave it, or none. This reads
+    what the file holds, by `PRAGMA foreign_key_list`.
+
+    Returns:
+        list: 'table.column' for each key to `expression` that is absent
+        from the file or whose ON DELETE action is not CASCADE, in the order
+        of the model. Empty on a database built by `db setup`.
+    """
+    missing = []
+    for model_class in (ExpressionLink, Media, Paragraph, TaggedContent):
+        table = model_class._meta.table_name
+        # Rows are (id, seq, table, from, to, on_update, on_delete, match).
+        cascading = {
+            row[3] for row in
+            DB.execute_sql("PRAGMA foreign_key_list('%s')" % table).fetchall()
+            if row[2].lower() == 'expression' and row[6].upper() == 'CASCADE'}
+        for field in model_class._meta.sorted_fields:
+            if (isinstance(field, ForeignKeyField)
+                    and field.rel_model is Expression
+                    and field.column_name not in cascading):
+                missing.append('%s.%s' % (table, field.column_name))
+    return missing

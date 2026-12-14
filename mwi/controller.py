@@ -48,6 +48,66 @@ def _lock_errors_outcome(count: int) -> int:
     return 1
 
 
+def _cascades_missing() -> bool:
+    """Tell, in one printed line, whether a delete of expressions can count
+    on the cascades of the database file.
+
+    Returns True when a key to `expression` does not cascade
+    (`model.missing_cascades`), after naming the columns. The caller refuses
+    a real run and lets a simulation continue: the line then stands as its
+    warning.
+    """
+    missing = model.missing_cascades()
+    if missing:
+        print('[cascade] No ON DELETE CASCADE to expression on %s: a real '
+              'run is refused, deleting an expression would leave orphan '
+              'rows.' % ', '.join(missing))
+    return bool(missing)
+
+
+def _migration_module() -> Any:
+    """Locate `migrate.py` and return it as a module, or None.
+
+    Tries the packages 'migrations' and 'migration', then the files of
+    'migrations', 'migration', '.migrations' and '.migration' at the root of
+    the repository. The module is returned rather than its manager class:
+    `db migrate` and `db setup` take `MigrationManager` from it, the schema
+    level check takes `schema_status`.
+    """
+    migrate_module: Any = None
+    # Try standard package imports first
+    try:
+        from migrations import migrate as _mm
+        migrate_module = _mm
+    except Exception:
+        try:
+            from migration import migrate as _mm2  # type: ignore
+            migrate_module = _mm2
+        except Exception:
+            # Fallback to file-based dynamic import in common locations
+            import importlib.util
+            repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
+            candidate_paths = [
+                os.path.join(repo_root, 'migrations', 'migrate.py'),
+                os.path.join(repo_root, 'migration', 'migrate.py'),
+                os.path.join(repo_root, '.migrations', 'migrate.py'),
+                os.path.join(repo_root, '.migration', 'migrate.py'),
+            ]
+            for module_path in candidate_paths:
+                if os.path.exists(module_path):
+                    spec = importlib.util.spec_from_file_location(
+                        'mywi_migrations_migrate', module_path)
+                    # Assert BEFORE module_from_spec, not after: the call
+                    # itself is what needs a non-None spec.
+                    assert spec is not None and spec.loader is not None
+                    candidate = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(candidate)
+                    if getattr(candidate, 'MigrationManager', None) is not None:
+                        migrate_module = candidate
+                        break
+    return migrate_module
+
+
 class DbController:
     """
     Db controller class
@@ -57,60 +117,27 @@ class DbController:
     def migrate(args: core.Namespace):
         """Execute database migrations to update schema.
 
-        Attempts to import and run the MigrationManager from various locations
-        (migrations, migration, .migrations, .migration). After running pending
-        migrations, performs additional safety checks to ensure LLM-related
-        columns exist in the expression table.
+        Runs the pending migrations of the manager that `_migration_module`
+        locates, then checks nine columns of expression, land and
+        expressionlink and adds the missing ones.
 
         Args:
             args: Namespace object containing command-line arguments.
 
         Returns:
             int: 1 if migration completed successfully, 0 if migration manager
-                could not be located.
+                could not be located or if the column check failed.
 
         Notes:
-            This method tries multiple import strategies to locate the migration
-            manager module. It also includes a safety net to add validllm and
-            validmodel columns if they are missing from the expression table.
+            On a database that `db setup` has just built, every version is
+            already recorded and no migration runs. A failure of the column
+            check fails the command; a migration that raises is not caught.
         """
-        # Support 'migrations', 'migration' and hidden variants '.migrations' / '.migration'
-        MigrationManager = None
-        # Try standard package imports first
-        try:
-            from migrations.migrate import MigrationManager as _MM
-            MigrationManager = _MM
-        except Exception:
-            try:
-                from migration.migrate import MigrationManager as _MM2  # type: ignore
-                MigrationManager = _MM2
-            except Exception:
-                # Fallback to file-based dynamic import in common locations
-                import importlib.util
-                import os
-                repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
-                candidate_paths = [
-                    os.path.join(repo_root, 'migrations', 'migrate.py'),
-                    os.path.join(repo_root, 'migration', 'migrate.py'),
-                    os.path.join(repo_root, '.migrations', 'migrate.py'),
-                    os.path.join(repo_root, '.migration', 'migrate.py'),
-                ]
-                for module_path in candidate_paths:
-                    if os.path.exists(module_path):
-                        spec = importlib.util.spec_from_file_location(
-                            'mywi_migrations_migrate', module_path)
-                        # Assert BEFORE module_from_spec, not after: the call
-                        # itself is what needs a non-None spec.
-                        assert spec is not None and spec.loader is not None
-                        migrate_module = importlib.util.module_from_spec(spec)
-                        spec.loader.exec_module(migrate_module)
-                        MigrationManager = getattr(migrate_module, 'MigrationManager', None)
-                        if MigrationManager is not None:
-                            break
-        if MigrationManager is None:
+        migrate_module = _migration_module()
+        if migrate_module is None:
             print("[migrate] Error: unable to locate migration manager module")
             return 0
-        manager = MigrationManager()
+        manager = migrate_module.MigrationManager()
         manager.run_pending_migrations()
 
         # Filet de sécurité ad hoc: s'assurer que les nouvelles colonnes LLM existent
@@ -152,8 +179,10 @@ class DbController:
                         f"ALTER TABLE expressionlink ADD COLUMN {col} TEXT DEFAULT NULL")
                     print(f"[migrate] Added missing column expressionlink.{col}")
         except Exception as e:
-            # Non bloquant: on loggue et on continue
-            print(f"[migrate] Warning: columns check failed: {e}")
+            # Blocking: a net that could not read or repair a column must not
+            # let the command report a schema it did not verify.
+            print(f"[migrate] Error: columns check failed: {e}")
+            return 0
         return 1
 
     @staticmethod
@@ -167,13 +196,18 @@ class DbController:
             args: Namespace object containing command-line arguments.
 
         Returns:
-            int: 1 if setup completed successfully, 0 if user cancelled.
+            int: 1 if setup completed successfully, 0 if user cancelled or if
+                the migration manager could not be located.
 
         Notes:
             This method destroys all existing data. Tables created include:
             Land, Domain, Expression, ExpressionLink, Word, LandDictionary,
             Media, Paragraph, ParagraphEmbedding, ParagraphSimilarity, Tag,
             and TaggedContent. User must type 'Y' to confirm the operation.
+            The schema built from the model is at the level of the last
+            migration: every migration version is recorded in
+            schema_migrations, in place of any earlier history, so that
+            `db migrate` has nothing to replay.
         """
         tables = [
             model.Land,
@@ -195,11 +229,19 @@ class DbController:
             getattr(model, 'SearchResultLog', None),
         ]
 
+        # Located before anything is dropped: a schema whose level cannot be
+        # recorded would be refused by every later command.
+        migrate_module = _migration_module()
+        if migrate_module is None:
+            print("[setup] Error: unable to locate migration manager module")
+            return 0
+
         if core.confirm("Warning, existing data will be lost, type 'Y' to proceed : "):
             # Filter out None entries (older versions)
             tables_clean = [t for t in tables if t is not None]
             model.DB.drop_tables(tables_clean)
             model.DB.create_tables(tables_clean)
+            migrate_module.MigrationManager().stamp_all()
             print("Model created, setup complete")
             return 1
         # A09: this was the ONE dispatch target that fell through to None on a
@@ -208,6 +250,44 @@ class DbController:
         # not in an `else`, so the success path above is untouched.
         print('Aborted')
         return 0
+
+    @staticmethod
+    def schema_is_current() -> bool:
+        """Tell whether the database is at the schema level of this code.
+
+        `cli.call` asks before every command except `db setup`, `db migrate`
+        and `search check`. The history is read by `schema_status` of the
+        migration module, which does not open the engine connection: a
+        command that is refused leaves the file as it found it.
+
+        Returns:
+            bool: False, after one printed line, when a migration is pending
+                or when the migration module cannot be located. The line
+                names `db setup` if the land table is missing, `db migrate`
+                otherwise. True in every other case; a recorded version that
+                this code does not know prints a warning and lets the
+                command run.
+        """
+        migrate_module = _migration_module()
+        if migrate_module is None:
+            print("[schema] Error: unable to locate migration manager module")
+            return False
+        pending, unknown, tables = migrate_module.schema_status()
+        path = model.DB.database
+        if pending:
+            if 'land' not in tables:
+                print('[schema] %s has no MyWI schema (table "land" is '
+                      'missing): run "db setup" on it first.' % path)
+            else:
+                print('[schema] %s is behind this code: %d migration(s) '
+                      'pending, first %s. Back up the file, then run '
+                      '"db migrate" on it.' % (path, len(pending), pending[0]))
+            return False
+        if unknown:
+            print('[schema] Warning: %s records %d version(s) that this code '
+                  'does not know (%s): a newer revision migrated it.'
+                  % (path, len(unknown), ', '.join(unknown)))
+        return True
 
     @staticmethod
     def fix_archive_domains(args: core.Namespace):
@@ -857,8 +937,10 @@ class LandController:
 
         Returns:
             int: 1 if normalization completed (even with 0 changes), 0 if
-            land not found or if a write was lost to a lock held by another
-            writer.
+            land not found, if a write was lost to a lock held by another
+            writer, or if a real run is refused because the database file
+            lacks a cascade to expression (a dry run prints the same line
+            and goes on).
         """
         from mwi import normalize_pipeline
         core.check_args(args, 'name')
@@ -873,6 +955,11 @@ class LandController:
         verbose_raw = core.get_arg_option('verbose', args, set_type=str, default=None)
         verbose = bool(verbose_raw and str(verbose_raw).upper() == 'TRUE')
         limit = core.get_arg_option('limit', args, set_type=int, default=0)
+
+        # A merge deletes the duplicate and counts on the cascades. Checked
+        # before the mapping file is opened: a refusal leaves no empty file.
+        if _cascades_missing() and not dry_run:
+            return 0
 
         mapping_out = core.get_arg_option('mapping_out', args,
                                           set_type=str, default=None)
@@ -1504,14 +1591,19 @@ class LandController:
                 (maximum relevance) filters expressions to delete.
 
         Returns:
-            int: 1 if deletion completed successfully, 0 if land not found or
-                user cancelled.
+            int: 1 if deletion completed successfully, 0 if land not found,
+                user cancelled, or a real `maxrel` or `prune_orphans` run is
+                refused because the database file lacks a cascade to
+                expression.
 
         Notes:
             If maxrel is provided and greater than 0, only deletes fetched
             expressions with relevance below the threshold. Otherwise, deletes
             the entire land and all related data (expressions, links, media,
             etc.) via recursive deletion. User must type 'Y' to confirm.
+            The `maxrel` and `prune_orphans` deletes count on ON DELETE
+            CASCADE: they are refused on a file where a key to expression
+            does not cascade, and a dry run prints the warning.
         """
         core.check_args(args, 'name')
         # default=None, not 0: the command must tell "absent" (delete the whole
@@ -1532,6 +1624,13 @@ class LandController:
             print("--maxrel must be >= 1 (strict filter relevance < maxrel); "
                   "use --maxrel=1 to drop relevance-0 pages, omit it to "
                   "delete the whole land")
+            return 0
+
+        # --maxrel and --prune-orphans delete expressions by a bare DELETE
+        # and count on the cascades. Checked before the dry-run exit, so that
+        # a simulation prints the warning too. Deleting the whole land is
+        # recursive and does not need them.
+        if (maxrel is not None or prune) and _cascades_missing() and not dry:
             return 0
 
         orphans = 0

@@ -437,6 +437,8 @@ def dispatch(args):
     Returns:
         int: the controller's return code, 1 (success) or 0 (business
         failure). Controllers never raise on invalid input, they return 0.
+        Also 0, with no controller called, when `call` refuses a database
+        that is not at the schema level of this code.
 
     Raises:
         ValueError: If the specified object is not recognized or if a nested
@@ -511,6 +513,12 @@ def dispatch(args):
     raise ValueError("Invalid object {}".format(args.object))
 
 
+# (object, verb) of the commands that run without the schema level check: the
+# two that bring a database to its level, and `search check`, which reads the
+# settings and never opened the database.
+_NO_LEVEL_CHECK = {('db', 'setup'), ('db', 'migrate'), ('search', 'check')}
+
+
 def call(func, args):
     """Execute a controller function with the provided arguments.
 
@@ -523,7 +531,9 @@ def call(func, args):
             the controller method.
 
     Returns:
-        The return value from the executed controller method.
+        The return value from the executed controller method, or 0 without
+        executing it when the database is not at the schema level of this
+        code (`DbController.schema_is_current` prints the reason).
 
     Raises:
         ValueError: If func is not callable, includes the attempted verb
@@ -533,8 +543,18 @@ def call(func, args):
         This function serves as a safety wrapper around controller method
         calls, ensuring that only valid callable objects are invoked and
         providing clear error messages for debugging.
+
+        The schema level is checked here, once per command and whatever the
+        entry point. `db setup`, `db migrate` and `search check` are exempt
+        (`_NO_LEVEL_CHECK`).
     """
     if callable(func):
+        # After the validity test above, which needs no database, and before
+        # the `try`: a refused database is not opened, so it receives neither
+        # the command nor `PRAGMA optimize`.
+        if ((args.object, args.verb) not in _NO_LEVEL_CHECK
+                and not DbController.schema_is_current()):
+            return 0
         # The single point every executed command passes through, CLI and
         # programmatic alike — so the planner statistics are refreshed once
         # per command, whatever the entry point and even on failure.

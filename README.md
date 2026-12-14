@@ -1382,7 +1382,7 @@ worth copying here.
 | `test_53` | Twin re-attachment at export (`--resolve-twins`) |
 | `test_55` | One version: declarations, `--version`, dated changelog, citation metadata |
 | `test_56` | Write lock: declared busy timeout, lock errors counted apart |
-| `test_57` | Schema level: declared table names, migrations 001, 013 and 017 |
+| `test_57` | Schema level: declared table names, migrations 001, 013 and 017, history written by `db setup`, level check before a command, cascade guard |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
@@ -1699,13 +1699,23 @@ Shows provider config, optional libs (faiss/sentence-transformers/transformers),
 
 ## Keep the database schema current
 
-When pulling a newer version of MyWI, make sure your existing database has the latest columns and indexes.
+When pulling a newer version of MyWI, bring your existing database to the schema level of the code.
 
 ```bash
 uv run python mywi.py db migrate
 ```
 
-This command is idempotent: it inspects `data/mwi.db` (or the location specified via `MYWI_DATA_DIR`) and adds any missing fields. Run it after every upgrade or before sharing a database. For safety, back up the file first:
+This command is idempotent: it applies the migrations that the history of `data/mwi.db` (or of the location specified via `MYWI_DATA_DIR`) does not record yet, then adds a few columns if they are still missing. Run it after every upgrade or before sharing a database. `db setup` records every migration as applied, so a database it has just created has nothing to migrate.
+
+Every other command checks that level before it opens the database (`db setup`, `db migrate` and `search check` excepted). On a database that is behind, it prints one line and exits `1` without running:
+
+```text
+[schema] /path/to/mwi.db is behind this code: 3 migration(s) pending, first 015_paragraph_occurrences. Back up the file, then run "db migrate" on it.
+```
+
+A file with no `land` table (an empty file, a database that `db setup` never built) is told to run `db setup` instead. A refused command leaves the file as it was: it is not created, and a rollback-journal database is not switched to WAL. There is no override: to read a database you keep at an older level, use the revision that produced it. A database migrated by a newer revision prints a warning and runs.
+
+For safety, back up the file before migrating:
 
 ```bash
 # WAL-safe backup. A plain `cp data/mwi.db` is NOT enough: the database
@@ -1888,7 +1898,7 @@ uv run python mywi.py land llm validate --name=LAND [--limit N] [--force] [--iss
 
 Requirements:
 - In `settings.py`: set `openrouter_enabled=True`, and provide `openrouter_api_key` and `openrouter_model`.
-- If your DB is old: `uv run python mywi.py db migrate` (adds columns if missing).
+- If your DB is old: `uv run python mywi.py db migrate` (applies the pending migrations).
 
 `--issuecrawl` option:
 - Force the gate into controversy-analysis mode for this run (overrides the `openrouter_issue_mode` setting default). See [OpenRouter Relevance Gate](#optional-openrouter-relevance-gate-ai-yesno-filter).
