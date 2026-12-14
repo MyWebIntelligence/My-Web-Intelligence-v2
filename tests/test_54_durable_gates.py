@@ -207,3 +207,76 @@ class TestRecalculationsApplyTheGates:
         _run(core.consolidate_land(land))
 
         assert m.Expression.get_by_id(expr.id).relevance == 0
+
+
+class TestLlmValidateAppliesTheLanguageGate:
+    """`land llm validate` sends no page that the language gate rejects, as
+    the crawl, `land readable --llm=true` and consolidate do: a paid call for
+    a page that scores 0 whatever the answer."""
+
+    @staticmethod
+    def _validate(fresh_db, land, limit=None):
+        """Run `land llm validate` on the land, every answer `oui`; return
+        its code and the prompts sent."""
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        prompts = []
+
+        def answer(prompt):
+            prompts.append(prompt)
+            return "oui"
+
+        with patch.object(llm_openrouter, 'ask_openrouter_yesno', answer):
+            ret = controller.LandController.llm_validate(
+                core.Namespace(name=land.name, limit=limit, force=False))
+        return ret, prompts
+
+    @pytest.mark.parametrize('page_lang,asked', [
+        pytest.param('fr', 1, id="accepted_page_is_asked"),
+        pytest.param('en', 0, id="foreign_page_is_not_asked"),
+        pytest.param('', 1, id="unknown_language_is_asked"),
+    ])
+    def test_only_pages_of_the_land_languages_are_sent(self, gate_on,
+                                                       page_lang, asked):
+        m = gate_on["model"]
+        land, expr = _land_with_page(gate_on, "validate_%s" % (page_lang or 'x'),
+                                     page_lang=page_lang, relevance=0)
+
+        ret, prompts = self._validate(gate_on, land)
+
+        assert ret == 1
+        assert len(prompts) == asked
+        assert m.Expression.get_by_id(expr.id).validllm == ('oui' if asked else None)
+
+    def test_summary_counts_the_skipped_pages(self, gate_on, capsys):
+        """A skipped page is not silent: the summary line counts it apart."""
+        land, _ = _land_with_page(gate_on, "validate_summary", page_lang='en',
+                                  relevance=0)
+        capsys.readouterr()
+
+        ret, _ = self._validate(gate_on, land)
+
+        assert ret == 1
+        assert 'hors langue=1' in capsys.readouterr().out
+
+    def test_limit_counts_the_pages_sent(self, gate_on, capsys):
+        """`--limit N` stops once N pages are sent. Applied to the selection,
+        it would let the skipped pages, which keep no verdict, take the first
+        N places at every run, and the pages of the land would never be sent."""
+        m = gate_on["model"]
+        land, foreign = _land_with_page(gate_on, "validate_limit",
+                                        page_lang='en', relevance=0)
+        first, second = [m.Expression.create(
+            land=land, domain=foreign.domain,
+            url="https://gate.example/validate_limit/%d" % n, depth=0,
+            title="climat", readable=foreign.readable, lang='fr',
+            fetched_at=datetime.now(), readable_at=datetime.now())
+            for n in (1, 2)]
+        capsys.readouterr()
+
+        ret, prompts = self._validate(gate_on, land, limit=1)
+
+        assert ret == 1
+        assert len(prompts) == 1
+        assert [m.Expression.get_by_id(e.id).validllm
+                for e in (foreign, first, second)] == [None, 'oui', None]
+        assert 'hors langue=1' in capsys.readouterr().out

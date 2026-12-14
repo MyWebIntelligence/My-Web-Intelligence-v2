@@ -1,7 +1,6 @@
 """
 Tests for media analysis functionality.
 """
-import pytest
 import random
 import string
 from datetime import datetime
@@ -94,7 +93,8 @@ class TestMediaAnalysis:
         assert ret == 1
 
     def test_media_analyze_transmits_depth_and_minrel(self, fresh_db, monkeypatch):
-        """land medianalyse transmet --depth/--minrel à core.medianalyse_land (sprint-multilang, B2)."""
+        """land medianalyse transmet --depth/--minrel à core.medianalyse_land
+        (sprint-multilang, B2)."""
         controller = fresh_db["controller"]
         core = fresh_db["core"]
 
@@ -229,7 +229,7 @@ class TestMediaFiltering:
         )
 
         # Créer média petit (non conforme)
-        small_media = model.Media.create(
+        model.Media.create(
             expression=expr,
             url="https://example.com/small.jpg",
             type="image",
@@ -238,7 +238,7 @@ class TestMediaFiltering:
         )
 
         # Créer média grand (conforme)
-        large_media = model.Media.create(
+        model.Media.create(
             expression=expr,
             url="https://example.com/large.jpg",
             type="image",

@@ -74,6 +74,10 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   cannot read the file, and
   `[schema] Error: unable to locate migration manager module` for every
   command subject to the check when `migrations/migrate.py` is missing.
+  `db migrate` itself now refuses a database left with a hot journal
+  (`<path>-journal`) and exits `1`, with the instruction to back up both
+  files, then open the database once with the `sqlite3` shell, which rolls
+  the journal back; it used to roll the journal back and migrate.
 - **`land crawl`, `land readable`, `land consolidate` and `land normalize`
   exit `1` when a write met a lock.** A write that another writer blocked
   past the 5 s delay was counted as one more error and the command still
@@ -140,6 +144,62 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   after a `land crawl` or a `land readable --llm=true` with the gate on
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
+
+### Fixed — `land llm validate` applies the language gate
+
+- **The defect.** `land crawl`, `land readable --llm=true` and
+  `land consolidate --llm=true` send the LLM judge no page whose detected
+  language is outside the languages of the land: such a page scores `0`
+  whatever the answer. `land llm validate` sent it all the same, a paid
+  call for nothing.
+- **The fix.** It skips those pages, as the other three do
+  (`core.rejected_by_language`; a page of unknown language is still sent),
+  and writes no verdict on them. Its summary line counts them apart:
+  `hors langue=<n>`; `examinées` no longer includes them. `--limit` counts
+  the pages sent, so that a skipped page, which keeps no verdict, does not
+  hold a place in every later run.
+- Tests: `tests/test_54_durable_gates.py::TestLlmValidateAppliesTheLanguageGate`,
+  five tests: three cases of the gate, the summary count and `--limit`.
+
+### Fixed — `land addterm` no longer announces a known term as created
+
+- **The defect.** `land addterm` printed `Term "<term>" created in land
+  <land>` for every term, including one the dictionary of the land already
+  held.
+- **The fix.** Such a term prints `Term "<term>" already in land <land>`;
+  `created` is kept for a term linked to the land by this run, for at least
+  one of its languages. The exit code does not change.
+- Tests: `tests/test_02_land_management.py::TestLandAddTerm::test_addterm_does_not_announce_a_known_term_as_created`,
+  `tests/test_02_land_management.py::TestLandAddTerm::test_addterm_counts_a_link_made_for_any_language`.
+
+### Fixed — `db migrate` refuses a file without the schema, without a traceback
+
+- **The defect.** On a file without the MyWI schema (an empty file, a
+  SQLite file of another application), `db migrate` ran migration 001
+  and ended on a peewee traceback (`no such table: media`), after writing
+  its history table into the file.
+- **The fix.** Before any migration, the tables of the file are read
+  through the read-only connection of the schema level check: without the
+  `land` table, one line names `db setup` and the command exits `1`,
+  leaving the file as it was. A file SQLite cannot read gets one line too;
+  a database left with a hot journal gets the instruction of the schema
+  level check (back up, then `sqlite3 <file> "PRAGMA quick_check"`) and
+  exits `1` (see the breaking changes above).
+- Tests: `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_migrate_without_a_schema_exits_one`,
+  three cases, and `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_migrate_on_a_hot_journal_says_what_to_do`,
+  in a subprocess.
+
+### Fixed — `land urlist` saves the title and the date only
+
+- **The defect.** When a search result gave a page a title or a date,
+  `land urlist` saved the whole row: on a page loaded before, what another
+  writer had stored meanwhile in another column (its text, its relevance)
+  went back to its former value. That page is either the one the land
+  already holds under the URL of the result, or the one `add_expression`
+  returns for another form of that URL.
+- **The fix.** Both saves write the two columns they set.
+- Tests: `tests/test_58_scoped_saves.py::test_urlist_writes_the_title_and_the_date_only`,
+  two cases.
 
 ### Added — `--db` on `prune_malformed_links.py`, which counts the tagged content it deletes
 

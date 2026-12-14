@@ -227,6 +227,54 @@ class TestLandAddTerm:
         ).count()
         assert dict_count >= 3, "Multiple terms should be added"
 
+    def test_addterm_does_not_announce_a_known_term_as_created(self, fresh_db, capsys):
+        """A term already in the dictionary is said to be there, not created."""
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+
+        name = rand_name("test")
+        controller.LandController.create(
+            core.Namespace(name=name, desc="Test land", lang=["fr"])
+        )
+        controller.LandController.addterm(core.Namespace(land=name, terms="keyword"))
+        capsys.readouterr()
+
+        ret = controller.LandController.addterm(
+            core.Namespace(land=name, terms="keyword, other")
+        )
+
+        assert ret == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert 'Term "keyword" already in land %s' % name in lines, lines
+        assert 'Term "other" created in land %s' % name in lines, lines
+        assert 'Term "keyword" created in land %s' % name not in lines, lines
+
+    def test_addterm_counts_a_link_made_for_any_language(self, fresh_db, capsys):
+        """On a land of two languages, a term whose link is missing for the
+        first language only is linked again by this run: it is created."""
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        model = fresh_db["model"]
+
+        name = rand_name("test")
+        controller.LandController.create(
+            core.Namespace(name=name, desc="Test land", lang=["fr", "en"])
+        )
+        controller.LandController.addterm(core.Namespace(land=name, terms="keyword"))
+        land = model.Land.get(model.Land.name == name)
+        first = str(land.lang).split(',')[0].strip()
+        word = model.Word.get((model.Word.term == "keyword") & (model.Word.lang == first))
+        assert model.LandDictionary.delete().where(
+            (model.LandDictionary.land == land) & (model.LandDictionary.word == word)
+        ).execute() == 1
+        capsys.readouterr()
+
+        ret = controller.LandController.addterm(core.Namespace(land=name, terms="keyword"))
+
+        assert ret == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert 'Term "keyword" created in land %s' % name in lines, lines
+
     def test_addterm_to_nonexistent_land_fails(self, fresh_db):
         """Ajouter terme à land inexistant échoue."""
         controller = fresh_db["controller"]

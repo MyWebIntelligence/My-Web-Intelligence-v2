@@ -137,16 +137,42 @@ class DbController:
 
         Returns:
             int: 1 if migration completed successfully, 0 if migration manager
-                could not be located or if the column check failed.
+                could not be located, if the file has no MyWI schema or
+                cannot be read, or if the column check failed.
 
         Notes:
             On a database that `db setup` has just built, every version is
-            already recorded and no migration runs. A failure of the column
-            check fails the command; a migration that raises is not caught.
+            already recorded and no migration runs. A file without the
+            `land` table (an empty file, another schema) is refused before
+            the manager opens it, and left as it was: it needs `db setup`.
+            So is a database left with a hot journal, on the instruction of
+            the schema level check. A failure of the column check fails the
+            command; a migration that raises is not caught.
         """
         migrate_module = _migration_module()
         if migrate_module is None:
             print("[migrate] Error: unable to locate migration manager module")
+            return 0
+        # Read through the connection of `schema_status`, read-only: the
+        # manager opens the engine connection and writes its history table.
+        path = model.DB.database
+        try:
+            _, _, tables = migrate_module.schema_status()
+        except sqlite3.Error as exc:
+            journal = path + '-journal'
+            if os.path.exists(journal) and os.path.getsize(journal) > 0:
+                # A hot journal, as for the schema level check: the manager
+                # used to roll it back unasked.
+                print('[migrate] Error: %s: an interrupted transaction left %s'
+                      ' behind. Back up both files, then open the database once'
+                      ' with the sqlite3 shell (sqlite3 "%s" "PRAGMA quick_check"),'
+                      ' which rolls it back.' % (path, journal, path))
+            else:
+                print('[migrate] Error: %s: cannot read the schema (%s)' % (path, exc))
+            return 0
+        if 'land' not in tables:
+            print('[migrate] Error: %s has no MyWI schema (table "land" is missing):'
+                  ' run "db setup" on it first.' % path)
             return 0
         manager = migrate_module.MigrationManager()
         manager.run_pending_migrations()
@@ -1332,7 +1358,9 @@ class LandController:
             land with lang='fr,en' creates one Word per language for each
             term, so the dictionary holds the union of fr+en lemmas. After
             adding terms, land_relevance is called to update expression
-            scores based on the new dictionary.
+            scores based on the new dictionary. A term the dictionary of the
+            land already holds for each of its languages is announced as
+            `already in land`, not as created.
         """
         core.check_args(args, ('land', 'terms'))
         land = model.Land.get_or_none(model.Land.name == args.land)
@@ -1343,13 +1371,19 @@ class LandController:
                           str(land.lang or 'fr').split(',')
                           if code.strip()] or ['fr']
             for term in core.split_arg(args.terms):
+                linked = False
                 with model.DB.atomic():
                     for lang in land_langs:
                         lemma = ' '.join([core.stem_word(w, lang) for w in term.split(' ')])
                         word, _ = model.Word.get_or_create(
                             term=term, lang=lang, defaults={'lemma': lemma})
-                        model.LandDictionary.get_or_create(land=land.id, word=word.id)
-                    print('Term "%s" created in land %s' % (term, args.land))
+                        _, created = model.LandDictionary.get_or_create(
+                            land=land.id, word=word.id)
+                        linked = linked or created
+                    if linked:
+                        print('Term "%s" created in land %s' % (term, args.land))
+                    else:
+                        print('Term "%s" already in land %s' % (term, args.land))
             core.land_relevance(land)
             return 1
         return 0
@@ -1572,35 +1606,39 @@ class LandController:
                 title = item.get('title')
                 if existing is not None:
                     # Update the title if we collected one and the expression is still blank.
-                    has_changes = False
+                    # Only the columns set here are written: the row was loaded
+                    # whole, and another writer may have changed the rest.
+                    written = []
                     if title and not existing.title:
                         existing.title = title
-                        has_changes = True
+                        written.append(model.Expression.title)
                     if published_at:
                         earliest = core.prefer_earlier_datetime(existing.published_at, published_at)
                         if earliest != existing.published_at:
                             existing.published_at = earliest
-                            has_changes = True
-                    if has_changes:
-                        existing.save()
+                            written.append(model.Expression.published_at)
+                    if written:
+                        existing.save(only=written)
                     batch_skipped += 1
                     continue
 
                 expression = core.add_expression(land, url)
                 if expression:
                     # Newly created expressions keep the title for downstream exports.
-                    has_changes = False
+                    # add_expression may return a stored row, loaded whole, when
+                    # the link is another form of its URL: same scoped write.
+                    written = []
                     if title and not expression.title:
                         expression.title = title
-                        has_changes = True
+                        written.append(model.Expression.title)
                     if published_at:
                         earliest = core.prefer_earlier_datetime(
                             expression.published_at, published_at)
                         if earliest != expression.published_at:
                             expression.published_at = earliest
-                            has_changes = True
-                    if has_changes:
-                        expression.save()
+                            written.append(model.Expression.published_at)
+                    if written:
+                        expression.save(only=written)
                     batch_added += 1
                 else:
                     batch_skipped += 1
@@ -2060,7 +2098,10 @@ class LandController:
             and settings.openrouter_model. Only processes expressions with
             readable content longer than settings.openrouter_readable_min_chars.
             Verdicts: 'oui' (relevant), 'non' (not relevant). With --force,
-            re-validates previously rejected expressions.
+            re-validates previously rejected expressions. A page that the
+            language gate rejects (`core.rejected_by_language`) is not sent,
+            as in the crawl and `land readable --llm=true`; the summary counts
+            it apart (`hors langue`), and `limit` does not count it.
         """
         core.check_args(args, 'name')
 
@@ -2107,14 +2148,23 @@ class LandController:
                  )
              )
              .order_by(model.Expression.id))
-        if limit and limit > 0:
-            q = q.limit(limit)
 
         from . import llm_openrouter as llm
 
         total = 0
         updated = 0
+        foreign = 0
         for expr in q:
+            # --limit counts the pages sent, not the pages selected: a page
+            # the gate skips keeps no verdict and would hold its place at the
+            # head of every later run.
+            if limit and limit > 0 and total >= limit:
+                break
+            # The language gate first: a page outside the land's languages
+            # scores 0 whatever the answer, so no call is paid for it.
+            if core.rejected_by_language(expr):
+                foreign += 1
+                continue
             total += 1
             verdict = llm.is_relevant_via_openrouter(land, expr, issue_mode=issue_mode)
             if verdict is True:
@@ -2138,7 +2188,7 @@ class LandController:
                 pass
 
         print(f'Validation LLM terminée: examinées={total}, mises à jour={updated}, '
-              f'modèle={settings.openrouter_model}, force={force}, '
+              f'hors langue={foreign}, modèle={settings.openrouter_model}, force={force}, '
               f'issuecrawl={bool(getattr(args, "issuecrawl", False))}')
         return 1
 

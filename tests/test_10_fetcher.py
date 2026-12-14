@@ -14,6 +14,7 @@ import pytest
 from mwi.fetcher import (
     AiohttpStrategy,
     ArchiveOrgStrategy,
+    CurlCffiStrategy,
     FetchResult,
     _ArchiveOrgBreaker,
     fetch_html,
@@ -23,6 +24,32 @@ from mwi.fetcher import (
 def run(coro):
     """Tiny helper since the project does not use pytest-asyncio."""
     return asyncio.new_event_loop().run_until_complete(coro)
+
+
+@pytest.fixture(autouse=True)
+def no_real_curl_session(monkeypatch):
+    """No test here opens a real curl_cffi session.
+
+    A 403 sends the default chain to `CurlCffiStrategy`, which imports
+    `curl_cffi` when it runs: with the library installed, a test that leaves
+    the strategy real makes a network call. The session is refused, and a
+    test that asked for one fails at teardown.
+    """
+    try:
+        from curl_cffi import requests as curl_requests
+    except ImportError:
+        yield []
+        return
+    opened = []
+
+    class _Refused:
+        def __init__(self, *args, **kwargs):
+            opened.append(args)
+            raise OSError("no real curl_cffi session in the tests")
+
+    monkeypatch.setattr(curl_requests, 'AsyncSession', _Refused)
+    yield opened
+    assert not opened, "a test opened a real curl_cffi session"
 
 
 # ---------------------------------------------------------------------------
@@ -221,9 +248,16 @@ class TestFetchHtmlOrchestrator:
             def json(self):
                 return {'archived_snapshots': {'closest': {'url': snapshot_url}}}
 
-        with patch('mwi.fetcher.requests.get', return_value=_MockArchiveResp()):
-            with patch('trafilatura.fetch_url', return_value=snapshot_html):
-                result = run(fetch_html('https://forb.test', session=session))
+        async def curl_also_refused(self, url):
+            # The 403 brings the default chain to curl_cffi: a double, which
+            # gets the same answer, stands for the network call.
+            return FetchResult(url=url, status_code='403', html=None,
+                               method_used='curl_cffi')
+
+        with patch.object(CurlCffiStrategy, 'fetch', curl_also_refused):
+            with patch('mwi.fetcher.requests.get', return_value=_MockArchiveResp()):
+                with patch('trafilatura.fetch_url', return_value=snapshot_html):
+                    result = run(fetch_html('https://forb.test', session=session))
         assert result.status_code == '200'           # rescue status reported
         assert result.html == snapshot_html          # archive's HTML
         assert result.method_used == 'archive_org'   # who provided the body

@@ -289,6 +289,42 @@ def test_normalize_backfill_writes_the_filled_fields_only(fresh_db):
     assert stored.title == "T"
 
 
+@pytest.mark.parametrize('link', [
+    pytest.param("https://example.com/a", id="same_url"),
+    pytest.param("https://example.com/a?utm_source=news", id="other_form_of_the_url"),
+])
+def test_urlist_writes_the_title_and_the_date_only(fresh_db, monkeypatch, link):
+    """`land urlist` fills the title and the date of a page the land holds:
+    found under its own URL, or under another form of it, which
+    `add_expression` normalises and returns loaded. The other columns, edited
+    meanwhile by another connection, are not written back."""
+    controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                           fresh_db["model"])
+    url = "https://example.com/a"
+    _one_expression(fresh_db, url=url)
+    monkeypatch.setattr(controller.settings, "SERPAPI_API_KEY", "k",
+                        raising=False)
+    monkeypatch.setattr(core, "fetch_serpapi_url_list", lambda **kwargs: [
+        {"position": 1, "title": "T", "link": link, "date": "2024-04-02"}])
+    real_prefer = core.prefer_earlier_datetime
+
+    def prefer_after_an_edit(current, candidate):
+        row = m.Expression.get(m.Expression.url == url)
+        _edit_elsewhere(fresh_db, row.id, readable="edited text")
+        return real_prefer(current, candidate)
+
+    monkeypatch.setattr(core, "prefer_earlier_datetime", prefer_after_an_edit)
+
+    ret = controller.LandController.urlist(
+        core.Namespace(name="scoped", query="q"))
+
+    assert ret == 1
+    stored = m.Expression.get(m.Expression.url == url)
+    assert stored.readable == "edited text"
+    assert stored.title == "T"
+    assert stored.published_at == datetime.datetime(2024, 4, 2)
+
+
 def test_normalize_backfill_still_persists_every_field(fresh_db):
     """Guard, green before and after: a column left out of the scoped save
     would be filled in memory and never stored, without an error."""

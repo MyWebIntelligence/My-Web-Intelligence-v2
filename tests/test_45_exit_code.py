@@ -20,6 +20,8 @@ argparse or from the engine (`core.UsageError`).
 
 import os
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
 
@@ -442,6 +444,81 @@ class TestRealProcessExitCodes:
         assert 'db migrate' in proc.stdout
         assert 'a09_lagging' not in proc.stdout
         assert 'Traceback' not in proc.stderr
+
+    @pytest.mark.parametrize('kind,said', [
+        pytest.param('empty file', 'db setup', id="empty file"),
+        pytest.param('other schema', 'db setup', id="other schema"),
+        pytest.param('not sqlite', 'cannot read', id="not sqlite"),
+    ])
+    def test_migrate_without_a_schema_exits_one(self, fresh_db, kind, said):
+        """`db migrate` brings a MyWI database to its level: on a file
+        without the schema it ended on a peewee traceback (`no such table:
+        media`, migration 001). One line that names `db setup` (or says that
+        SQLite cannot read the file), code 1, no traceback, and the file left
+        as it was."""
+        db_path = os.path.join(str(fresh_db["data_dir"]), "blank.db")
+        if kind == 'empty file':
+            open(db_path, 'wb').close()
+        elif kind == 'not sqlite':
+            with open(db_path, 'wb') as handle:
+                handle.write(b'not a database\n' * 8)
+        else:
+            con = sqlite3.connect(db_path)
+            con.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
+            con.commit()
+            con.close()
+        with open(db_path, 'rb') as handle:
+            before = handle.read()
+
+        proc = _run_mywi(['db', 'migrate'], db_path)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert 'Traceback' not in proc.stderr, proc.stderr
+        assert said in proc.stdout, proc.stdout
+        with open(db_path, 'rb') as handle:
+            assert handle.read() == before
+
+    def test_migrate_on_a_hot_journal_says_what_to_do(self, fresh_db):
+        """A rollback-journal database left with its journal by an
+        interrupted transaction, as a crash leaves it: the read-only read
+        refuses to roll the journal back. `db migrate` says what to do, as
+        the schema level check of the other commands does, exits 1 and
+        leaves both files as they were."""
+        folder = str(fresh_db["data_dir"])
+        source = os.path.join(folder, "writer.db")
+        db_path = os.path.join(folder, "crashed.db")
+        writer = sqlite3.connect(source, isolation_level=None)
+        try:
+            writer.execute("PRAGMA journal_mode=delete")
+            # A small cache makes the transaction write pages to the main
+            # file before it commits, which turns its journal hot.
+            writer.execute("PRAGMA cache_size=5")
+            writer.execute("CREATE TABLE land (id INTEGER PRIMARY KEY, b BLOB)")
+            writer.executemany("INSERT INTO land (b) VALUES (randomblob(3000))",
+                               [()] * 200)
+            writer.execute("BEGIN")
+            writer.execute("UPDATE land SET b = randomblob(3000)")
+            shutil.copy2(source, db_path)
+            shutil.copy2(source + '-journal', db_path + '-journal')
+            writer.execute("ROLLBACK")
+        finally:
+            writer.close()
+
+        def files():
+            with open(db_path, 'rb') as main, open(db_path + '-journal', 'rb') as journal:
+                return main.read(), journal.read()
+
+        before = files()
+        assert before[1]
+
+        proc = _run_mywi(['db', 'migrate'], db_path)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert 'Traceback' not in proc.stderr, proc.stderr
+        assert ('an interrupted transaction left %s-journal' % db_path
+                in proc.stdout), proc.stdout
+        assert 'PRAGMA quick_check' in proc.stdout, proc.stdout
+        assert files() == before
 
     def test_argparse_usage_error_still_exits_two(self, fresh_db):
         db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
