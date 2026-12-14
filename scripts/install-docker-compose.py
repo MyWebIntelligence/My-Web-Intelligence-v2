@@ -200,7 +200,7 @@ def configure_basic_docker(config: dict):
     # Playwright browsers
     print()
     print_help("Dynamic media extraction uses Playwright headless browsers.")
-    print_help("Browsers require extra system libraries inside the container.")
+    print_help("Chromium and its system libraries are installed by the image build.")
     install_playwright = ask_bool(
         "Pre-install Playwright browsers in Docker image?",
         default=False
@@ -208,15 +208,12 @@ def configure_basic_docker(config: dict):
 
     if install_playwright:
         config['MYWI_WITH_PLAYWRIGHT_BROWSERS'] = '1'
-        print(info("Playwright browsers will be installed during build."))
-        print(info("After startup install libs: docker compose exec mwi bash -lc"))
-        print(info("  \"apt-get update && apt-get install -y libnspr4 libnss3 libdbus-1-3"))
-        print(info("     libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1"))
-        print(info("     libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2\""))
-        print(info("Then run: docker compose exec mwi python install_playwright.py"))
+        print(info("Chromium and its system libraries will be installed during build."))
+        print(info("Nothing to install inside the container."))
     else:
-        print(info("Playwright browsers not installed (can install later)."))
-        print(info("Enable dynamic extraction only after installing browsers + libs."))
+        print(info("Playwright browsers not installed."))
+        print(info("To add them: set MYWI_WITH_PLAYWRIGHT_BROWSERS=1 in .env, then rebuild"))
+        print(info("  (docker compose up -d --build)."))
 
 
 def configure_api_docker(config: dict):

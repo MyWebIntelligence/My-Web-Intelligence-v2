@@ -1,21 +1,29 @@
-.git
-.gitignore
-Dockerfile*
-docker-compose*
-README.md
-LICENSE
-.vscode
-.idea
-.coverage
+# Build context of the image: deny by default.
+#
+# `COPY . .` in the Dockerfile copies whatever this file lets through. Every
+# entry is left out, then the runtime entries are readmitted by name: nothing
+# of the machine that builds (settings.py, .env, local folders, data, .git)
+# can enter the image, whatever the working tree holds. settings.py is made
+# from settings-example.py inside the image. Guarded by
+# tests/test_60_packaging.py::TestBuildContext; checked on a built image by
+# `make image-check`.
+*
 
-data
-venv
-.venv
-**/.venv
-.pytest_cache
-.mypy_cache
-htmlcov
-*.db
-*.sqlite3
-**/*.pyc
+!mywi.py
+!mwi
+!migrations
+!scripts
+!install_playwright.py
+!settings-example.py
+!pyproject.toml
+!uv.lock
+!.python-version
+
+# The readmitted folders come back with their content: drop the caches and
+# the folder metadata of macOS again, after the readmissions, and keep out a
+# database or an env file left in a code folder.
 **/__pycache__
+**/*.pyc
+**/.DS_Store
+**/*.db*
+**/.env*

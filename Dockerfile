@@ -1,4 +1,4 @@
-FROM python:3.11-slim-bullseye
+FROM python:3.11-slim-bookworm
 
 # uv binary (pinned for reproducibility) — drives dependency install from uv.lock.
 COPY --from=ghcr.io/astral-sh/uv:0.11.23 /uv /uvx /usr/local/bin/
@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y \
     libjpeg-dev \
     libwebp-dev \
     libopenjp2-7-dev \
-    libtiff5-dev \
+    libtiff-dev \
     zlib1g-dev \
     libxml2-dev \
     libxslt1-dev \
@@ -52,13 +52,39 @@ COPY pyproject.toml uv.lock .python-version ./
 ARG WITH_ML=0
 RUN uv sync --frozen --no-dev $([ "$WITH_ML" = "1" ] && echo "--extra ml")
 
-# Pre-download NLTK data to avoid repeated downloads (venv Python is on PATH)
-RUN python -c "import nltk; nltk.download('punkt'); nltk.download('punkt_tab')"
+# Data read at run time live outside /root, which the runtime account cannot
+# read: the NLTK tokenizers and, when built with them, the Playwright browsers.
+ENV NLTK_DATA=/usr/share/nltk_data \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
+# Pre-download NLTK data to avoid repeated downloads (venv Python is on PATH)
+RUN python -c "import nltk; nltk.download('punkt', download_dir='$NLTK_DATA'); nltk.download('punkt_tab', download_dir='$NLTK_DATA')"
+
+# The context holds the runtime entries only (.dockerignore, deny by default).
 COPY . .
 
-# Optionally install Playwright browsers inside the image
+# settings.py comes from the template, never from the host; its values come
+# from the environment. A personal settings.py can be mounted read-only over
+# it.
+COPY settings-example.py settings.py
+
+# Optionally install Chromium with its system libraries, into
+# PLAYWRIGHT_BROWSERS_PATH. --with-deps runs apt-get: root only, so here,
+# before USER; there is no install step left inside the container.
 ARG WITH_PLAYWRIGHT_BROWSERS=0
-RUN if [ "$WITH_PLAYWRIGHT_BROWSERS" = "1" ]; then python install_playwright.py; fi
+RUN if [ "$WITH_PLAYWRIGHT_BROWSERS" = "1" ]; then \
+      python -m playwright install --with-deps chromium \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Non-root runtime, last: every step above runs as root. The code under /app
+# stays owned by root, so it is not writable at run time; the account owns
+# /app/data only, the mount point of the data folder. MYWI_UID defaults to
+# 10001, the uid of the API image.
+ARG MYWI_UID=10001
+RUN useradd --uid "$MYWI_UID" --create-home mwi \
+    && mkdir -p /app/data \
+    && chown mwi /app/data
+USER mwi
 
 CMD ["tail", "-f", "/dev/null"]

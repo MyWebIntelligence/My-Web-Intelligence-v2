@@ -5,6 +5,23 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Action required — Docker installations
+
+- **The image no longer carries the `settings.py` of the host.** The build
+  context admits the code only, and the image makes its `settings.py` from
+  `settings-example.py`: its values come from the environment (`.env`,
+  relayed by `docker-compose.yml`). A setting that lived only in the
+  `settings.py` of the host, without a variable (the heuristics,
+  `parallel_connections`), is back to the value of the template in the
+  container. To keep a personal `settings.py`, mount it read-only over
+  `/app/settings.py`. An image built earlier still holds the `settings.py`
+  of the host, with the keys written in it: remove it once the new one is
+  built.
+- **The container no longer runs as root.** It runs as the account `mwi`,
+  uid `10001` by default (build argument `MYWI_UID`). On a Linux host, the
+  data folder must be writable by that uid: give it the folder, or build
+  with `--build-arg MYWI_UID=$(id -u)`.
+
 ### BREAKING — behaviour a script driving `mywi.py` will notice
 
 - **`land normalize` no longer merges an annotated duplicate.** A duplicate
@@ -114,6 +131,58 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   after a `land crawl` or a `land readable --llm=true` with the gate on
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
+
+### Fixed — the build context holds the code only
+
+- **The defect.** `.dockerignore` listed what to leave out and `COPY . .`
+  copied the rest: `settings.py` with its keys, `.env` when present, and
+  every local folder of the working tree entered each image built from it.
+- **The fix.** `.dockerignore` denies everything, then readmits by name the
+  nine entries the image runs: `mywi.py`, `mwi`, `migrations`, `scripts`,
+  `install_playwright.py`, `settings-example.py`, `pyproject.toml`,
+  `uv.lock`, `.python-version`. Inside those folders, the Python caches,
+  the folder metadata of macOS, database files and env files are excluded
+  again.
+- Tests: `tests/test_60_packaging.py::TestBuildContext`, three tests on the
+  file as text, which apply its rules the way Docker does (the last rule
+  that matches decides).
+
+### Changed — the image runs as a non-root account and makes its own settings
+
+- **Before.** The container ran as root, the image held the `settings.py`
+  of the host, and the NLTK tokenizers were downloaded to the home of root.
+- **Now.** The image creates the account `mwi`, uid `MYWI_UID` (build
+  argument, default `10001`, the uid of the API image), and runs as it;
+  `USER` comes after every step that needs root. The code under `/app`
+  stays owned by root and is not writable at run time; the account owns
+  `/app/data`, the mount point of the data folder. `settings.py` is a copy
+  of `settings-example.py` made at build, after `COPY . .`. The tokenizers
+  go to `NLTK_DATA=/usr/share/nltk_data` and the Playwright browsers to
+  `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`, both readable by the account.
+  `CMD` is unchanged.
+- **Symptom.** A shell opened in the container is not root: `apt-get` and
+  writes under `/app` outside `data` are refused.
+- Tests: `tests/test_60_packaging.py::TestDockerfile`,
+  `::test_last_user_is_not_root`,
+  `::test_settings_comes_from_the_template_at_build`,
+  `::test_shared_data_live_outside_root_home` and
+  `::test_code_stays_owned_by_root`.
+
+### Changed — the image is based on Debian 12, Chromium comes with its libraries
+
+- **Before.** The base was `python:3.11-slim-bullseye`. Under
+  `WITH_PLAYWRIGHT_BROWSERS=1` the build ran `install_playwright.py`, which
+  installs Chromium without its system libraries, and the Docker wizard
+  then had root install them by `apt-get` inside the container.
+- **Now.** The base is `python:3.11-slim-bookworm`, and `libtiff5-dev`
+  becomes `libtiff-dev`. Under `WITH_PLAYWRIGHT_BROWSERS=1` the build runs
+  `python -m playwright install --with-deps chromium`, as root, before the
+  account takes over. `install_playwright.py` is unchanged and serves the
+  local installation. `scripts/install-docker-compose.py` no longer prints
+  the `apt-get` step: the libraries come with the build, and adding them
+  later means a rebuild with `MYWI_WITH_PLAYWRIGHT_BROWSERS=1`.
+- Tests:
+  `tests/test_60_packaging.py::TestDockerfile::test_chromium_comes_with_its_system_dependencies`.
 
 ### Fixed — an empty environment variable no longer breaks the settings template
 
