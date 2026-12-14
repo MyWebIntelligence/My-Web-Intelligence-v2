@@ -13,10 +13,12 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   row, its links and its excerpts stay, it is absent from the
   `--mapping-out` file, and the summary gains one line,
   `Merges skipped (annotated duplicate): N`, with `--dry-run` as without.
-  The exit code does not change. Symptom: `merged:` is lower than the
-  number of duplicates announced by the scan line, a second run reports the
-  same duplicates again, and a script that expected one row per page after
-  `land normalize` still finds the annotated variants.
+  The exit code does not change. The scan line counts the merges that can
+  run and, apart, the duplicates kept:
+  `N duplicates to merge (G collision groups), M annotated duplicates kept.`
+  Symptom: a second run reports the same kept duplicates again, and a
+  script that expected one row per page after `land normalize` still finds
+  the annotated variants.
 - **Deletes that count on a missing cascade are refused.** `land normalize`,
   `land delete --maxrel` and `land delete --prune-orphans` delete
   expressions and count on `ON DELETE CASCADE` to remove their links, media,
@@ -40,7 +42,12 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   database kept at an older level is read with the revision that wrote it.
   Symptom: after the upgrade, every command on an existing database fails
   with that line until `db migrate` has run. This includes a database
-  created by an earlier `db setup`, which recorded no history.
+  created by an earlier `db setup`, which recorded no history. Two more
+  lines refuse a command the same way, with exit code `1`:
+  `[schema] <path>: cannot read the schema level (<error>)` when SQLite
+  cannot read the file, and
+  `[schema] Error: unable to locate migration manager module` for every
+  command subject to the check when `migrations/migrate.py` is missing.
 - **`land crawl`, `land consolidate` and `land normalize` exit `1` when a
   write met a lock.** A write that another writer blocked past the 5 s delay
   was counted as one more error and the command still exited `0`. The
@@ -48,7 +55,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   and exits `1`. The summary lines are unchanged and the rest of the land is
   processed as before. Symptom: a job reported as failed while another
   process was writing to the same database; run it again once that process
-  is done.
+  is done. One case is not repaired by that rerun: a page whose media rows
+  met the lock during `land crawl` is counted as processed, not as an
+  error, and stored without its readable text, so the next `land crawl`
+  skips it. `land crawl --http=200` gives it its text back, at a cost: it
+  fetches again every page of the land stored with status 200 and replaces
+  their readable text, so the tagged excerpts of those pages lose their
+  anchoring. Back up the database first, and do not use it on a land that
+  carries tagged excerpts. A lock met while the dynamic media of a page are
+  extracted leaves the page with its text, without those media.
 
 ### Fixed — `land crawl` and `land readable` save the columns they write
 
@@ -102,20 +117,27 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   command recomputes them. The summary reported the loss after the fact
   (`Cascade-deleted TaggedContent: N`) and nothing asked for a
   confirmation.
-- **What.** Before a merge is announced, `normalize_land` counts the rows
-  its delete would take. A duplicate with at least one tagged excerpt is
-  neither merged nor sent to the mapping, in a simulation as in a real run
-  (see the breaking changes above). The totals gain `annotated_kept`, the
-  controller prints it when it is above 0, and `--verbose` prints one
-  `KEEP <url>` line per kept row. When no row holds the canonical URL, the
-  winner of the group is still renamed and the annotated variant keeps its
-  own URL.
+- **What.** When it makes its plan, `normalize_land` counts the rows the
+  delete of each duplicate would take. A duplicate with at least one tagged
+  excerpt leaves the plan: it is neither merged nor sent to the mapping, in
+  a simulation as in a real run (see the breaking changes above). The
+  totals gain `annotated_kept`, the controller prints it when it is above
+  0, and `--verbose` prints one `KEEP <url>` line per kept row. When no row
+  holds the canonical URL, the winner of the group is still renamed and the
+  annotated variant keeps its own URL.
+- **`--limit`.** The kept duplicates leave the plan before the limit slices
+  it. Counted in the slice, they took their share of the budget again on
+  each run; with as many of them at the head of the plan as the limit, no
+  merge ran and reruns did not converge.
+- **An excerpt written during the run.** A real run counts the excerpts
+  again as the first statement of each merge transaction, before any link
+  moves. A duplicate that another process annotated since the plan is kept
+  and counted with the others; its row was already sent to the mapping.
 - **Not covered.** The excerpts are not moved to the canonical row: their
   offsets point into the duplicate's own readable text. No option forces
-  the merge. The check comes before the merge transaction: an excerpt
-  written to a duplicate by another process between the two is still
-  deleted, and counted on `Cascade-deleted TaggedContent`.
-- Tests: `tests/test_38_normalize_pipeline.py::TestAnnotatedDuplicates`.
+  the merge.
+- Tests: `tests/test_38_normalize_pipeline.py::TestAnnotatedDuplicates`,
+  `::TestLimitSemantics`.
 
 ### Fixed — `land normalize --dry-run` counts what the merges would delete
 
@@ -167,8 +189,25 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   engine opens its connection. That connection is a write: it creates an
   absent file, gives an empty one its first page and switches a
   rollback-journal database to WAL. After a refusal the file has the same
-  size, the same content and the same journal mode. Next to a database
-  already in WAL mode, the read may leave its `-wal` and `-shm` files.
+  size, the same content and the same journal mode.
+- **How the file is read.** An absent or empty file is not opened. A
+  database whose `-wal` file is absent or empty is opened with
+  `immutable=1`: nothing is created next to it. A plain read-only
+  connection to a WAL database creates its `-shm` and `-wal` files, and
+  fails where it cannot, such as a folder that cannot be written. A `-wal`
+  file that holds frames is read with `mode=ro` and left as it is; that
+  read creates the `-shm` file if it is missing. A `-journal` file that is
+  not empty is read with `mode=ro` too: an immutable read would ignore it.
+  When that journal is hot (a transaction cut by a crash), SQLite refuses
+  the read-only read, and the command is refused on
+  `[schema] <path>: an interrupted transaction left <path>-journal behind`,
+  which tells to back up both files and open the database once with the
+  `sqlite3` shell, which rolls the transaction back. The path is
+  percent-encoded for the URI (spaces, `?`, `#`, `%`).
+- **A read error is a refusal, not a traceback.** Any `sqlite3.Error`
+  raised by that read prints
+  `[schema] <path>: cannot read the schema level (<error>)` and the command
+  exits `1` without running.
 - Tests: `tests/test_57_schema_level.py::TestLevelCheck`,
   `::TestRefusalLeavesTheFileAlone`;
   `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_lagging_database_exits_one`.
@@ -183,6 +222,11 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `schema_migrations`, in place of any history the file carried. A
   `db migrate` run after it prints no `Applying migration` line and applies
   nothing. A history emptied by hand is still replayed in full.
+- **The one index only a migration created.** `idx_pemb_model`, on
+  `paragraph_embedding(model_name)`, came from migration 003 alone, which a
+  database built by `db setup` no longer runs. The model now declares it
+  under the same name: a new database and a migrated one carry the same
+  index, once.
 - **`db setup` needs the migrations folder.** When `migrations/migrate.py`
   cannot be located, `db setup` prints
   `[setup] Error: unable to locate migration manager module` and exits `1`
@@ -205,6 +249,18 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   still ends the command on its traceback.
 - Tests: `tests/test_57_schema_level.py::TestMigrateColumnNet`.
 
+### Changed — migration 001 no longer carries a second manager
+
+- **The defect.** `migrations/001_add_media_analysis.py` embedded a
+  `MigrationManager` of its own, run when the file was launched as a
+  script. It recorded `executed_at` in `schema_migrations`, where
+  `migrations/migrate.py` records `applied_at`: two histories that neither
+  manager could read from the other.
+- **What.** The class and the `__main__` block are gone; `upgrade()` and
+  `downgrade()` are unchanged. `db migrate` is the only way to apply a
+  migration. Launched directly, the file now does nothing and exits `0`.
+- Tests: `tests/test_57_schema_level.py::TestMigration001`.
+
 ### Fixed — migration 013 no longer indexes a column sequence twice
 
 - **The defect.** The model declares the five composite indexes of
@@ -217,6 +273,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   already carries the same column sequence, and says which one. A table
   without indexes still gets the five composites and the two single-column
   ones. A partial index does not count as a duplicate.
+- **Limit.** The comparison bears on the sequence of columns, not on their
+  sort order: an index on the same columns with one of them `DESC` makes
+  the composite be skipped.
 - **Not undone.** A database that already ran the former 013 keeps its
   duplicates: the migration is recorded there and does not run again.
 - Tests: `tests/test_57_schema_level.py::TestMigration013`.
@@ -261,7 +320,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   carry on: the media rows of the content extraction, the dynamic media
   extraction, the link metadata absorbed by a merge. A lock that hits one of
   them is now counted, although the page or the merge itself goes through.
-  N is therefore a number of lock failures, not of pages.
+  N is therefore a number of lock failures, not of pages. A page that went
+  through after a lock on its media rows has no readable text: the breaking
+  change above names the command that takes it again.
 - Tests: `tests/test_56_write_lock.py::TestLockErrors`,
   `::TestSwallowedLockErrors`. The lock is held by a second connection.
 

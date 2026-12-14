@@ -21,7 +21,8 @@ normalization yields the same target URL belongs to one group.
     annotations that nothing recomputes, and their offsets point into the
     duplicate's own readable text. That row keeps its URL, its links and
     its excerpts, stays out of the mapping and is counted in
-    `annotated_kept`, again on each later run.
+    `annotated_kept`, again on each later run. It leaves the plan before
+    `--limit` slices it, so the limit bears on merges that can run.
   * **Promotion** — when several variants converge on a canonical URL that
     exists on NO row (e.g. http/www variants with force_https/strip_www
     newly enabled), the richest variant (html > readable > relevance >
@@ -315,12 +316,23 @@ def _cascade_counts(expression_id: int) -> Dict[str, int]:
 def _merge_one(duplicate: model.Expression,
                canonical: model.Expression,
                reset_status: bool = False,
-               lock_sink=None) -> Dict[str, int]:
+               lock_sink=None) -> Optional[Dict[str, int]]:
     """Remap links from duplicate → canonical, backfill the canonical's
     empty fields from the duplicate, then delete the duplicate.
 
+    Returns None, having written nothing, when the duplicate carries a
+    tagged excerpt. The plan leaves such a duplicate out; this is the guard
+    against an excerpt written since the plan was made, not a second plan.
+    The count opens the caller's transaction: from its first read on, SQLite
+    refuses either this merge or the other writer.
+
     ``lock_sink`` goes to `_absorb_link`, the one step that swallows its
     own failures."""
+    # What the delete below takes by CASCADE, counted before any write.
+    doomed = _cascade_counts(duplicate.id)
+    if doomed['tagged_lost']:
+        return None
+
     Link = model.ExpressionLink
     remapped_in = dropped_in = remapped_out = dropped_out = 0
 
@@ -368,13 +380,9 @@ def _merge_one(duplicate: model.Expression,
                 & (Link.target == tgt_id)).execute()
             remapped_out += 1
 
-    # Counted again here, inside the caller's transaction: what the delete
-    # below really takes, whatever was counted before the merge was planned.
-    doomed = _cascade_counts(duplicate.id)
-
     backfilled = _backfill_if_empty(canonical, duplicate, reset_status)
 
-    duplicate.delete_instance()  # CASCADE on Media/Paragraph/TaggedContent
+    duplicate.delete_instance()  # CASCADE on Media/Paragraph
 
     return {
         'remapped_in': remapped_in,
@@ -402,10 +410,13 @@ def normalize_land(land: model.Land,
     and mean "not simulated", not "none".
 
     `annotated_kept` counts the duplicates left unmerged because they carry
-    tagged excerpts, in a simulation as in a real run. They are not sent to
-    `mapping_sink`. The check comes before the merge transaction:
-    `tagged_lost` is above 0 only when an excerpt was written to a duplicate
-    between its check and its merge.
+    tagged excerpts, in a simulation as in a real run. They leave the plan
+    before `limit` applies: `limit` caps groups that can be merged, and
+    `annotated_kept` covers the whole land on every run. They are not sent
+    to `mapping_sink`. A real run counts again at the head of each merge
+    transaction (`_merge_one`): a duplicate annotated since the plan is kept
+    and counted too, after its row went to the sink. `tagged_lost` therefore
+    stays at 0.
 
     `lock_errors` counts the writes that failed on a lock held by another
     writer (`model.is_lock_error`). A rename or a merge it stopped is in
@@ -414,8 +425,18 @@ def normalize_land(land: model.Land,
     """
     print(f'Scanning land "{land.name}" for URL normalization...', flush=True)
     to_rename, to_merge, plan_stats = _collect_pairs(land)
+
+    # The one count of the plan, per duplicate: what its merge would delete.
+    # A duplicate that carries tagged excerpts leaves the plan here, in both
+    # modes and before `limit` slices it: the budget goes to merges that can
+    # run, and reruns converge.
+    doomed = {row[0]: _cascade_counts(row[0]) for row in to_merge}
+    annotated = [row for row in to_merge if doomed[row[0]]['tagged_lost']]
+    to_merge = [row for row in to_merge if not doomed[row[0]]['tagged_lost']]
+    kept_note = (f', {len(annotated)} annotated duplicates kept'
+                 if annotated else '')
     print(f'  {len(to_rename)} URLs to rename, {len(to_merge)} duplicates to merge'
-          f' ({plan_stats["collision_groups"]} collision groups).',
+          f' ({plan_stats["collision_groups"]} collision groups){kept_note}.',
           flush=True)
 
     if limit:
@@ -460,6 +481,13 @@ def normalize_land(land: model.Land,
         if model.is_lock_error(exc):
             totals['lock_errors'] += 1
 
+    def _keep(dup_url, canonical_url):
+        """Count one annotated duplicate left as it is."""
+        totals['annotated_kept'] += 1
+        if verbose:
+            print(f'  KEEP {dup_url}\n      annotated duplicate of '
+                  f'{canonical_url}', flush=True)
+
     for expr_id, old_url, new_url, promoted in to_rename:
         label = 'PROMOTE' if promoted else 'RENAME'
         # old_id == new_id marks a renaming: the row survives, its URL moved.
@@ -486,21 +514,15 @@ def normalize_land(land: model.Land,
             totals['skipped'] += 1
             _count_lock(exc)
 
+    # Neither reported to the sink nor merged, whatever `limit` is.
+    for _dup_id, dup_url, _canon_id, canon_url in annotated:
+        _keep(dup_url, canon_url)
+
     for dup_id, dup_url, canon_id, canon_url in to_merge:
-        # Counted by id, before the merge is announced and in both modes: a
-        # duplicate that carries tagged excerpts is neither reported to the
-        # sink nor merged.
-        doomed = _cascade_counts(dup_id)
-        if doomed['tagged_lost']:
-            totals['annotated_kept'] += 1
-            if verbose:
-                print(f'  KEEP {dup_url}\n      annotated duplicate of '
-                      f'{canon_url}', flush=True)
-            continue
         _emit(dup_id, canon_id, dup_url, canon_url)
         if dry_run:
             totals['merged'] += 1
-            for k, count in doomed.items():
+            for k, count in doomed[dup_id].items():
                 totals[k] += count
             if verbose:
                 print(f'  MERGE {dup_url}\n      -> {canon_url}', flush=True)
@@ -516,6 +538,10 @@ def normalize_land(land: model.Land,
             with model.DB.atomic():
                 stats = _merge_one(duplicate, canonical, reset_status,
                                    lock_sink=_count_lock)
+            if stats is None:
+                # Annotated since the plan was made: kept like the others.
+                _keep(dup_url, canon_url)
+                continue
             totals['merged'] += 1
             for k in ('remapped_in', 'dropped_in', 'remapped_out',
                       'dropped_out', 'media_lost', 'paragraphs_lost',

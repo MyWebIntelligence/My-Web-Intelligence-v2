@@ -16,6 +16,11 @@ def available_versions():
             and filename != 'migrate.py']
 
 
+def _holds_bytes(path):
+    """True when the file exists and is not empty."""
+    return os.path.exists(path) and os.path.getsize(path) > 0
+
+
 def schema_status():
     """Compare the history of the database file with the migration files.
 
@@ -29,12 +34,34 @@ def schema_status():
     is a write: it creates an absent file and turns a rollback-journal
     database into a WAL one. A command that is about to be refused must leave
     the file as it found it, so nothing is created here either.
+
+    How the file is read, the first case that applies:
+
+    1. absent or empty: not opened at all;
+    2. a -journal file that is not empty: opened with `mode=ro`. An
+       immutable read would ignore the journal and could read pages that an
+       interrupted transaction left half written; a read-only connection
+       refuses a hot journal (SQLITE_READONLY_ROLLBACK) and reads the file
+       otherwise;
+    3. no -wal file, or an empty one: opened with `immutable=1`. The main
+       file is then the whole database. A plain read-only connection would
+       leave a -shm and a -wal file next to a WAL database, and fails where
+       it cannot create them, such as a folder it may not write;
+    4. a -wal file that holds frames: opened with `mode=ro`, the one read
+       that sees them. They are left in the -wal file.
+
+    Raises `sqlite3.Error` when the file cannot be read; the connection is
+    closed first. The path is percent-encoded for the URI by `as_uri()`.
     """
     path = model.DB.database
     tables = set()
     applied = set()
-    if os.path.exists(path):
-        uri = pathlib.Path(os.path.abspath(path)).as_uri() + '?mode=ro'
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        if _holds_bytes(path + '-journal') or _holds_bytes(path + '-wal'):
+            access = '?mode=ro'
+        else:
+            access = '?immutable=1'
+        uri = pathlib.Path(os.path.abspath(path)).as_uri() + access
         connection = sqlite3.connect(uri, uri=True)
         try:
             tables = {row[0] for row in connection.execute(

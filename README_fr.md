@@ -1293,7 +1293,12 @@ appartiennent à un même groupe) :
   `Merges skipped (annotated duplicate): N`, en `--dry-run` comme à
   l'application, et `--verbose` nomme chaque ligne conservée (`KEEP <url>`).
   Le land garde cette page en double et chaque passe suivante la recompte ;
-  aucune option ne force la fusion.
+  aucune option ne force la fusion. Ce doublon sort du plan avant que
+  `--limit` ne s'applique : la ligne d'analyse compte les fusions possibles
+  et, à part, les doublons annotés conservés, et la limite ne porte que sur
+  les premières. Les extraits sont recomptés au début de chaque fusion : un
+  doublon qu'un autre processus a annoté depuis l'analyse est conservé lui
+  aussi.
 - **Ce que la cascade détruit, et ce qui le rétablit.** `Media` revient avec
   `land consolidate` (et `land medianalyse` pour les mesures) ; `Paragraph` /
   embeddings / similarités reviennent avec `embedding generate` puis
@@ -1564,7 +1569,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
-- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Attendre la fin de l'autre écriture, puis relancer la commande.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur, elle est enregistrée sans son texte lisible, et le `land crawl` suivant la saute comme déjà récupérée. `land crawl --name=LAND --http=200` rend son texte à la page, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est un cas moindre : la page garde son texte, sans ces médias.
 
 ## Bonnes pratiques — performance
 
@@ -1746,7 +1751,7 @@ Toute autre commande contrôle ce niveau avant d'ouvrir la base (sauf `db setup`
 [schema] /chemin/vers/mwi.db is behind this code: 3 migration(s) pending, first 015_paragraph_occurrences. Back up the file, then run "db migrate" on it.
 ```
 
-Un fichier sans table `land` (fichier vide, base que `db setup` n'a jamais construite) est renvoyé vers `db setup`. Une commande refusée laisse le fichier tel quel : il n'est pas créé, et une base en journal de reprise (`delete`) ne passe pas en WAL. Il n'y a pas de contournement : pour lire une base que vous gardez à un niveau antérieur, utilisez la révision qui l'a produite. Une base migrée par une révision plus récente donne un avertissement et la commande s'exécute.
+Un fichier sans table `land` (fichier vide, base que `db setup` n'a jamais construite) est renvoyé vers `db setup`. Une commande refusée laisse le fichier tel quel : il n'est pas créé, une base en journal de reprise (`delete`) ne passe pas en WAL, et aucun fichier `-wal` ni `-shm` n'apparaît à côté d'une base WAL fermée proprement. Un fichier que SQLite ne peut pas lire est refusé de la même façon, sur la ligne `[schema] <chemin>: cannot read the schema level (<erreur>)`. Une base en journal de reprise laissée avec son fichier `-journal` par une transaction interrompue est refusée sur une ligne qui le dit : sauvegarder les deux fichiers, puis ouvrir la base une fois avec le shell `sqlite3`, qui annule la transaction. Sans `migrations/migrate.py`, toute commande soumise au contrôle imprime `[schema] Error: unable to locate migration manager module` et sort en code `1`. Il n'y a pas de contournement : pour lire une base que vous gardez à un niveau antérieur, utilisez la révision qui l'a produite. Une base migrée par une révision plus récente donne un avertissement et la commande s'exécute.
 
 Par précaution, sauvegardez le fichier avant de migrer :
 

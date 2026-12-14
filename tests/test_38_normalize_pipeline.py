@@ -9,6 +9,7 @@ The module had no direct unit test before this file: its seven private
 functions were only exercised through the controller and a real database.
 """
 import csv
+import sqlite3
 
 import pytest
 
@@ -157,6 +158,33 @@ class TestLimitSemantics:
 
         assert totals['merged'] + totals['renamed'] + totals['promoted'] >= 2
 
+    def test_limit_is_not_spent_on_annotated_duplicates(self, fresh_db,
+                                                        dedup_rules, capsys):
+        """An annotated duplicate is kept on every run. Counted in the
+        slice, as many of them at the head of the plan as `limit` took the
+        whole budget each time: no merge ran and reruns never converged."""
+        model = fresh_db['model']
+        land, made = _land_with_variants(
+            fresh_db, ['https://a.eu/a', 'http://www.a.eu/a',
+                       'https://a.eu/b', 'http://www.a.eu/b',
+                       'https://a.eu/c', 'http://www.a.eu/c'])
+        _annotate(model, land, made[1])
+        _annotate(model, land, made[3])
+        capsys.readouterr()
+
+        first = normalize_pipeline.normalize_land(land, limit=2)
+        plan = capsys.readouterr().out
+        second = normalize_pipeline.normalize_land(land, limit=2)
+
+        assert (first['merged'], first['annotated_kept']) == (1, 2)
+        assert (second['merged'], second['annotated_kept']) == (0, 2)
+        assert [row.id for row in model.Expression.select().order_by(
+            model.Expression.id)] == [row.id for row in made[:5]]
+        # The plan line tells the merges that can run from the rows kept.
+        assert ('  0 URLs to rename, 1 duplicates to merge'
+                ' (0 collision groups), 2 annotated duplicates kept.\n'
+                ) in plan
+
 
 class TestControllerWiring:
 
@@ -211,9 +239,11 @@ CASCADE_KEYS = ('media_lost', 'paragraphs_lost', 'tagged_lost')
 def _duplicates_with_children(fresh_db):
     """Two collision groups under `dedup_rules`, one duplicate each.
 
-    The duplicate of `/p` carries one Media and one Paragraph, the duplicate
+    The duplicate of `/p` carries two Media and one Paragraph, the duplicate
     of `/q` one tagged excerpt. Two duplicates on purpose: what happens to an
-    annotated duplicate must not decide the Media and Paragraph counts.
+    annotated duplicate must not decide the Media and Paragraph counts. Two
+    Media against one Paragraph on purpose too: a count taken on the wrong
+    table shows.
     Returns (land, plain duplicate, annotated duplicate).
     """
     model = fresh_db['model']
@@ -222,6 +252,7 @@ def _duplicates_with_children(fresh_db):
                    'https://a.eu/q', 'http://www.a.eu/q'])
     plain, annotated = made[1], made[3]
     model.Media.create(expression=plain, url='https://a.eu/i.png', type='img')
+    model.Media.create(expression=plain, url='https://a.eu/j.png', type='img')
     model.Paragraph.create(expression=plain, domain=plain.domain,
                            para_index=0, text='x', text_hash='hash_x')
     _annotate(model, land, annotated)
@@ -263,8 +294,8 @@ class TestDryRunCascadeCounts:
         simulated = normalize_pipeline.normalize_land(land, dry_run=True)
         applied = normalize_pipeline.normalize_land(land)
 
-        assert [simulated[k] for k in CASCADE_KEYS] == [1, 1, 0]
-        assert [applied[k] for k in CASCADE_KEYS] == [1, 1, 0]
+        assert [simulated[k] for k in CASCADE_KEYS] == [2, 1, 0]
+        assert [applied[k] for k in CASCADE_KEYS] == [2, 1, 0]
         assert simulated['annotated_kept'] == applied['annotated_kept'] == 1
 
     def test_controller_prints_the_counts(self, fresh_db, dedup_rules,
@@ -275,7 +306,7 @@ class TestDryRunCascadeCounts:
 
         assert ret == 1, out
         assert 'Would renamed: 0, merged: 1' in out
-        assert '  Cascade-deleted Media: 1\n' in out
+        assert '  Cascade-deleted Media: 2\n' in out
         assert '  Cascade-deleted Paragraph: 1\n' in out
         assert '  Cascade-deleted TaggedContent: 0\n' in out
 
@@ -358,6 +389,84 @@ class TestAnnotatedDuplicates:
         assert totals['merged'] == 1
         assert model.Expression.get_or_none(
             model.Expression.id == plain.id) is None
+
+    def test_an_excerpt_written_after_the_plan_stops_the_merge(
+            self, fresh_db, dedup_rules):
+        """Another writer stores an excerpt on the duplicate between the
+        plan and the merge. The merge counts again before it writes
+        anything: the row, its link and the new excerpt stay."""
+        model = fresh_db['model']
+        land, made = _land_with_variants(
+            fresh_db, ['https://a.eu/p', 'http://www.a.eu/p',
+                       'https://a.eu/s'])
+        duplicate, citing = made[1], made[2]
+        model.ExpressionLink.create(source=citing, target=duplicate)
+        tag = model.Tag.create(land=land, name='t', sorting=0,
+                               color='#000000')
+
+        def annotate_from_elsewhere(row):
+            """The sink is the one call between the plan and the merge."""
+            other = sqlite3.connect(model.DB.database)
+            try:
+                other.execute(
+                    "INSERT INTO taggedcontent (tag_id, expression_id, text,"
+                    " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
+                    (tag.id, duplicate.id))
+                other.commit()
+            finally:
+                other.close()
+
+        totals = normalize_pipeline.normalize_land(
+            land, mapping_sink=annotate_from_elsewhere)
+
+        assert [excerpt.expression_id
+                for excerpt in model.TaggedContent.select()] == [duplicate.id]
+        assert model.Expression.get_or_none(
+            model.Expression.id == duplicate.id) is not None
+        assert [(link.source_id, link.target_id)
+                for link in model.ExpressionLink.select()] == [
+            (citing.id, duplicate.id)]
+        assert (totals['merged'], totals['annotated_kept'],
+                totals['tagged_lost'], totals['skipped']) == (0, 1, 0, 0)
+
+    def test_an_excerpt_written_during_the_merge_fails_it(
+            self, fresh_db, dedup_rules, monkeypatch):
+        """Guard: the count is a read of the merge transaction itself. Once
+        it is taken, an excerpt committed by another writer makes SQLite
+        refuse the delete: the merge fails on a lock error and nothing is
+        lost."""
+        model = fresh_db['model']
+        land, made = _land_with_variants(
+            fresh_db, ['https://a.eu/p', 'http://www.a.eu/p'])
+        duplicate = made[1]
+        tag = model.Tag.create(land=land, name='t', sorting=0,
+                               color='#000000')
+        real_backfill = normalize_pipeline._backfill_if_empty
+
+        def backfill_after_another_writer(*args, **kwargs):
+            """Called after the count and before the delete."""
+            other = sqlite3.connect(model.DB.database)
+            try:
+                other.execute(
+                    "INSERT INTO taggedcontent (tag_id, expression_id, text,"
+                    " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
+                    (tag.id, duplicate.id))
+                other.commit()
+            finally:
+                other.close()
+            return real_backfill(*args, **kwargs)
+
+        monkeypatch.setattr(normalize_pipeline, '_backfill_if_empty',
+                            backfill_after_another_writer)
+
+        totals = normalize_pipeline.normalize_land(land)
+
+        assert [excerpt.expression_id
+                for excerpt in model.TaggedContent.select()] == [duplicate.id]
+        assert model.Expression.get_or_none(
+            model.Expression.id == duplicate.id) is not None
+        assert (totals['merged'], totals['skipped'],
+                totals['lock_errors']) == (0, 1, 1)
 
     def test_dry_run_announces_the_skip(self, fresh_db, dedup_rules, capsys):
         land, _, _ = _duplicates_with_children(fresh_db)

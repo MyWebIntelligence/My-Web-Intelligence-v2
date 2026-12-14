@@ -69,7 +69,9 @@ def _index_columns(table: str) -> dict:
     """Return {index name: [columns in order]} for the indexes of `table`.
 
     A partial index (created with a WHERE clause) is left out: it does not
-    serve the queries of a full index on the same columns.
+    serve the queries of a full index on the same columns. The sort order of
+    a column is not read: an index on the same columns with one of them DESC
+    carries the same sequence here.
     """
     indexes = {}
     rows = model.DB.execute_sql(f"PRAGMA index_list('{table}')").fetchall()

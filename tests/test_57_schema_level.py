@@ -22,7 +22,9 @@ import hashlib
 import importlib.util
 import os
 import re
+import shutil
 import sqlite3
+import types
 from datetime import datetime
 from pathlib import Path
 
@@ -198,11 +200,21 @@ class TestMigration017:
             migration = _load_migration(MIGRATION_017 + '.py')
             monkeypatch.setattr(m, "DB", db)
 
+            def rows():
+                return db.execute_sql(
+                    "SELECT id, expression_id, url, type, image_hash"
+                    " FROM media ORDER BY id").fetchall()
+
+            before = rows()
+
             migration.upgrade()
             capsys.readouterr()
             migration.upgrade()
             second_run = capsys.readouterr().out
 
+            # The three rows, with the values they had.
+            assert len(before) == 3
+            assert rows() == before
             cols = _columns(db, 'media')
             # Same declared types as the table the model builds.
             assert ({name: cols.get(name) for name in CONTENT_COLUMNS}
@@ -216,6 +228,27 @@ class TestMigration017:
             assert db.execute_sql("PRAGMA foreign_key_check").fetchall() == []
             assert second_run.count('already exists') == 2
             assert chr(0x2014) not in second_run  # no em dash in messages
+        finally:
+            db.close()
+
+    def test_an_alter_error_is_not_swallowed(self, fresh_db, tmp_path,
+                                             monkeypatch):
+        """Only the duplicate column is the idempotent case. Any other
+        failure of the ALTER raises: swallowed, it would let the manager
+        record 017 on a database that did not get the columns."""
+        m = fresh_db["model"]
+        db = peewee.SqliteDatabase(str(tmp_path / "old.db"),
+                                   pragmas={'foreign_keys': 1})
+        db.connect()
+        try:
+            db.execute_sql(
+                "CREATE TABLE expression (id INTEGER PRIMARY KEY, url TEXT)")
+            migration = _load_migration(MIGRATION_017 + '.py')
+            monkeypatch.setattr(m, "DB", db)
+
+            with pytest.raises(peewee.OperationalError,
+                               match="no such table"):
+                migration.upgrade()
         finally:
             db.close()
 
@@ -362,6 +395,30 @@ class TestMigration013:
             migration.upgrade()
 
             assert 'idx_expression_land_depth' in _indexes(db, 'expression')
+        finally:
+            db.close()
+
+    def test_a_neighbouring_index_is_not_a_duplicate(self, fresh_db,
+                                                     tmp_path, monkeypatch):
+        """Guard: only the same columns in the same order make a duplicate.
+        The table of a database built by an older `db setup` has the single
+        `expression_land_id` and no composite; an index on (depth, land_id)
+        serves other queries than one on (land_id, depth)."""
+        m = fresh_db["model"]
+        db = _expression_db_without_indexes(tmp_path)
+        try:
+            db.execute_sql(
+                "CREATE INDEX expression_land_id ON expression(land_id)")
+            db.execute_sql(
+                "CREATE INDEX depth_then_land ON expression(depth, land_id)")
+            migration = _load_migration(MIGRATION_013)
+            monkeypatch.setattr(m, "DB", db)
+
+            migration.upgrade()
+
+            indexes = _indexes(db, 'expression')
+            assert {name: indexes.get(name)
+                    for name in COMPOSITES_OF_013} == COMPOSITES_OF_013
         finally:
             db.close()
 
@@ -539,6 +596,24 @@ class TestSetupRecordsVersions:
 
         assert _recorded_versions(m) == before
 
+    def test_a_cancelled_setup_keeps_the_history(self, fresh_db,
+                                                 monkeypatch):
+        """A refused confirmation changes nothing. Written before it, the
+        versions would declare current a database that is behind and was
+        not rebuilt."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        pending = _lag_behind(m, '014')
+        before = _recorded_versions(m)
+        monkeypatch.setattr(controller.core, "confirm", lambda msg: False)
+
+        ret = controller.DbController.setup(core.Namespace())
+
+        assert ret == 0
+        assert _recorded_versions(m) == before
+        assert not set(pending) & before
+
     def test_migrate_after_setup_applies_nothing(self, fresh_db, capsys):
         controller = fresh_db["controller"]
         core = fresh_db["core"]
@@ -571,6 +646,53 @@ class TestSetupRecordsVersions:
             for version in _numbered_migrations()]
         assert len(_applying_lines(out)) >= 17
         assert sorted(_recorded_versions(m)) == _numbered_migrations()
+
+    def test_setup_indexes_what_the_migrations_index(self, fresh_db):
+        """`db setup` records every migration as applied, so an index that
+        only a migration creates is missing from every new database. Column
+        sequences are compared, not names: the model and the migrations
+        name some indexes differently."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+        tables = sorted(set(m.DB.get_tables()) - {'schema_migrations'})
+        after_setup = {table: set(_indexes(m.DB, table).values())
+                       for table in tables}
+        m.DB.execute_sql("DELETE FROM schema_migrations")
+
+        assert controller.DbController.migrate(core.Namespace()) == 1
+
+        missing = {}
+        for table in tables:
+            only_migrated = (set(_indexes(m.DB, table).values())
+                             - after_setup[table])
+            if only_migrated:
+                missing[table] = sorted(only_migrated)
+        assert missing == {}
+
+    def test_the_embedding_model_index_keeps_its_migration_name(self,
+                                                                fresh_db):
+        """Declared by the model under the name migration 003 gives it: a
+        database that gets it from both has it once."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        core = fresh_db["core"]
+
+        def on_model_name():
+            return sorted(
+                name for name, columns
+                in _indexes(m.DB, 'paragraph_embedding').items()
+                if columns == ('model_name',))
+
+        assert on_model_name() == ['idx_pemb_model']
+        m.DB.execute_sql("DELETE FROM schema_migrations")
+        assert controller.DbController.migrate(core.Namespace()) == 1
+        assert on_model_name() == ['idx_pemb_model']
+        # The other way round: the table of migration 003, then the model.
+        m.DB.execute_sql("DROP TABLE paragraph_embedding")
+        _load_migration('003_add_embedding_tables.py').upgrade()
+        m.DB.create_tables([m.ParagraphEmbedding])
+        assert on_model_name() == ['idx_pemb_model']
 
     @pytest.mark.parametrize('verb', ['setup', 'migrate'])
     def test_a_missing_manager_fails_the_command(self, fresh_db, monkeypatch,
@@ -629,6 +751,20 @@ def _list(env, name=None):
     if name:
         args['name'] = name
     return env["cli"].command_run(args)
+
+
+class _BrokenConnection:
+    """Stand-in for the connection that reads the level: it opens, fails on
+    its first statement and remembers whether it was closed."""
+
+    def __init__(self):
+        self.closed = False
+
+    def execute(self, sql, *args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def close(self):
+        self.closed = True
 
 
 class TestLevelCheck:
@@ -721,6 +857,27 @@ class TestLevelCheck:
         assert "999_from_later" in warnings[0]
         assert "ahead" in out.replace(warnings[0], "")
 
+    def test_an_unknown_version_does_not_hide_a_pending_one(self, fresh_db,
+                                                            capsys):
+        """Ahead by one version and behind by another: the pending
+        migration decides, and the command does not run."""
+        m = fresh_db["model"]
+        _land(fresh_db, "both")
+        pending = _lag_behind(m, '016')
+        m.DB.execute_sql(
+            "INSERT INTO schema_migrations (version, applied_at)"
+            " VALUES ('999_from_later', 'by the test')")
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "both")
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        lines = out.splitlines()
+        assert len(lines) == 1, out
+        assert "1 migration(s) pending, first %s" % pending[0] in lines[0]
+        assert "db migrate" in lines[0]
+
     def test_a_level_that_cannot_be_read_is_refused(self, fresh_db,
                                                     monkeypatch, capsys):
         """Without `migrations/migrate.py` the level is unknown: the command
@@ -736,6 +893,52 @@ class TestLevelCheck:
         assert ret == 0, out
         assert out.splitlines() == [
             "[schema] Error: unable to locate migration manager module"]
+
+    def test_a_read_error_is_one_line_and_a_refusal(self, fresh_db,
+                                                    monkeypatch, capsys):
+        """An error of the read is neither a traceback nor a reason to run
+        the command, and the connection that met it is closed."""
+        m = fresh_db["model"]
+        controller = fresh_db["controller"]
+        _land(fresh_db, "unreadable")
+        opened = []
+
+        def connect(*args, **kwargs):
+            opened.append(_BrokenConnection())
+            return opened[-1]
+
+        monkeypatch.setattr(
+            controller._migration_module(), "sqlite3",
+            types.SimpleNamespace(connect=connect, Error=sqlite3.Error))
+        capsys.readouterr()
+
+        ret = _list(fresh_db, "unreadable")
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert out.splitlines() == [
+            "[schema] %s: cannot read the schema level (disk I/O error)"
+            % m.DB.database]
+        assert [connection.closed for connection in opened] == [True]
+
+    def test_a_file_that_is_not_a_database_is_refused_in_one_line(
+            self, rebound, tmp_path, capsys):
+        """The same refusal, with an error that SQLite raises by itself."""
+        cli = rebound["cli"]
+        text = tmp_path / "notes.db"
+        text.write_text("this is not a database\n" * 20, encoding="utf-8")
+        before = text.read_bytes()
+        cli._switch_database(str(text))
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert out.splitlines() == [
+            "[schema] %s: cannot read the schema level"
+            " (file is not a database)" % text]
+        assert text.read_bytes() == before
 
     def test_a_current_database_prints_nothing_more(self, fresh_db, capsys):
         """Guard, green before and after: the check is silent on a database
@@ -801,7 +1004,217 @@ class TestRefusalLeavesTheFileAlone:
     """Opening the engine connection is a write: it creates an absent file,
     gives an empty one its first page and turns a rollback-journal database
     into a WAL one, for good. The level is therefore read before that
-    connection opens, through a read-only one."""
+    connection opens, through a read-only one.
+
+    A read-only connection still leaves a -shm and a -wal file next to a
+    WAL database, and fails where it cannot create them. A database whose
+    -wal file holds no frame is read as immutable, which creates nothing;
+    frames that wait in a -wal file are read, and left where they are."""
+
+    def test_a_cleanly_closed_wal_database_gets_no_side_file(self, rebound,
+                                                             capsys):
+        m = rebound["model"]
+        path = m.DB.database
+        m.DB.close()
+        other = sqlite3.connect(path)
+        try:
+            other.execute("DELETE FROM schema_migrations"
+                          " WHERE substr(version, 1, 3) > '014'")
+            other.commit()
+        finally:
+            other.close()
+        before = _file_state(path)
+        folder = sorted(os.listdir(os.path.dirname(path)))
+        assert before[2] == 'wal'
+        assert not os.path.exists(path + '-wal')
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        # Neither -wal nor -shm next to it.
+        assert sorted(os.listdir(os.path.dirname(path))) == folder
+        assert _file_state(path) == before
+        assert m.DB.is_closed()
+        assert ret == 0, out
+        assert "3 migration(s) pending" in out
+
+    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                        reason="root writes in a folder it may not write")
+    @pytest.mark.parametrize("empty_wal", [False, True],
+                             ids=["no-wal", "empty-wal"])
+    def test_a_wal_database_is_read_where_nothing_may_be_created(
+            self, rebound, tmp_path, capsys, empty_wal):
+        """In a writable folder a connection that may write, or a plain
+        read-only one, deletes the -shm and -wal files it created when it
+        closes: the folder looks untouched. Where nothing may be created,
+        such as a mount that refuses the shared memory of SQLite, only the
+        immutable read gets the level."""
+        m = rebound["model"]
+        source = m.DB.database
+        _lag_behind(m, '016')
+        m.DB.close()
+        folder = tmp_path / "read-only"
+        folder.mkdir()
+        copy = folder / "mwi.db"
+        shutil.copy2(source, str(copy))
+        if empty_wal:
+            Path(str(copy) + '-wal').write_bytes(b"")
+        before = _file_state(copy)
+        assert before[2] == 'wal'
+        listing = sorted(os.listdir(str(folder)))
+        m.DB.init(str(copy), pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+        folder.chmod(0o500)
+        try:
+            ret = _list(rebound)
+        finally:
+            folder.chmod(0o700)
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert "1 migration(s) pending, first %s" % MIGRATION_017 in out
+        assert sorted(os.listdir(str(folder))) == listing
+        assert _file_state(copy) == before
+
+    def test_a_hot_journal_is_named_and_left_alone(self, rebound, tmp_path,
+                                                   capsys):
+        """A rollback-journal database copied while its writer was in the
+        middle of a transaction, as a crash leaves it. The read-only read
+        refuses to roll the journal back, and the refusal says what to do;
+        an immutable read would have ignored the journal."""
+        m = rebound["model"]
+        m.DB.close()
+        folder = tmp_path / "crashed"
+        folder.mkdir()
+        source = str(tmp_path / "writer.db")
+        writer = sqlite3.connect(source, isolation_level=None)
+        try:
+            writer.execute("PRAGMA journal_mode=delete")
+            # A small cache makes the transaction write pages to the main
+            # file before it commits, which turns its journal hot.
+            writer.execute("PRAGMA cache_size=5")
+            writer.execute("CREATE TABLE land (id INTEGER PRIMARY KEY, b BLOB)")
+            writer.execute("CREATE TABLE schema_migrations (version TEXT)")
+            writer.executemany("INSERT INTO land (b) VALUES (randomblob(3000))",
+                               [()] * 200)
+            writer.execute("BEGIN")
+            writer.execute("UPDATE land SET b = randomblob(3000)")
+            copy = str(folder / "mwi.db")
+            shutil.copy2(source, copy)
+            shutil.copy2(source + '-journal', copy + '-journal')
+            writer.execute("ROLLBACK")
+        finally:
+            writer.close()
+        before = _file_state(copy)
+        journal = Path(copy + '-journal').read_bytes()
+        assert before[2] == 'delete' and journal
+        m.DB.init(copy, pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert "an interrupted transaction left %s-journal" % copy in out
+        assert "sqlite3" in out
+        assert _file_state(copy) == before
+        assert Path(copy + '-journal').read_bytes() == journal
+        assert sorted(os.listdir(str(folder))) == ["mwi.db", "mwi.db-journal"]
+
+    def test_frames_waiting_in_the_wal_are_read_and_left_there(
+            self, rebound, tmp_path, capsys):
+        """The copy of a database taken while its writer is open: the commit
+        that puts the history behind lives in the -wal file only. An
+        immutable read would miss it; a connection allowed to write would
+        move it into the main file when it closes."""
+        m = rebound["model"]
+        source = m.DB.database
+        m.DB.close()
+        folder = tmp_path / "copied"
+        folder.mkdir()
+        copy = str(folder / "mwi.db")
+        writer = sqlite3.connect(source)
+        try:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute("DELETE FROM schema_migrations"
+                           " WHERE substr(version, 1, 3) > '014'")
+            writer.commit()
+            shutil.copy2(source, copy)
+            shutil.copy2(source + '-wal', copy + '-wal')
+        finally:
+            writer.close()
+        before = _file_state(copy)
+        frames = Path(copy + '-wal').read_bytes()
+        assert frames
+        m.DB.init(copy, pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert _file_state(copy) == before
+        assert Path(copy + '-wal').read_bytes() == frames
+        assert m.DB.is_closed()
+        assert ret == 0, out
+        assert "3 migration(s) pending" in out
+
+    def test_an_empty_file_is_not_opened_whatever_lies_next_to_it(
+            self, rebound, tmp_path, capsys):
+        """The empty file comes first: read next to a -wal file that holds
+        frames, it would have SQLite delete that file."""
+        m = rebound["model"]
+        source = m.DB.database
+        m.DB.close()
+        folder = tmp_path / "alone"
+        folder.mkdir()
+        empty = folder / "empty.db"
+        empty.write_bytes(b"")
+        writer = sqlite3.connect(source)
+        try:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute("DELETE FROM schema_migrations")
+            writer.commit()
+            shutil.copy2(source + '-wal', str(empty) + '-wal')
+        finally:
+            writer.close()
+        frames = Path(str(empty) + '-wal').read_bytes()
+        assert frames
+        m.DB.init(str(empty), pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert sorted(os.listdir(str(folder))) == ["empty.db", "empty.db-wal"]
+        assert empty.stat().st_size == 0
+        assert Path(str(empty) + '-wal').read_bytes() == frames
+        assert ret == 0, out
+        assert "db setup" in out
+
+    def test_a_path_with_a_space_and_a_hash_is_read(self, rebound, tmp_path,
+                                                    capsys):
+        """The path goes into a URI. Left as it is, `#` would end it, `?`
+        would open its options and `%41` would read as `A`: the level of
+        another path would be looked for."""
+        m = rebound["model"]
+        source = m.DB.database
+        _lag_behind(m, '016')
+        m.DB.close()
+        folder = tmp_path / "Mon Drive #1" / "100%41?"
+        folder.mkdir(parents=True)
+        odd = folder / "mwi.db"
+        shutil.copy2(source, str(odd))
+        m.DB.init(str(odd), pragmas=m.SQLITE_PRAGMAS)
+        capsys.readouterr()
+
+        ret = _list(rebound)
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert "1 migration(s) pending, first %s" % MIGRATION_017 in out
+        assert str(odd) in out
+        assert sorted(os.listdir(str(folder))) == ["mwi.db"]
 
     def test_a_rollback_journal_database_is_not_turned_into_wal(
             self, rebound, capsys):
@@ -1035,6 +1448,34 @@ class TestCascadeGuard:
         assert ret == 1, out
         assert 'media.expression_id' in out.splitlines()[0]
         assert simulated in out
+        assert m.Expression.select().count() == 3
+
+    @pytest.mark.parametrize('arguments', [
+        pytest.param({'maxrel': 1}, id="maxrel"),
+        pytest.param({'maxrel': None, 'prune_orphans': True},
+                     id="prune_orphans"),
+    ])
+    def test_delete_refuses_before_it_asks_for_confirmation(
+            self, fresh_db, monkeypatch, capsys, arguments):
+        """Nobody is asked to confirm a delete that will not run."""
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        controller = fresh_db["controller"]
+        _land_with_children(fresh_db, 'media')
+        _rebuild_without_keys(m, 'media')
+
+        def confirm(message):
+            raise AssertionError("confirmation asked: %s" % message)
+
+        monkeypatch.setattr(controller.core, "confirm", confirm)
+        capsys.readouterr()
+
+        ret = controller.LandController.delete(
+            core.Namespace(name="L", **arguments))
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert 'media.expression_id' in out
         assert m.Expression.select().count() == 3
 
     def test_deleting_a_whole_land_is_not_guarded(self, fresh_db, capsys):

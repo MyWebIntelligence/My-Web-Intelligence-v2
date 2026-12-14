@@ -5,6 +5,7 @@ import asyncio
 from typing import Any, Dict, List
 import csv
 import os
+import sqlite3
 import sys
 
 from peewee import JOIN, fn
@@ -261,19 +262,32 @@ class DbController:
         command that is refused leaves the file as it found it.
 
         Returns:
-            bool: False, after one printed line, when a migration is pending
-                or when the migration module cannot be located. The line
-                names `db setup` if the land table is missing, `db migrate`
-                otherwise. True in every other case; a recorded version that
-                this code does not know prints a warning and lets the
-                command run.
+            bool: False, after one printed line, when a migration is pending,
+                when the migration module cannot be located or when SQLite
+                cannot read the file. The line names `db setup` if the land
+                table is missing, `db migrate` otherwise. True in every
+                other case; a recorded version that this code does not know
+                prints a warning and lets the command run.
         """
         migrate_module = _migration_module()
         if migrate_module is None:
             print("[schema] Error: unable to locate migration manager module")
             return False
-        pending, unknown, tables = migrate_module.schema_status()
         path = model.DB.database
+        try:
+            pending, unknown, tables = migrate_module.schema_status()
+        except sqlite3.Error as exc:
+            journal = path + '-journal'
+            if os.path.exists(journal) and os.path.getsize(journal) > 0:
+                # A hot journal: the read-only read refuses to roll it back.
+                print('[schema] %s: an interrupted transaction left %s behind.'
+                      ' Back up both files, then open the database once with'
+                      ' the sqlite3 shell (sqlite3 "%s" "PRAGMA quick_check"),'
+                      ' which rolls it back.' % (path, journal, path))
+            else:
+                print('[schema] %s: cannot read the schema level (%s)'
+                      % (path, exc))
+            return False
         if pending:
             if 'land' not in tables:
                 print('[schema] %s has no MyWI schema (table "land" is '

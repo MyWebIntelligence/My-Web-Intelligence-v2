@@ -1272,7 +1272,11 @@ group (every variant converging on the same target belongs to one group):
   `Merges skipped (annotated duplicate): N`, in `--dry-run` as in a real
   run, and `--verbose` names each kept row (`KEEP <url>`). The land keeps
   that page twice and each later run counts it again; no option forces the
-  merge.
+  merge. Such a duplicate leaves the plan before `--limit` applies: the
+  scan line counts the merges that can run and, apart, the annotated
+  duplicates kept, and the limit is spent on the former only. The snippets
+  are counted again when each merge starts: a duplicate that another
+  process annotated since the scan is kept too.
 - **What the cascade destroys, and what brings it back.** `Media` comes back
   with `land consolidate` (and `land medianalyse` for the measurements);
   `Paragraph` / embeddings / similarities come back with `embedding generate`
@@ -1540,7 +1544,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. Wait for the other writer to finish, then run the command again.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error, it is stored without its readable text, and the next `land crawl` skips it as already fetched. `land crawl --name=LAND --http=200` gives the page its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is a lesser case: the page keeps its text and misses those media.
 
 ## Best Practices — Performance
 
@@ -1722,7 +1726,7 @@ Every other command checks that level before it opens the database (`db setup`, 
 [schema] /path/to/mwi.db is behind this code: 3 migration(s) pending, first 015_paragraph_occurrences. Back up the file, then run "db migrate" on it.
 ```
 
-A file with no `land` table (an empty file, a database that `db setup` never built) is told to run `db setup` instead. A refused command leaves the file as it was: it is not created, and a rollback-journal database is not switched to WAL. There is no override: to read a database you keep at an older level, use the revision that produced it. A database migrated by a newer revision prints a warning and runs.
+A file with no `land` table (an empty file, a database that `db setup` never built) is told to run `db setup` instead. A refused command leaves the file as it was: it is not created, a rollback-journal database is not switched to WAL, and no `-wal` or `-shm` file appears next to a WAL database that was closed cleanly. A file that SQLite cannot read is refused the same way, on the line `[schema] <path>: cannot read the schema level (<error>)`. A rollback-journal database left with its `-journal` file by an interrupted transaction is refused on a line that says so: back up both files, then open the database once with the `sqlite3` shell, which rolls the transaction back. Without `migrations/migrate.py`, every command subject to the check prints `[schema] Error: unable to locate migration manager module` and exits `1`. There is no override: to read a database you keep at an older level, use the revision that produced it. A database migrated by a newer revision prints a warning and runs.
 
 For safety, back up the file before migrating:
 

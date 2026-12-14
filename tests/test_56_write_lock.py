@@ -160,6 +160,8 @@ class TestBusyTimeout:
             "%s ms by default" % effective)
         assert effective == model.SQLITE_PRAGMAS["busy_timeout"]
         assert effective > 0
+        # The delay that both READMEs and the changelog announce.
+        assert effective == 5000
 
     def test_switch_database_applies_it(self, fresh_db, tmp_path, monkeypatch):
         """--db reopens the file under the same set. Read back with a value
@@ -264,6 +266,8 @@ class TestLockErrors:
         out = capsys.readouterr().out
         assert "0 expressions processed (1 errors)" in out
         assert "Lock errors (database is locked): 1" in out
+        assert (out.index("0 expressions processed (1 errors)")
+                < out.index("Lock errors (database is locked): 1"))
         assert ret == 0
         assert m.Expression.get_by_id(expr.id).fetched_at is None
 
@@ -280,6 +284,8 @@ class TestLockErrors:
         out = capsys.readouterr().out
         assert "0 expressions consolidated (1 errors, minrel=0)" in out
         assert "Lock errors (database is locked): 1" in out
+        assert (out.index("0 expressions consolidated (1 errors, minrel=0)")
+                < out.index("Lock errors (database is locked): 1"))
         assert ret == 0
 
     def test_normalize_reports_and_fails(self, short_timeout_db, dedup_rules,
@@ -299,8 +305,70 @@ class TestLockErrors:
         assert "renamed: 0, merged: 0" in out
         assert "Skipped (errors / disappeared): 1" in out
         assert "Lock errors (database is locked): 1" in out
+        # After the last line of the summary, not only after its first.
+        assert (out.index("Skipped (errors / disappeared): 1")
+                < out.index("Lock errors (database is locked): 1"))
         assert ret == 0
         assert m.Expression.get_by_id(expr.id).url == "http://www.a.eu/solo"
+
+    def test_normalize_merge_reports_and_fails(self, short_timeout_db,
+                                               dedup_rules, capsys):
+        """The destructive half of the command: a merge lost to the lock is
+        neither done nor announced as done, and the duplicate is still
+        there."""
+        m, core = short_timeout_db["model"], short_timeout_db["core"]
+        controller = short_timeout_db["controller"]
+        land = m.Land.create(name="lock_merge", description="t", lang="fr")
+        domain = m.Domain.create(name="a.eu")
+        _canonical, duplicate = [
+            m.Expression.create(land=land, domain=domain, url=url, depth=0)
+            for url in ("https://a.eu/p", "http://www.a.eu/p")]
+
+        with _write_lock(m.DB.database):
+            ret = controller.LandController.normalize(
+                core.Namespace(name="lock_merge"))
+
+        out = capsys.readouterr().out
+        assert "renamed: 0, merged: 0" in out
+        assert "Skipped (errors / disappeared): 1" in out
+        assert "Lock errors (database is locked): 1" in out
+        assert ret == 0
+        assert m.Expression.get_or_none(
+            m.Expression.id == duplicate.id) is not None
+
+    def test_normalize_counts_every_lock_failure(self, short_timeout_db,
+                                                 dedup_rules, capsys):
+        """N is a number of lock failures, not 0 or 1. A merge whose edge
+        collides with an edge of the canonical row meets the lock twice: the
+        absorption of the edge metadata swallows the first failure, the
+        merge stops on the second."""
+        m, core = short_timeout_db["model"], short_timeout_db["core"]
+        controller = short_timeout_db["controller"]
+        land = m.Land.create(name="lock_twice", description="t", lang="fr")
+        domain = m.Domain.create(name="a.eu")
+        canonical, duplicate, citing = [
+            m.Expression.create(land=land, domain=domain, url=url, depth=0)
+            for url in ("https://a.eu/p", "http://www.a.eu/p",
+                        "https://a.eu/s")]
+        m.ExpressionLink.create(source=citing, target=canonical)
+        m.ExpressionLink.create(source=citing, target=duplicate,
+                                context="le contexte du doublon")
+
+        with _write_lock(m.DB.database):
+            ret = controller.LandController.normalize(
+                core.Namespace(name="lock_twice"))
+
+        out = capsys.readouterr().out
+        assert "link metadata absorption skipped: database is locked" in out
+        assert "renamed: 0, merged: 0" in out
+        assert "Skipped (errors / disappeared): 1" in out
+        assert "Lock errors (database is locked): 2" in out
+        assert (out.index("Skipped (errors / disappeared): 1")
+                < out.index("Lock errors (database is locked): 2"))
+        assert ret == 0
+        assert sorted((link.source_id, link.target_id)
+                      for link in m.ExpressionLink.select()) == sorted(
+            [(citing.id, canonical.id), (citing.id, duplicate.id)])
 
     def test_main_exits_one_with_a_lock_line(self, short_timeout_db,
                                              monkeypatch, capsys):
@@ -341,6 +409,33 @@ class TestLockErrors:
 
         out = capsys.readouterr().out
         assert "0 expressions processed (1 errors)" in out
+        assert "Lock errors" not in out
+        assert ret == 1
+
+    def test_a_normalize_failure_is_not_a_lock_error(self, fresh_db,
+                                                     dedup_rules,
+                                                     monkeypatch, capsys):
+        """The same guard for `land normalize`: a rename that fails for
+        another reason is skipped, whatever its wording, and the command
+        keeps its success code."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        controller = fresh_db["controller"]
+        land = m.Land.create(name="plain_failure", description="t", lang="fr")
+        domain = m.Domain.create(name="a.eu")
+        m.Expression.create(land=land, domain=domain, depth=0,
+                            url="http://www.a.eu/solo")
+
+        def failing_rename(expr, new_url, reset_status):
+            raise RuntimeError("rename refused: row locked by a rule")
+
+        monkeypatch.setattr(normalize_pipeline, "_rename_one", failing_rename)
+
+        ret = controller.LandController.normalize(
+            core.Namespace(name="plain_failure"))
+
+        out = capsys.readouterr().out
+        assert "renamed: 0, merged: 0" in out
+        assert "Skipped (errors / disappeared): 1" in out
         assert "Lock errors" not in out
         assert ret == 1
 
@@ -407,19 +502,30 @@ class TestSwallowedLockErrors:
         assert "Lock errors (database is locked): 1" in out
         assert ret == 0
 
+    @pytest.mark.parametrize('direction', ['incoming', 'outgoing'])
     def test_a_lock_swallowed_by_link_absorption_is_reported(
-            self, short_timeout_db, dedup_rules, monkeypatch, capsys):
+            self, short_timeout_db, dedup_rules, monkeypatch, capsys,
+            direction):
+        """A merge absorbs a colliding edge at two places: the edges that
+        point at the duplicate, then the edges that leave it."""
         m, core = short_timeout_db["model"], short_timeout_db["core"]
         controller = short_timeout_db["controller"]
         land = m.Land.create(name="lock_absorb", description="t", lang="fr")
         domain = m.Domain.create(name="a.eu")
-        canonical, duplicate, citing = [
+        canonical, duplicate, other = [
             m.Expression.create(land=land, domain=domain, url=url, depth=0)
             for url in ("https://a.eu/p", "http://www.a.eu/p",
                         "https://a.eu/s")]
-        m.ExpressionLink.create(source=citing, target=canonical)
-        m.ExpressionLink.create(source=citing, target=duplicate,
-                                context="le contexte du doublon")
+        if direction == 'incoming':
+            m.ExpressionLink.create(source=other, target=canonical)
+            m.ExpressionLink.create(source=other, target=duplicate,
+                                    context="le contexte du doublon")
+            surviving = (other.id, canonical.id)
+        else:
+            m.ExpressionLink.create(source=canonical, target=other)
+            m.ExpressionLink.create(source=duplicate, target=other,
+                                    context="le contexte du doublon")
+            surviving = (canonical.id, other.id)
         real_absorb = normalize_pipeline._absorb_link
 
         def absorb_under_lock(*args, **kwargs):
@@ -439,3 +545,5 @@ class TestSwallowedLockErrors:
         assert ret == 0
         assert m.Expression.get_or_none(
             m.Expression.id == duplicate.id) is None
+        assert [(link.source_id, link.target_id)
+                for link in m.ExpressionLink.select()] == [surviving]

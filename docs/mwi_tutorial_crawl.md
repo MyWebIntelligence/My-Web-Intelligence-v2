@@ -535,7 +535,7 @@ Done. renamed: 10901, merged: 9123
 Pour chaque doublon, MWI :
 
 1. **renomme** l'URL si le canonique n'existe pas encore (UPDATE en place + `original_url` rempli) ;
-2. **fusionne** quand le canonique existe déjà : remappe TOUS les liens entrants/sortants vers la version canonique, supprime les self-loops et les arêtes en double, puis supprime l'Expression doublon (ses `Media`/`Paragraph`/`TaggedContent` partent en CASCADE — ils venaient de la version Wayback polluée, pas de perte d'information utile).
+2. **fusionne** quand le canonique existe déjà : remappe TOUS les liens entrants/sortants vers la version canonique, supprime les self-loops et les arêtes en double, puis supprime l'Expression doublon (ses `Media` et `Paragraph` partent en CASCADE — ils venaient de la version Wayback polluée, pas de perte d'information utile). Un doublon qui porte des extraits tagués (`TaggedContent`) n'est pas fusionné : il reste tel quel et le bilan le compte à part.
 
 Les chaînes Wayback-de-Wayback (`/web/2024/web/2023/page`) sont résolues transitivement en une seule passe.
 

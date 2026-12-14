@@ -696,6 +696,13 @@ class ParagraphEmbedding(BaseModel):
         table_name = 'paragraph_embedding'
 
 
+# The one index that only a migration created (003). Declared here under the
+# name the migration gives it: a database built by `db setup` and one brought
+# to its level by `db migrate` carry the same index, and neither has it twice.
+ParagraphEmbedding.add_index(ParagraphEmbedding.model_name,
+                             name='idx_pemb_model')
+
+
 class ParagraphSimilarity(BaseModel):
     """Similarity relationship between two paragraphs.
 
