@@ -5,6 +5,30 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Changed — link-coding judges are no longer asked for a `review` flag
+
+- **What.** The P-LOC and P-CIT prompts asked each judge to return `review`
+  (true below 0.90 confidence, or on two codes). Nothing read it: the panel's
+  contested axes are computed from the majorities. The instruction and the
+  field are gone; `confidence` stays.
+- **Consequence.** The text of both judge prompts changed, so a coding run made
+  after this release uses a new protocol version. Compare it with an earlier
+  campaign only after re-coding a common sample with both versions.
+
+### Added — token usage in the link-coding manifest
+
+- `llm_openrouter.ask_openrouter_chat` adds the `usage` counts of every
+  OpenRouter response (prompt and completion tokens) to a per-process total,
+  written under the `usage` key of the `code_links` manifest: the measured
+  basis for costing a run.
+
+### Changed — a retired model is no longer offered by the installers
+
+- The interactive model menu of `scripts/install-api.py` and
+  `scripts/install-docker-compose.py`, the `openrouter_model_examples` lists
+  and the README examples no longer offer a model slug its provider has
+  retired.
+
 ## [2.0.0] - 2026-11-25
 
 ### BREAKING — read this first if an automation suddenly stops working
