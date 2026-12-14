@@ -1396,6 +1396,7 @@ worth copying here.
 | `test_56` | Write lock: declared busy timeout, lock errors counted apart |
 | `test_57` | Schema level: declared table names, migrations 001, 013 and 017, history written by `db setup`, level check before a command, cascade guard |
 | `test_58` | Scoped saves: a command writes the columns it changes, an edit made meanwhile by another connection survives |
+| `test_59` | Output contract: progress markers, export count and result lines that MyWebAPI reads, summary lines |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 

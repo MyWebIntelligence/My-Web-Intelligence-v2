@@ -1421,6 +1421,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_56` | Verrou d'écriture : délai déclaré, erreurs de verrou comptées à part |
 | `test_57` | Niveau de schéma : noms de tables déclarés, migrations 001, 013 et 017, historique inscrit par `db setup`, contrôle du niveau avant une commande, garde des cascades |
 | `test_58` | Écritures restreintes : une commande n'écrit que les colonnes qu'elle modifie, une modification faite entre-temps par une autre connexion est conservée |
+| `test_59` | Contrat de sortie : marqueurs de progression, compte d'export et lignes de résultat que lit MyWebAPI, lignes de résumé |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

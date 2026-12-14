@@ -1,0 +1,444 @@
+"""The lines of standard output that MyWebAPI reads, pinned on the engine side.
+
+MyWebAPI (the HTTP service that runs `mywi.py` in a subprocess) parses the
+engine's stdout with regular expressions: progress markers while a job runs,
+the record count of an export, and the result lines of eight verbs once the
+job is over. Nothing in this repository held those lines: a reworded message
+left every test green here while the service silently lost its progress bar
+or its result. Each test below makes the REAL function print its line (the
+network, the crawl worker, the SEO Rank call and the media analyzer are
+replaced) and applies to it the expression the service uses, or looks in it
+for the fixed line the service looks for.
+
+The expressions are copied verbatim from MyWebAPI v1.2.0. Change one here only
+together with the service, and the other way round.
+
+| Expression                      | MyWebAPI v1.2.0 source           |
+|---------------------------------|----------------------------------|
+| PROGRESS_MARKERS['crawl']       | app/progress.py:47               |
+| PROGRESS_MARKERS['consolidate'] | app/progress.py:49               |
+| PROGRESS_MARKERS['seorank']     | app/progress.py:52               |
+| PROGRESS_MARKERS['fix-archive'] | app/progress.py:59               |
+| RECORDS_RE                      | app/artifacts.py:41              |
+| RESULT_PATTERNS[kind]           | app/result_parser.py:14-136      |
+| RESULT_LITERALS[kind]           | app/result_parser.py:96, :117    |
+
+RESULT_PATTERNS holds one entry per parser of `_PARSERS`
+(app/result_parser.py:139-148). Two of these parsers, when their expression
+finds nothing, look with `in` for a fixed line: RESULT_LITERALS holds both.
+
+The summary lines of `land crawl`, `land readable` and `land consolidate`
+(`N expressions processed (M errors)`, `N expressions consolidated (M errors,
+minrel=m)`) are read by no parser of the service: `SUMMARY_*` below are the
+engine's own forms, pinned so that a change to them is a decision.
+"""
+import re
+from datetime import datetime
+
+import pytest
+
+# --- copied from MyWebAPI v1.2.0, app/progress.py (group 1 is the current
+# unit; the crawl marker's group 2 is the depth, not a total) ---------------
+PROGRESS_MARKERS = {
+    'crawl': re.compile(r"\bBatch (\d+) for depth (\d+)"),
+    'consolidate': re.compile(r"\bConsolidation batch (\d+)"),
+    'seorank': re.compile(r"\[seorank\]\s*Progress:\s*(\d+)/(\d+)\s*\(([\d.]+)%\)"),
+    'fix-archive': re.compile(r"\bProgress:\s*(\d+)/(\d+)\s+expressions processed"),
+}
+
+# --- copied from MyWebAPI v1.2.0, app/artifacts.py:41 ----------------------
+RECORDS_RE = re.compile(r"Successfully exported\s+(\d+)\s+records", re.IGNORECASE)
+
+# --- copied from MyWebAPI v1.2.0, app/result_parser.py. `_grab(text, label)`
+# searches rf"{label}:\s*(\d+)"; its labels are written out here. -----------
+RESULT_PATTERNS = {
+    'fix-archive-domains': (
+        r"Total expressions:\s*(\d+)",
+        r"Updated:\s*(\d+)",
+        r"Errors:\s*(\d+)",
+    ),
+    'seorank': (
+        r"\[seorank\]\s*Total processed:\s*(\d+)",
+        r"\[seorank\]\s*Successful:\s*(\d+)",
+        r"\[seorank\]\s*Failed:\s*(\d+)",
+    ),
+    'medianalyse': (
+        r"Analyse termin[ée]+e?\s*:\s*(\d+)\s+m[ée]dias trait[ée]+s?",
+    ),
+    'normalize': (
+        r"renamed:\s*(\d+)",
+        r"merged:\s*(\d+)",
+    ),
+    'media-stats': (
+        r"Total:\s*(\d+)\s*[—-]\s*analyzed:\s*(\d+)\s*[—-]\s*errors:\s*(\d+)",
+        r"Exact duplicates \(SHA-256\):\s*(\d+) group\(s\),\s*(\d+) media",
+        r"Near-duplicates \(dHash\):\s*(\d+) group\(s\),\s*(\d+) media",
+        r"Near search \(distance <= (\d+)\):\s*(\d+) pair\(s\),\s*(\d+) media compared",
+    ),
+    'media-preview-deletion': (
+        r"\[preview_deletion\]\s*(\d+) media would be deleted\s*\((\d+) not yet analyzed",
+    ),
+    'media-reanalyze': (
+        r"\[reanalyze\]\s*(\d+) media re-analyzed",
+        r"\[reanalyze\]\s*(\d+) non-conforming media deleted",
+    ),
+    'relemm': (
+        r"Re-lemmatizing (\d+) term\(s\) for language\(s\):\s*(.+)",
+        r"Purged (\d+) orphan word\(s\)",
+    ),
+}
+
+# --- copied from MyWebAPI v1.2.0, app/result_parser.py:96 and :117 ---------
+RESULT_LITERALS = {
+    'media-preview-deletion': "[preview_deletion] No criteria given",
+    'media-reanalyze': "[reanalyze] No non-conforming media to delete",
+}
+
+# --- the engine's own summary lines (read by no parser of the service) -----
+SUMMARY_PROCESSED = re.compile(r"^(\d+) expressions processed \((\d+) errors\)$",
+                               re.MULTILINE)
+SUMMARY_CONSOLIDATED = re.compile(
+    r"^(\d+) expressions consolidated \((\d+) errors, minrel=(\d+)\)$", re.MULTILINE)
+
+
+def _land(env, name, lang="fr"):
+    env["controller"].LandController.create(
+        env["core"].Namespace(name=name, desc="contract", lang=[lang]))
+    return env["model"].Land.get(env["model"].Land.name == name)
+
+
+def _page(model, land, url, **fields):
+    domain, _ = model.Domain.get_or_create(name=url.split('/')[2])
+    return model.Expression.create(land=land, domain=domain, url=url, **fields)
+
+
+def _fake_analyzer(monkeypatch, sizes=None):
+    """Replace the media analyzer: no download, the given sizes per URL."""
+    import mwi.media_analyzer as media_analyzer_module
+
+    class FakeAnalyzer:
+        def __init__(self, session, config):
+            pass
+
+        async def analyze_image(self, url):
+            if sizes is None:
+                return {}
+            width, height = sizes[str(url)]
+            return {"width": width, "height": height}
+
+    monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", FakeAnalyzer)
+
+
+def _seorank_ready(env, monkeypatch, answers):
+    """A key, no delay, and a SEO Rank call that answers from `answers`."""
+    controller, core = env["controller"], env["core"]
+    monkeypatch.setattr(controller.settings, "seorank_api_key", "k", raising=False)
+    monkeypatch.setattr(core.settings, "seorank_request_delay", 0, raising=False)
+    monkeypatch.setattr(core, "fetch_seorank_for_url",
+                        lambda url, api_key: answers[url])
+
+
+def _archived(model, land, count, unwrappable=0):
+    """`count` pages filed under web.archive.org, `unwrappable` of them with
+    no original URL to extract."""
+    domain = model.Domain.create(name="web.archive.org")
+    for i in range(count):
+        model.Expression.create(
+            land=land, domain=domain,
+            url="https://web.archive.org/web/20200101000000/https://site%d.example/a" % i)
+    for i in range(unwrappable):
+        model.Expression.create(land=land, domain=domain,
+                                url="https://web.archive.org/web/%d/" % i)
+
+
+class TestProgressMarkers:
+    """The four markers the service turns into a progress value."""
+
+    def test_crawl_batch_marker(self, fresh_db, monkeypatch, capsys):
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_crawl")
+        _page(m, land, "https://a.example/0", depth=0)
+        _page(m, land, "https://a.example/1", depth=1)
+
+        async def worker(expr, dictionary, session, **kwargs):
+            return 1
+
+        monkeypatch.setattr(core, "crawl_expression_with_media_analysis", worker)
+
+        controller.LandController.crawl(
+            core.Namespace(name="contract_crawl", limit=0, http=None, depth=None))
+
+        found = PROGRESS_MARKERS['crawl'].findall(capsys.readouterr().out)
+        assert found == [("1", "0"), ("1", "1")]
+
+    def test_consolidate_batch_marker(self, fresh_db, capsys):
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_consolidate")
+        _page(m, land, "https://a.example/page", depth=0, relevance=1,
+              readable="A paragraph without any link.", readable_at=datetime.now())
+
+        controller.LandController.consolidate(
+            core.Namespace(name="contract_consolidate", limit=0, depth=None, minrel=0))
+
+        found = PROGRESS_MARKERS['consolidate'].findall(capsys.readouterr().out)
+        assert found == ["1"]
+
+    def test_seorank_progress_marker(self, fresh_db, monkeypatch, capsys):
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_seorank")
+        urls = ["https://a.example/%d" % i for i in range(3)]
+        for url in urls:
+            _page(m, land, url, http_status="200", relevance=1)
+        _seorank_ready(fresh_db, monkeypatch, {url: {"sr_rank": 1} for url in urls})
+
+        controller.LandController.seorank(core.Namespace(
+            name="contract_seorank", limit=None, depth=None, http=None,
+            minrel=None, force=False))
+
+        found = PROGRESS_MARKERS['seorank'].findall(capsys.readouterr().out)
+        assert found == [("3", "3", "100.0")]
+
+    def test_fix_archive_progress_marker(self, fresh_db, capsys):
+        """The marker comes every 100 expressions: 100 are needed."""
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        _archived(m, _land(fresh_db, "contract_archive"), 100)
+
+        controller.DbController.fix_archive_domains(
+            core.Namespace(dryrun=False, limit=None))
+
+        found = PROGRESS_MARKERS['fix-archive'].findall(capsys.readouterr().out)
+        assert found == [("100", "100")]
+
+
+class TestExportLine:
+    """The record count the service stores with the artifact of an export."""
+
+    def test_land_export_success_line(self, populated_land, capsys):
+        controller, core = populated_land["controller"], populated_land["core"]
+
+        controller.LandController.export(core.Namespace(
+            name=populated_land["name"], type="pagecsv", minrel=0))
+
+        found = RECORDS_RE.findall(capsys.readouterr().out)
+        assert found == ["20"]
+
+
+class TestSummaryLines:
+    """The closing count of three verbs, in the engine's own form."""
+
+    def test_crawl_summary_line(self, fresh_db, monkeypatch, capsys):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        _land(fresh_db, "contract_crawl_summary")
+
+        async def crawl_land(land, limit, http, depth, **kwargs):
+            return 2, 1
+
+        monkeypatch.setattr(core, "crawl_land", crawl_land)
+
+        controller.LandController.crawl(core.Namespace(
+            name="contract_crawl_summary", limit=0, http=None, depth=None))
+
+        assert SUMMARY_PROCESSED.findall(capsys.readouterr().out) == [("2", "1")]
+
+    def test_readable_summary_line(self, fresh_db, monkeypatch, capsys):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        _land(fresh_db, "contract_readable_summary")
+
+        async def run_readable_pipeline(land, limit, depth, merge, llm, **kwargs):
+            return 3, 1
+
+        from mwi import readable_pipeline
+        monkeypatch.setattr(readable_pipeline, "run_readable_pipeline",
+                            run_readable_pipeline)
+
+        controller.LandController.readable(core.Namespace(
+            name="contract_readable_summary", limit=None, depth=None,
+            merge="smart_merge", llm="false"))
+
+        assert SUMMARY_PROCESSED.findall(capsys.readouterr().out) == [("3", "1")]
+
+    def test_consolidate_summary_line(self, fresh_db, monkeypatch, capsys):
+        controller, core = fresh_db["controller"], fresh_db["core"]
+        _land(fresh_db, "contract_consolidate_summary")
+
+        async def consolidate_land(land, *args, **kwargs):
+            return 4, 2
+
+        monkeypatch.setattr(core, "consolidate_land", consolidate_land)
+
+        controller.LandController.consolidate(core.Namespace(
+            name="contract_consolidate_summary", limit=0, depth=None, minrel=0))
+
+        found = SUMMARY_CONSOLIDATED.findall(capsys.readouterr().out)
+        assert found == [("4", "2", "0")]
+
+
+# Each scenario runs the real verb and returns {pattern index: groups}.
+
+def _fix_archive_domains(env, monkeypatch):
+    _archived(env["model"], _land(env, "result_archive"), 1, unwrappable=1)
+    env["controller"].DbController.fix_archive_domains(
+        env["core"].Namespace(dryrun=False, limit=None))
+    return {0: ("2",), 1: ("1",), 2: ("1",)}
+
+
+def _seorank(env, monkeypatch):
+    land = _land(env, "result_seorank")
+    urls = ["https://a.example/%d" % i for i in range(3)]
+    for url in urls:
+        _page(env["model"], land, url, http_status="200", relevance=1)
+    _seorank_ready(env, monkeypatch, {urls[0]: {"sr_rank": 1},
+                                      urls[1]: {"sr_rank": 2}, urls[2]: None})
+    env["controller"].LandController.seorank(env["core"].Namespace(
+        name="result_seorank", limit=None, depth=None, http=None, minrel=None,
+        force=False))
+    return {0: ("3",), 1: ("2",), 2: ("1",)}
+
+
+def _medianalyse(env, monkeypatch):
+    m = env["model"]
+    land = _land(env, "result_medianalyse")
+    expr = _page(m, land, "https://a.example/page", relevance=1)
+    for name in ("one", "two"):
+        m.Media.create(expression=expr, url="https://a.example/%s.jpg" % name,
+                       type="img")
+    _fake_analyzer(monkeypatch)
+    env["controller"].LandController.medianalyse(
+        env["core"].Namespace(name="result_medianalyse", depth=None, minrel=None))
+    return {0: ("2",)}
+
+
+def _normalize(env, monkeypatch):
+    from mwi import url_normalizer
+    monkeypatch.setattr(url_normalizer.settings, 'url_normalization',
+                        {'force_https': True, 'strip_www': True,
+                         'trailing_slash': 'strip'}, raising=False)
+    m = env["model"]
+    land = _land(env, "result_normalize")
+    _page(m, land, "http://www.a.example/solo", depth=0)
+    _page(m, land, "https://b.example/x", depth=0)
+    _page(m, land, "http://www.b.example/x", depth=0)
+    env["controller"].LandController.normalize(
+        env["core"].Namespace(name="result_normalize"))
+    return {0: ("1",), 1: ("1",)}
+
+
+def _media_land(env, name):
+    """One page, two analysed media sharing both fingerprints, one pending."""
+    m = env["model"]
+    land = _land(env, name)
+    expr = _page(m, land, "https://%s.example/page" % name.replace("_", "-"))
+    base = "https://%s.example/" % name.replace("_", "-")
+    for media_name, width, height in (("big", 1200, 900), ("small", 50, 50)):
+        m.Media.create(expression=expr, url=base + media_name + ".jpg", type="img",
+                       width=width, height=height, file_size=1000, format="JPEG",
+                       image_hash="same", perceptual_hash="ffff0000ffff0000",
+                       analyzed_at=datetime.now())
+    m.Media.create(expression=expr, url=base + "pending.jpg", type="img")
+    return base
+
+
+def _media_stats(env, monkeypatch):
+    _media_land(env, "result_stats")
+    env["controller"].LandController.media_stats(
+        env["core"].Namespace(name="result_stats", near=0))
+    return {0: ("3", "2", "0"), 1: ("1", "2"), 2: ("1", "2"), 3: ("0", "1", "2")}
+
+
+def _media_preview_deletion(env, monkeypatch):
+    _media_land(env, "result_preview")
+    env["controller"].LandController.preview_deletion(
+        env["core"].Namespace(name="result_preview", minwidth=200, minheight=200))
+    return {0: ("1", "1")}
+
+
+def _media_reanalyze(env, monkeypatch):
+    base = _media_land(env, "result_reanalyze")
+    _fake_analyzer(monkeypatch, sizes={base + "big.jpg": (1200, 900),
+                                       base + "small.jpg": (50, 50),
+                                       base + "pending.jpg": (800, 600)})
+    # fresh_db answers yes to every confirmation.
+    env["controller"].LandController.reanalyze(env["core"].Namespace(
+        name="result_reanalyze", minwidth=200, minheight=200, suppress=True))
+    return {0: ("3",), 1: ("1",)}
+
+
+def _relemm(env, monkeypatch):
+    m, controller, core = env["model"], env["controller"], env["core"]
+    controller.LandController.create(
+        core.Namespace(name="result_relemm", desc="contract", lang=["fr", "en"]))
+    controller.LandController.addterm(core.Namespace(land="result_relemm",
+                                                     terms="test, keyword"))
+    m.Word.create(term="orphan", lemma="orphan", lang="fr")
+    controller.LandController.relemm(core.Namespace(name="result_relemm"))
+    return {0: ("2", "fr, en"), 1: ("1",)}
+
+
+SCENARIOS = {
+    'fix-archive-domains': _fix_archive_domains,
+    'seorank': _seorank,
+    'medianalyse': _medianalyse,
+    'normalize': _normalize,
+    'media-stats': _media_stats,
+    'media-preview-deletion': _media_preview_deletion,
+    'media-reanalyze': _media_reanalyze,
+    'relemm': _relemm,
+}
+
+
+def _no_criteria(env, monkeypatch):
+    """Neither a flag nor a setting gives a deletion criterion."""
+    controller = env["controller"]
+    for name in ("media_min_width", "media_min_height", "media_max_file_size"):
+        monkeypatch.setattr(controller.settings, name, 0, raising=False)
+    _media_land(env, "literal_preview")
+    controller.LandController.preview_deletion(
+        env["core"].Namespace(name="literal_preview", minwidth=0, minheight=0))
+
+
+def _nothing_to_suppress(env, monkeypatch):
+    """Every media conforms once re-analyzed."""
+    base = _media_land(env, "literal_reanalyze")
+    _fake_analyzer(monkeypatch, sizes={base + name + ".jpg": (1200, 900)
+                                       for name in ("big", "small", "pending")})
+    env["controller"].LandController.reanalyze(env["core"].Namespace(
+        name="literal_reanalyze", minwidth=200, minheight=200, suppress=True))
+
+
+LITERAL_SCENARIOS = {
+    'media-preview-deletion': _no_criteria,
+    'media-reanalyze': _nothing_to_suppress,
+}
+
+
+class TestResultLines:
+    """The result dict the service extracts from the end of a finished job."""
+
+    # Ids are prefixed: a bare `seorank` id is a keyword that
+    # conftest.pytest_runtest_setup reads as the marker of a test that needs
+    # a SEO Rank key, and skips.
+    @pytest.mark.parametrize('kind', sorted(RESULT_PATTERNS),
+                             ids=lambda kind: 'parser_' + kind)
+    def test_result_line_matches_the_pilot_parser(self, kind, fresh_db,
+                                                  monkeypatch, capsys):
+        expected = SCENARIOS[kind](fresh_db, monkeypatch)
+        out = capsys.readouterr().out
+
+        found = {}
+        for index, pattern in enumerate(RESULT_PATTERNS[kind]):
+            match = re.search(pattern, out)
+            found[index] = match.groups() if match else None
+        assert found == expected, out
+
+    @pytest.mark.parametrize('kind', sorted(RESULT_LITERALS),
+                             ids=lambda kind: 'literal_' + kind)
+    def test_fixed_line_matches_the_pilot_parser(self, kind, fresh_db,
+                                                 monkeypatch, capsys):
+        LITERAL_SCENARIOS[kind](fresh_db, monkeypatch)
+        out = capsys.readouterr().out
+
+        assert RESULT_LITERALS[kind] in out, out
