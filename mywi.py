@@ -12,10 +12,13 @@ def main() -> int:
     reached its end. 0 when the work was done or there was nothing to do; a
     partial failure too, its errors counted in the summary line. 1 for a
     land not found, a land name already taken, a value refused, a cancelled
-    confirmation (decision D-13), an export without a record, a run where
-    every unit attempted failed, a write lost to a lock, a `--db` file not
-    found or an unhandled exception. Argparse keeps its own
-    2 for a usage error.
+    confirmation (decision D-13) or a closed stdin (`Aborted (no input)`),
+    an export without a record, a run where every unit attempted failed, a
+    write lost to a lock, a `--db` file not found or an unhandled
+    exception. 2 for a usage error: argparse exits with it on its own, and
+    the engine's `core.UsageError` (an unknown object or verb, a missing
+    sub-verb, a required argument absent) is caught here, its message
+    written on stderr without a traceback.
 
     Fail-safe on purpose: anything that is not an explicit 1 is a failure, so
     a controller that forgets to return cannot pass for a success.
@@ -30,7 +33,12 @@ def main() -> int:
         return 0
 
     from mwi import cli
-    return 0 if cli.command_input() == 1 else 1
+    from mwi.core import UsageError
+    try:
+        return 0 if cli.command_input() == 1 else 1
+    except UsageError as error:
+        print(error, file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':

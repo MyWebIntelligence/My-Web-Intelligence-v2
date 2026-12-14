@@ -65,6 +65,30 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   carries tagged excerpts. A lock met while the dynamic media of a page are
   extracted leaves the page with its text, without those media.
 
+### Changed — usage errors exit `2` without a traceback, a closed stdin is a refusal
+
+- **The defect.** An unknown object or verb, a missing sub-verb and a
+  required argument absent raised a `ValueError`: a traceback and exit
+  `1`, which a pilot cannot tell from a failed job. A confirmation read
+  from a closed stdin, as when the pilot does not confirm, ended on an
+  `EOFError` traceback.
+- **The fix.** `core.UsageError`, a subclass of `ValueError`, is raised by
+  `core.check_args` and by the three refusals of `cli.dispatch` and
+  `cli.call`, with their messages unchanged. `mywi.main` catches it alone,
+  writes the message on stderr and exits `2`, the code of argparse: the
+  `2` of the exit code table now covers both. A `ValueError` raised
+  anywhere else keeps its traceback and exit `1`. `core.confirm` reads a
+  closed stdin as a refusal: it prints `Aborted (no input)` on a line of
+  its own and the command exits `1`, nothing deleted. Where the command
+  has its own refusal line, `Aborted` follows. `core.confirm` is the
+  one place the engine reads stdin, so an `EOFError` met elsewhere keeps
+  its traceback.
+- Tests: `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_engine_usage_error_exits_two`,
+  in a real process on `nope list`, `land nope`, `land llm` and
+  `land create --desc=d`, and `::test_closed_stdin_aborts_without_a_traceback`.
+  `tests/legacy/test_cli_commands.py` still expects a `ValueError` from
+  `cli.dispatch` and gets one.
+
 ### Changed — the exit code says whether the work was done
 
 - **The defect.** The code said that the controller reached its end, not

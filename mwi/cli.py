@@ -12,6 +12,7 @@ from .controller import (
     EmbeddingController,
     SearchController,
 )
+from .core import UsageError
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -441,8 +442,9 @@ def dispatch(args):
         that is not at the schema level of this code.
 
     Raises:
-        ValueError: If the specified object is not recognized or if a nested
-            command is missing its required subverb.
+        UsageError: If the specified object is not recognized or if a nested
+            command is missing its required subverb (a ValueError, exit
+            code 2 through `mywi.main`).
 
     Notes:
         The controller mapping supports both flat commands (e.g., 'land list')
@@ -507,10 +509,10 @@ def dispatch(args):
         if isinstance(action, dict):
             subverb = getattr(args, 'subverb', None)
             if not subverb:
-                raise ValueError("Missing sub-verb for nested command (e.g. 'land llm validate')")
+                raise UsageError("Missing sub-verb for nested command (e.g. 'land llm validate')")
             return call(action.get(subverb), args)
         return call(action, args)
-    raise ValueError("Invalid object {}".format(args.object))
+    raise UsageError("Invalid object {}".format(args.object))
 
 
 # (object, verb) of the commands that run without the schema level check: the
@@ -536,8 +538,9 @@ def call(func, args):
         code (`DbController.schema_is_current` prints the reason).
 
     Raises:
-        ValueError: If func is not callable, includes the attempted verb
-            and object in the error message.
+        UsageError: If func is not callable, includes the attempted verb
+            and object in the error message (a ValueError, exit code 2
+            through `mywi.main`).
 
     Notes:
         This function serves as a safety wrapper around controller method
@@ -562,4 +565,4 @@ def call(func, args):
             return func(args)
         finally:
             _refresh_planner_statistics()
-    raise ValueError("Invalid action call {} on object {}".format(args.verb, args.object))
+    raise UsageError("Invalid action call {} on object {}".format(args.verb, args.object))

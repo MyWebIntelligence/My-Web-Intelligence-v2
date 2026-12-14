@@ -14,7 +14,8 @@ that drive mywi.py. The consequence is accepted and written at the top of the
 changelog: a chain that used to ignore failures will now stop.
 
 Mapping pinned here: 0 success, 1 business failure / cancelled confirmation /
-unhandled exception / `--db` not found, 2 argparse usage error.
+closed stdin / unhandled exception / `--db` not found, 2 usage error, from
+argparse or from the engine (`core.UsageError`).
 """
 
 import os
@@ -326,6 +327,23 @@ class TestRealProcessExitCodes:
         assert 'Traceback' not in proc.stderr
         assert m.Land.get_or_none(m.Land.name == "a09_cancel") is not None
 
+    def test_closed_stdin_aborts_without_a_traceback(self, fresh_db):
+        """The pilot closes stdin when it does not confirm: no answer is a
+        refusal, said in one line, not an EOFError traceback."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_no_input", desc="d", lang=["fr"]))
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        proc = _run_mywi(['land', 'delete', '--name=a09_no_input'], db_path,
+                         stdin='')
+
+        assert proc.returncode == 1
+        assert 'Aborted (no input)' in proc.stdout.splitlines()
+        assert 'Traceback' not in proc.stderr
+        assert m.Land.get_or_none(m.Land.name == "a09_no_input") is not None
+
     def test_lagging_database_exits_one(self, fresh_db):
         """A database behind the code is refused before the command runs:
         one line that names `db migrate`, no traceback."""
@@ -352,6 +370,29 @@ class TestRealProcessExitCodes:
         proc = _run_mywi(['land', 'list', '--not-an-option'], db_path)
 
         assert proc.returncode == 2
+
+    @pytest.mark.parametrize('argv,message', [
+        pytest.param(['nope', 'list'], 'Invalid object nope',
+                     id="usage_object"),
+        pytest.param(['land', 'nope'],
+                     'Invalid action call nope on object land',
+                     id="usage_verb"),
+        pytest.param(['land', 'llm'],
+                     "Missing sub-verb for nested command"
+                     " (e.g. 'land llm validate')",
+                     id="usage_subverb"),
+        pytest.param(['land', 'create', '--desc=d'],
+                     'Argument "name" is required', id="usage_argument"),
+    ])
+    def test_engine_usage_error_exits_two(self, fresh_db, argv, message):
+        """The engine's own usage errors join argparse's code: one line on
+        stderr, the engine's message, and no traceback."""
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        proc = _run_mywi(argv, db_path)
+
+        assert proc.returncode == 2
+        assert proc.stderr.splitlines() == [message]
 
     def test_near_miss_of_version_is_a_usage_error(self, fresh_db):
         """Only the exact token `--version` is answered ahead of argparse."""

@@ -303,8 +303,8 @@ command reached its end.
 | Code | Meaning |
 |------|---------|
 | 0 | The work was done, or there was nothing to do (`land list` on a database without land, a `land crawl` with no page left to fetch). |
-| 1 | A land not found (`land list --name=<absent>` included), a land name already taken (`Land "<name>" already exists`), a value refused (an unknown export type), a confirmation refused, an export without a record (`No records to export`; the file is written all the same), a run where every unit attempted failed, a write lost to a locked database, a `--db` file not found, an unhandled exception. |
-| 2 | A usage error reported by argparse (an unknown option, a missing value). |
+| 1 | A land not found (`land list --name=<absent>` included), a land name already taken (`Land "<name>" already exists`), a value refused (an unknown export type), a confirmation refused or a closed stdin (`Aborted (no input)`), an export without a record (`No records to export`; the file is written all the same), a run where every unit attempted failed, a write lost to a locked database, a `--db` file not found, an unhandled exception. |
+| 2 | A usage error, reported by argparse (an unknown option, a missing value) or by the engine (an unknown object or verb, a missing sub-verb, a required argument absent): one line on stderr, such as `Invalid object nope`, without a traceback. |
 
 A partial failure exits `0` with its count: when some units fail and at
 least one succeeds, the summary line counts the errors

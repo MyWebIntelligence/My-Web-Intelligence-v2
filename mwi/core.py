@@ -379,6 +379,17 @@ def resolve_url(base_url: str, relative_url: str) -> str:
         return relative_url.lower()
 
 
+class UsageError(ValueError):
+    """A command line the engine cannot run: an unknown object or verb, a
+    missing sub-verb, a required argument absent.
+
+    `mywi.main` turns it into exit code 2, the code of argparse, with the
+    message on stderr and no traceback. A subclass of ValueError, so that
+    callers which catch ValueError keep doing so; a ValueError raised
+    anywhere else is not a usage error and keeps its traceback.
+    """
+
+
 def confirm(message: str) -> bool:
     """Confirm an action by requesting user input.
 
@@ -393,8 +404,15 @@ def confirm(message: str) -> bool:
     Notes:
         - Only the exact character 'Y' (uppercase) confirms the action.
         - Any other input (including 'y', 'yes', etc.) returns False.
+        - A closed stdin (no line to read, as when a pilot does not
+          confirm) is a refusal too: `Aborted (no input)` is printed on a
+          line of its own, after the prompt, instead of an EOFError.
     """
-    return input(message) == 'Y'
+    try:
+        return input(message) == 'Y'
+    except EOFError:
+        print('\nAborted (no input)')
+        return False
 
 
 def check_args(args: Namespace, mandatory) -> bool:
@@ -411,7 +429,8 @@ def check_args(args: Namespace, mandatory) -> bool:
         bool: True if all mandatory arguments are present and non-None.
 
     Raises:
-        ValueError: If any mandatory argument is missing or None.
+        UsageError: If any mandatory argument is missing or None (a
+            ValueError, exit code 2 through `mywi.main`).
 
     Notes:
         - Accepts either a single string or list of strings for mandatory args.
@@ -422,7 +441,7 @@ def check_args(args: Namespace, mandatory) -> bool:
         mandatory = [mandatory]
     for arg in mandatory:
         if arg not in args_dict or args_dict[arg] is None:
-            raise ValueError('Argument "%s" is required' % arg)
+            raise UsageError('Argument "%s" is required' % arg)
     return True
 
 

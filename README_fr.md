@@ -305,8 +305,8 @@ seulement que la commande est allée à son terme.
 | Code | Sens |
 |------|------|
 | 0 | Le travail est fait, ou il n'y avait rien à faire (`land list` sur une base sans land, un `land crawl` sans page restant à récupérer). |
-| 1 | Un land introuvable (`land list --name=<absent>` compris), un nom de land déjà pris (`Land "<nom>" already exists`), une valeur refusée (un type d'export inconnu), une confirmation refusée, un export sans enregistrement (`No records to export` ; le fichier est écrit quand même), une exécution dont toutes les unités tentées ont échoué, une écriture perdue sur une base verrouillée, un fichier `--db` introuvable, une exception non rattrapée. |
-| 2 | Une erreur d'usage signalée par argparse (une option inconnue, une valeur manquante). |
+| 1 | Un land introuvable (`land list --name=<absent>` compris), un nom de land déjà pris (`Land "<nom>" already exists`), une valeur refusée (un type d'export inconnu), une confirmation refusée ou une entrée standard fermée (`Aborted (no input)`), un export sans enregistrement (`No records to export` ; le fichier est écrit quand même), une exécution dont toutes les unités tentées ont échoué, une écriture perdue sur une base verrouillée, un fichier `--db` introuvable, une exception non rattrapée. |
+| 2 | Une erreur d'usage, signalée par argparse (une option inconnue, une valeur manquante) ou par le moteur (un objet ou un verbe inconnu, un sous-verbe manquant, un argument requis absent) : une ligne sur stderr, comme `Invalid object nope`, sans trace Python. |
 
 Un échec partiel sort en `0` avec son compte : quand des unités échouent
 et qu'au moins une réussit, la ligne de résumé compte les erreurs
