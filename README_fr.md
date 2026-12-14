@@ -611,7 +611,11 @@ Supprimer un land entier, ou seulement les expressions situées sous un seuil de
   Avec `--maxrel`, les extraits tagués comptés sont ceux que portent ces
   pages : la cascade les supprime avec elles. `--dry-run` imprime la même
   annonce. Toute autre réponse que `Y` imprime `Aborted`, ne supprime rien et
-  sort en code `1`.
+  sort en code `1`. `--force` supprime sans poser la question et ne lit rien
+  sur stdin : sous `--force`, l'annonce est imprimée, sans la question,
+  suivie de `(--force)`. Lancez d'abord la même commande avec `--dry-run`
+  pour la voir avant toute suppression. `--dry-run` prévisualise toujours
+  sous `--force`, et le refus sur une base sans cascades tient toujours.
 - Supprimer les pages peu pertinentes **et** les liens non crawlés qu'elles ont laissés orphelins :
   ```bash
   # Prévisualiser d'abord (compte les orphelins, ne supprime rien)
@@ -632,6 +636,7 @@ Supprimer un land entier, ou seulement les expressions situées sous un seuil de
 | --maxrel       | int  | Non    |        | Ne supprime que les expressions crawlées dont `relevance < maxrel`. Doit être **>= 1** ; une valeur inférieure ou nue est refusée. Omettez-la pour supprimer le land entier. |
 | --prune-orphans| flag | Non    | False  | Après la suppression par --maxrel, supprime aussi les expressions non crawlées restées sans lien entrant (depth>0, fetched_at IS NULL). Sans --maxrel, n'élague que les URLs non crawlées actuellement orphelines (ne supprime jamais le land entier). |
 | --dry-run      | flag | Non    | False  | Aperçu seulement : indique combien d'expressions/orphelins seraient supprimés, sans rien supprimer |
+| --force        | flag | Non    | False  | Supprime sans la confirmation `Y` (stdin n'est pas lu). `--dry-run` prévisualise toujours |
 | --vacuum       | flag | Non    |        | Lance VACUUM après la suppression pour récupérer l'espace disque (lent sur les grosses bases) |
 
 
@@ -982,9 +987,17 @@ uv run python mywi.py land media_stats --name=LAND_NAME [--near=5]
 uv run python mywi.py land preview_deletion --name=LAND_NAME [--minwidth=N] [--minheight=N] [--maxsize=MB]
 
 # Re-analyse des médias (jamais analysés / en erreur d'abord) ;
-# --suppress supprime les médias non conformes APRÈS confirmation
-uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress]
+# --suppress supprime les médias non conformes APRÈS confirmation, --force sans elle
+uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress [--force]]
 ```
+
+Avec `--suppress`, la question vient après la re-analyse, qui compte les
+médias à supprimer : `This will DELETE <n> non-conforming media from land
+'<name>'. Type 'Y' to proceed:`. Toute autre réponse que `Y` imprime
+`Aborted`, ne supprime rien et sort en code `1`. `--force` les supprime sans
+poser la question et ne lit rien sur stdin. `land reanalyze` ne lit pas
+`--dry-run` : `land preview_deletion` avec les mêmes critères compte les
+médias analysés qui y échouent, tels que mesurés avant la re-analyse.
 
 Les critères par défaut viennent de `settings.media_min_width`, `media_min_height`
 et `media_max_file_size`. Une largeur, une hauteur ou une taille restée

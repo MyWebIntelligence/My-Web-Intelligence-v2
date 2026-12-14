@@ -1478,6 +1478,28 @@ class TestCascadeGuard:
         assert 'media.expression_id' in out
         assert m.Expression.select().count() == 3
 
+    @pytest.mark.parametrize('arguments', [
+        pytest.param({'maxrel': 1}, id="maxrel"),
+        pytest.param({'maxrel': None, 'prune_orphans': True},
+                     id="prune_orphans"),
+    ])
+    def test_force_does_not_skip_the_refusal(self, fresh_db, capsys,
+                                             arguments):
+        """--force skips the question, not the cascade check."""
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        _land_with_children(fresh_db, 'media')
+        _rebuild_without_keys(m, 'media')
+        capsys.readouterr()
+
+        ret = fresh_db["controller"].LandController.delete(
+            core.Namespace(name="L", force=True, **arguments))
+
+        out = capsys.readouterr().out
+        assert ret == 0, out
+        assert 'media.expression_id' in out
+        assert m.Expression.select().count() == 3
+
     def test_deleting_a_whole_land_is_not_guarded(self, fresh_db, capsys):
         """Guard, green before and after: the recursive delete of a land
         removes the dependent rows by queries of its own and does not count

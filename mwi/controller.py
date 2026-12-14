@@ -743,14 +743,17 @@ class LandController:
         (analyzed_at NULL) or in error (analysis_error not NULL). With
         --suppress, media that fail Media.is_conforming() against
         --minwidth/--minheight/--maxsize (defaults from settings) are deleted
-        AFTER an explicit confirmation (sprint-multilang, C/P7). A media
-        whose dimensions stay unknown (a video, an audio file) is kept.
+        AFTER an explicit confirmation (sprint-multilang, C/P7), asked once
+        the re-analysis has counted them; --force deletes them without the
+        question. A media whose dimensions stay unknown (a video, an audio
+        file) is kept.
 
         Args:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional: 'minwidth',
-                'minheight', 'maxsize', 'suppress', 'limit' (max number of
-                media re-analyzed in this run).
+                'minheight', 'maxsize', 'suppress', 'force' (skip the
+                confirmation of --suppress), 'limit' (max number of media
+                re-analyzed in this run).
 
         Returns:
             int: 1 on success, 0 if land not found or deletion not confirmed.
@@ -817,7 +820,10 @@ class LandController:
         if not to_delete:
             print('[reanalyze] No non-conforming media to delete')
             return 1
-        if not core.confirm(
+        # The question comes after the re-analysis, which gives its count;
+        # --force skips it, as for `embedding reset`.
+        force = bool(getattr(args, 'force', False))
+        if not force and not core.confirm(
                 f"This will DELETE {len(to_delete)} non-conforming media "
                 f"from land '{land.name}'. Type 'Y' to proceed: "):
             print('Aborted')
@@ -1667,12 +1673,13 @@ class LandController:
 
         Deletes either an entire land with all associated data, or selectively
         deletes expressions based on relevance threshold. Requires user
-        confirmation before proceeding.
+        confirmation before proceeding, unless 'force' is set.
 
         Args:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional argument 'maxrel'
-                (maximum relevance) filters expressions to delete.
+                (maximum relevance) filters expressions to delete; 'force'
+                deletes without the confirmation.
 
         Returns:
             int: 1 if deletion completed successfully, 0 if land not found,
@@ -1685,9 +1692,12 @@ class LandController:
             expressions with relevance below the threshold. Otherwise, deletes
             the entire land and all related data (expressions, links, media,
             etc.) via recursive deletion. User must type 'Y' to confirm;
-            a refusal prints `Aborted`. With maxrel, the announcement, in the
-            dry run as in the prompt, also counts the tagged content that
-            the cascade deletes with those expressions.
+            a refusal prints `Aborted`. With force, no question is asked and
+            stdin is not read: the announcement is printed with
+            `(--force)` in place of the question; a dry run and the cascade
+            refusal below hold all the same. With maxrel, the announcement,
+            in the dry run, in the prompt and under force, also counts the
+            tagged content that the cascade deletes with those expressions.
             The `maxrel` and `prune_orphans` deletes count on ON DELETE
             CASCADE: they are refused on a file where a key to expression
             does not cascade, and a dry run prints the warning.
@@ -1763,7 +1773,14 @@ class LandController:
                     print("    - [d%s] %s" % (depth, url))
             return 1
 
-        if not core.confirm("%s will be deleted, type 'Y' to proceed : " % scope):
+        # --force skips the question, as for `embedding reset`, and prints
+        # the announcement in its place; the dry run and the cascade check
+        # above hold all the same.
+        force = bool(getattr(args, 'force', False))
+        if force:
+            print("%s will be deleted (--force)" % scope)
+        elif not core.confirm(
+                "%s will be deleted, type 'Y' to proceed : " % scope):
             print('Aborted')
             return 0
         if maxrel is not None:

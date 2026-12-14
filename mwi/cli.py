@@ -276,7 +276,9 @@ def command_input():
                         action='store_true',
                         help='Force: re-validate previous "non" verdicts (land llm validate), '
                              'refresh existing data (land seorank), '
-                             'skip confirmation (embedding reset)')
+                             'skip confirmation (embedding reset, land delete, '
+                             'land reanalyze --suppress); land delete --dry-run '
+                             'still previews, the other two read no --dry-run')
     parser.add_argument('--issuecrawl',
                         action='store_true',
                         help='LLM gate: stricter "controversy analysis" prompt — keep only '
@@ -309,7 +311,9 @@ def command_input():
                         nargs='?')
     parser.add_argument('--suppress',
                         action='store_true',
-                        help='For land reanalyze: delete non-conforming media after confirmation')
+                        help='For land reanalyze: delete non-conforming media after '
+                             'confirmation, asked after the re-analysis '
+                             '(--force: no confirmation)')
     # Simulation flag. ONE official spelling since 2026-09 (decision D-15):
     # the glued `--dryrun` was removed, argparse now rejects it with exit
     # code 2. Do not touch nargs/const/type: `--dry-run=FALSE` must stay a

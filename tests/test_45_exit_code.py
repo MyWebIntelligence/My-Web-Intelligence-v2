@@ -405,6 +405,23 @@ class TestRealProcessExitCodes:
         assert 'Traceback' not in proc.stderr
         assert m.Land.get_or_none(m.Land.name == "a09_no_input") is not None
 
+    def test_forced_delete_reads_no_stdin(self, fresh_db):
+        """--force: the pilot no longer writes on stdin to delete a land."""
+        m, controller, core = (fresh_db["model"], fresh_db["controller"],
+                               fresh_db["core"])
+        controller.LandController.create(
+            core.Namespace(name="a09_forced", desc="d", lang=["fr"]))
+        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+
+        proc = _run_mywi(['land', 'delete', '--name=a09_forced', '--force'],
+                         db_path, stdin='')
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert 'Land a09_forced deleted' in proc.stdout.splitlines()
+        assert 'Aborted' not in proc.stdout
+        assert 'Traceback' not in proc.stderr
+        assert m.Land.get_or_none(m.Land.name == "a09_forced") is None
+
     def test_lagging_database_exits_one(self, fresh_db):
         """A database behind the code is refused before the command runs:
         one line that names `db migrate`, no traceback."""

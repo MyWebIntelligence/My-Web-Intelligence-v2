@@ -436,6 +436,49 @@ class TestLandDelete:
         ).count()
         assert expr_count == 1, "Only low relevance expression should be deleted"
 
+    @staticmethod
+    def _prompt_fails(core, monkeypatch):
+        def confirm(message):
+            raise AssertionError("prompted: %s" % message)
+
+        monkeypatch.setattr(core, "confirm", confirm, raising=True)
+
+    def test_force_skips_the_prompt(self, fresh_db, monkeypatch, capsys):
+        """--force deletes without asking, as for `embedding reset`; the
+        announcement is printed all the same."""
+        controller, model, core = (fresh_db["controller"], fresh_db["model"],
+                                   fresh_db["core"])
+        name = rand_name("test")
+        controller.LandController.create(
+            core.Namespace(name=name, desc="Test land", lang=["fr"]))
+        self._prompt_fails(core, monkeypatch)
+
+        ret = controller.LandController.delete(
+            core.Namespace(name=name, maxrel=None, force=True))
+
+        out = capsys.readouterr().out
+        assert ret == 1
+        assert model.Land.get_or_none(model.Land.name == name) is None
+        assert ('the ENTIRE land "%s" and all its data (0 expression(s)) '
+                'will be deleted (--force)' % name) in out
+        assert "Land %s deleted" % name in out
+
+    def test_force_keeps_the_dry_run(self, fresh_db, monkeypatch, capsys):
+        """--dry-run still previews under --force: nothing is deleted."""
+        controller, model, core = (fresh_db["controller"], fresh_db["model"],
+                                   fresh_db["core"])
+        name = rand_name("test")
+        controller.LandController.create(
+            core.Namespace(name=name, desc="Test land", lang=["fr"]))
+        self._prompt_fails(core, monkeypatch)
+
+        ret = controller.LandController.delete(
+            core.Namespace(name=name, maxrel=None, force=True, dry_run='TRUE'))
+
+        assert ret == 1
+        assert model.Land.get_or_none(model.Land.name == name) is not None
+        assert "[dry-run] the ENTIRE land" in capsys.readouterr().out
+
     def test_delete_nonexistent_land(self, fresh_db):
         """Supprimer un land inexistant échoue proprement."""
         controller = fresh_db["controller"]

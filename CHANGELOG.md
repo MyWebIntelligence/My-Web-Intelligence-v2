@@ -115,6 +115,31 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
 
+### Added — `--force` on `land delete` and `land reanalyze --suppress`
+
+- **The need.** Both commands asked for a `Y` on stdin and `embedding reset`
+  alone read `--force`: a pilot that does not run in a terminal had to
+  write on stdin to delete a land or the non-conforming media of a land.
+  `--force` was accepted by both and ignored, the question was asked.
+- **The option.** `land delete --force` and `land reanalyze --suppress --force`
+  delete without the question and read nothing on stdin, as
+  `embedding reset --force` does. In place of the question,
+  `land delete --force` prints the announcement followed by `(--force)`,
+  the tagged content counted by `--maxrel` included. The rest stays:
+  `--dry-run` still previews `land delete` and deletes nothing, the refusal
+  of `--maxrel` and `--prune-orphans` on a database without cascades still
+  holds, and the question of `land reanalyze`, without `--force`, still
+  comes after the re-analysis, which counts the media to delete. The help
+  of `--force` and `--suppress` says so. `land reanalyze` and
+  `embedding reset` read no `--dry-run`.
+- Tests: `tests/test_02_land_management.py::TestLandDelete::test_force_skips_the_prompt`
+  and `::test_force_keeps_the_dry_run`;
+  `tests/test_05_media_analysis.py::TestMediaMaintenanceVerbs::test_suppress_with_force_skips_the_prompt`
+  and `::test_force_without_suppress_deletes_nothing`;
+  `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_forced_delete_reads_no_stdin`,
+  in a real process; `tests/test_57_schema_level.py::TestCascadeGuard::test_force_does_not_skip_the_refusal`,
+  with `--maxrel` and with `--prune-orphans`.
+
 ### Fixed — a page rejected by the language or by the LLM gate stays rejected
 
 - **The defect.** Neither gate left a lasting trace in the score. On a

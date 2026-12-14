@@ -605,6 +605,11 @@ Delete an entire land or only expressions below a relevance threshold.
   With `--maxrel`, the tagged content counted is the one those pages carry:
   the cascade deletes it with them. `--dry-run` prints the same announcement.
   Any answer other than `Y` prints `Aborted`, deletes nothing and exits `1`.
+  `--force` deletes without the question and reads nothing on stdin: under
+  `--force` the announcement is printed, without the question, followed by
+  `(--force)`. Run the same command with `--dry-run` first to see it before
+  anything is deleted. `--dry-run` still previews under `--force`, and the
+  refusal on a database without cascades still holds.
 - Delete low-relevance pages **and** the uncrawled links they orphaned:
   ```bash
   # Preview first (counts orphans, deletes nothing)
@@ -624,6 +629,7 @@ Delete an entire land or only expressions below a relevance threshold.
 | --maxrel       | int  | No       |         | Only delete crawled expressions with `relevance < maxrel`. Must be **>= 1**; a lower or bare value is refused. Omit it to delete the whole land. |
 | --prune-orphans| flag | No       | False   | After the --maxrel deletion, also delete uncrawled expressions left with no incoming link (depth>0, fetched_at IS NULL). With --maxrel absent, prunes only currently-orphaned uncrawled URLs (never deletes the whole land). |
 | --dry-run      | flag | No       | False   | Preview only: report how many expressions/orphans would be deleted, without deleting anything |
+| --force        | flag | No       | False   | Delete without the `Y` confirmation (stdin is not read). `--dry-run` still previews |
 | --vacuum       | flag | No       |         | Run VACUUM after deletion to reclaim disk space (slow on large databases) |
 
 
@@ -966,9 +972,17 @@ uv run python mywi.py land media_stats --name=LAND_NAME [--near=5]
 uv run python mywi.py land preview_deletion --name=LAND_NAME [--minwidth=N] [--minheight=N] [--maxsize=MB]
 
 # Re-analyze media (never-analyzed / errored first);
-# --suppress deletes non-conforming media AFTER confirmation
-uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress]
+# --suppress deletes non-conforming media AFTER confirmation, --force without it
+uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress [--force]]
 ```
+
+With `--suppress`, the question comes after the re-analysis, which counts
+the media to delete: `This will DELETE <n> non-conforming media from land
+'<name>'. Type 'Y' to proceed:`. Any answer other than `Y` prints
+`Aborted`, deletes nothing and exits `1`. `--force` deletes them without
+the question and reads nothing on stdin. `land reanalyze` reads no
+`--dry-run`: `land preview_deletion` with the same criteria counts the
+analyzed media that fail them, as measured before the re-analysis.
 
 Criteria defaults come from `settings.media_min_width`, `media_min_height`
 and `media_max_file_size`. A width, height or file size that stays unknown

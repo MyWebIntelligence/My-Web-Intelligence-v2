@@ -553,6 +553,64 @@ class TestMediaMaintenanceVerbs:
         assert ret == 0  # aborted
         assert model.Media.select().count() == before
 
+    def test_suppress_with_force_skips_the_prompt(self, fresh_db, monkeypatch):
+        """--force deletes the non-conforming media without asking; the
+        re-analysis runs first, as without it."""
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land, _ = self._make_land_with_media(fresh_db)
+        analyzed = []
+
+        class FakeAnalyzer:
+            def __init__(self, session, config):
+                pass
+
+            async def analyze_image(self, url):
+                analyzed.append(str(url))
+                return {}
+
+        def confirm(message):
+            raise AssertionError("prompted: %s" % message)
+
+        import mwi.media_analyzer as media_analyzer_module
+        monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", FakeAnalyzer)
+        monkeypatch.setattr(controller.core, "confirm", confirm)
+        ret = controller.LandController.reanalyze(core.Namespace(
+            name=name, minwidth=200, minheight=200, suppress=True, force=True))
+        assert ret == 1
+        assert len(analyzed) == 3
+        urls = [str(m.url) for m in model.Media.select()]
+        assert f"https://{name}.example/small.jpg" not in urls  # deleted
+        assert f"https://{name}.example/big.jpg" in urls
+
+    def test_force_without_suppress_deletes_nothing(self, fresh_db, monkeypatch):
+        """--force only skips the question of --suppress: without --suppress,
+        land reanalyze deletes no media and asks nothing."""
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land, _ = self._make_land_with_media(fresh_db)
+
+        class FakeAnalyzer:
+            def __init__(self, session, config):
+                pass
+
+            async def analyze_image(self, url):
+                return {}
+
+        def confirm(message):
+            raise AssertionError("prompted: %s" % message)
+
+        import mwi.media_analyzer as media_analyzer_module
+        monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", FakeAnalyzer)
+        monkeypatch.setattr(controller.core, "confirm", confirm)
+        before = model.Media.select().count()
+        ret = controller.LandController.reanalyze(core.Namespace(
+            name=name, minwidth=200, minheight=200, force=True))
+        assert ret == 1
+        assert model.Media.select().count() == before
+
     # Pillow measures images only: a video, an audio file, an SVG or a failed
     # download keeps NULL dimensions. Read as 0, NULL made every one of them
     # "too small" — `reanalyze --suppress` deleted all videos and audios.
