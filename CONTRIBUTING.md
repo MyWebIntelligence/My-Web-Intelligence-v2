@@ -97,7 +97,7 @@ being paid down, and they do not fail the build.
   and `unittest.mock.patch` at the call site for the other boundaries
   (`requests`, `trafilatura`, subprocess) — see existing tests `17–25` as examples.
 - New tests must follow the `tests/test_NN_topic.py` flat layout and
-  numerical ordering (next free slot: `test_51_*.py`)
+  numerical ordering (next free slot: `test_62_*.py`)
 
 ## Development Setup
 
@@ -206,8 +206,20 @@ tests/
 ├── test_45_exit_code.py              # sprint-upgrade — process exit codes
 ├── test_46_paragraph_occurrences.py  # sprint-upgrade — one occurrence per page
 ├── test_47_ci_workflow.py            # sprint-upgrade — CI contract
+├── test_48_llm_gate_async.py         # async LLM gate, off the event loop
 ├── test_49_export_determinism.py     # sprint-upgrade — total ordering of exports
-└── test_50_doc_links.py              # sprint-upgrade — README links resolve
+├── test_50_doc_links.py              # sprint-upgrade — README links resolve
+├── test_51_planner_stats.py          # SQLite planner statistics and pragmas
+├── test_52_link_coding.py            # four-judge LLM coding of links
+├── test_53_resolve_twins.py          # twin re-attachment at export
+├── test_54_durable_gates.py          # durable relevance gates (language, verdict)
+├── test_55_version.py                # one version, `--version`, dated changelog
+├── test_56_write_lock.py             # write lock, busy timeout
+├── test_57_schema_level.py           # schema level, migrations, cascade guard
+├── test_58_scoped_saves.py           # scoped saves
+├── test_59_output_contract.py        # output contract read by MyWebAPI
+├── test_60_packaging.py              # packaging, without Docker
+└── test_61_maintenance_scripts.py    # maintenance scripts
 
 docs/                                 # Versioned user guides. The list of them
                                       # is the README (Tutorials / Installation /

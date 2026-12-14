@@ -135,22 +135,20 @@ Un double-clic sur le fichier `.sh` ne l'exécute pas.
    ```bash
    docker compose up -d --build
    ```
-4. Créer `settings.py` **dans** le conteneur (une seule fois par environnement) :
-   ```bash
-   docker compose exec mwi bash -lc "cp settings-example.py settings.py"
-   ```
-   Pour personnaliser plutôt les réglages de façon interactive, lancez :
-   ```bash
-   docker compose exec -it mwi python scripts/install-basic.py --output settings.py
-   ```
-5. Initialiser puis vérifier la base de données :
+   L'image fabrique son propre `settings.py` à partir de `settings-example.py`
+   au build : ses valeurs viennent de `.env`, que `docker-compose.yml` relaie
+   au conteneur. Rien n'est créé dans le conteneur.
+4. Initialiser puis vérifier la base de données :
    ```bash
    docker compose exec mwi python mywi.py db setup
    docker compose exec mwi python mywi.py land list
    ```
+   `db setup` supprime toutes les tables : sur un dossier de données qui porte
+   déjà une base, lancez plutôt `db migrate` (le script d'installation fait ce
+   choix lui-même).
 
-> ⚠️ `settings.py` n'est **pas** créé automatiquement dans le conteneur.  
-> Créez-le depuis le conteneur (copiez `settings-example.py` ou lancez `python scripts/install-basic.py`) avant d'exécuter les commandes MyWI ; ce fichier contient les chemins et les clés propres à l'environnement, et il est volontairement exclu du contrôle de version et des couches Docker.
+> ⚠️ L'image ne porte aucun `settings.py` de l'hôte : le contexte de build n'admet que le code (`.dockerignore`), et un réglage sans variable d'environnement (les heuristiques, `parallel_connections`) garde la valeur du gabarit. Pour garder un `settings.py` personnel, montez-le en lecture seule sur `/app/settings.py` (exemple commenté dans `docker-compose.yml`) ; aucun assistant ne se lance dans le conteneur.  
+> Le conteneur tourne sous le compte `mwi`, uid `10001` (argument de build `MYWI_UID`, posé dans `.env`) : sur un hôte Linux, le dossier de données doit être inscriptible par cet uid, ou construisez avec `MYWI_UID=$(id -u)`.
 
 **Où sont mes données ?**
 
@@ -171,25 +169,22 @@ docker compose exec mwi bash  # Entrer dans le conteneur
 
 Pour des tests rapides, ou quand Compose n'est pas disponible :
 ```bash
-# Construction
+# Construction (ou : make image, puis make image-check)
 docker build -t mwi:latest .
 
-# Exécution
+# Exécution (les réglages viennent de l'environnement : ajoutez --env-file .env si vous en gardez un)
 docker run -dit --name mwi -v ~/mywi_data:/app/data mwi:latest
 
-# Création de settings.py dans le conteneur (premier lancement)
-docker exec mwi bash -lc "cp settings-example.py settings.py"
-# Ou, pour personnaliser :
-# docker exec -it mwi python scripts/install-basic.py --output settings.py
-
-# Initialisation
+# Initialisation (dossier de données neuf ; sur une base existante, lancez db migrate)
 docker exec -it mwi python mywi.py db setup
 
 # Utilisation
 docker exec -it mwi python mywi.py land list
 ```
 
-> ⚠️ Avant de lancer des commandes dans le conteneur, assurez-vous que `settings.py` existe (copiez `settings-example.py` ou lancez `python scripts/install-basic.py`). Le projet ne génère jamais ce fichier automatiquement.
+> ⚠️ L'image fabrique son `settings.py` à partir de `settings-example.py` : passez les réglages en variables d'environnement (`-e NOM=valeur`, `--env-file .env`), ou montez un fichier personnel en lecture seule (`-v "$PWD/settings.py:/app/settings.py:ro"`). Le conteneur tourne sous l'uid `10001` : sur un hôte Linux, `~/mywi_data` doit être inscriptible par cet uid.
+
+**Construire et contrôler avec `make`.** `make image` construit `MWI_IMAGE` (par défaut `mwi:latest`) avec les arguments de build `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` et `MYWI_UID` (par défaut `0`, `0`, `10001`), chacun réglable en ligne de commande : `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (même `MWI_IMAGE`) joue cinq contrôles sur l'image construite et s'arrête au premier échec : l'uid, le contenu de `/app`, `settings.py` identique au gabarit, `import settings`, et `python mywi.py search check` sans réseau ni avertissement de repli NLTK ; sa dernière ligne est `image-check: OK`. Les deux demandent Docker.
 
 **Gestion :** `docker stop mwi` · `docker start mwi` · `docker rm mwi`
 
@@ -256,7 +251,7 @@ python mywi.py db setup
 - **Médias dynamiques (Playwright) :**
   - Navigateurs : `uv run python install_playwright.py`
   - Bibliothèques Debian/Ubuntu : `sudo apt-get install libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2`
-  - Docker : `docker compose exec mwi bash -lc "apt-get update && apt-get install -y <libs>"` puis `docker compose exec mwi python install_playwright.py`
+  - Docker : posez `MYWI_WITH_PLAYWRIGHT_BROWSERS=1` dans `.env` et reconstruisez (`docker compose up -d --build`) : Chromium et ses bibliothèques système viennent avec le build, et rien ne s'installe dans le conteneur
   - **Note (sprint-403)** : Playwright est désormais aussi mis à profit par la
     cascade de fetch (`crawl_fallback_playwright=True` dans `settings.py`) et par
     `extract_dynamic_medias`. Les deux partagent le même singleton `BrowserPool`,
@@ -345,7 +340,7 @@ pour toutes les commandes : `Land "<nom>" not found`.
 *   **Dans le conteneur Docker, retirez le préfixe `uv run `** et tapez
     `python mywi.py ...` : l'image place déjà son environnement dans le `PATH`.
     Il en va de même pour un venv activé à la main (repli pip).
-*   Si vous utilisez Docker, exécutez d'abord `docker exec -it mwi bash` pour entrer dans le conteneur. L'invite peut ressembler à `root@<container_id>:/app#` ou à une forme voisine.
+*   Si vous utilisez Docker, exécutez d'abord `docker exec -it mwi bash` pour entrer dans le conteneur. Le shell tourne sous le compte `mwi`, non sous root : l'invite ressemble à `mwi@<container_id>:/app$`.
 
 ```bash
 # Vérifier que le service tourne
@@ -354,7 +349,7 @@ docker compose up -d
 docker compose exec mwi bash
 # ou
 docker exec -it mwi bash
-#  >>> L'invite ressemble généralement à root@<container_id>:/app#
+#  >>> L'invite ressemble généralement à mwi@<container_id>:/app$
 
 # Puis lancer n'importe quelle commande de l'application — sans `uv run`
 python mywi.py land list
@@ -531,7 +526,10 @@ et `searchresultlog` pour la reproductibilité (JOSS).
 #### Démarrage rapide (SearXNG seul — aucune clé d'API requise)
 
 ```bash
-# 1. Démarrer une instance SearXNG locale.
+# 1. Donner sa clé à l'instance SearXNG locale, une fois (docker/searxng/.env
+#    est ignoré par git ; le compose refuse de démarrer sans SEARXNG_SECRET),
+#    puis la démarrer. Elle n'écoute que sur 127.0.0.1:8888.
+grep -qs "^SEARXNG_SECRET=" docker/searxng/.env || (umask 077; printf "SEARXNG_SECRET=%s\n" "$(openssl rand -hex 32)" >> docker/searxng/.env)
 cd docker/searxng && docker compose up -d
 cd ../..
 
@@ -1462,7 +1460,9 @@ uv run python mywi.py land export --name=bar --db /tmp/incoming.db --type=pagecs
 ```
 
 Alternative sans modification du code : `MYWI_DATA_DIR=/some/dir uv run python mywi.py …`
-(le fichier doit alors s'appeler `mwi.db` dans ce dossier).
+(le fichier doit alors s'appeler `mwi.db` dans ce dossier, et `settings.py`
+doit lire la variable, comme le font le gabarit et les fichiers écrits par les
+assistants).
 
 ---
 
@@ -1534,6 +1534,7 @@ Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `
 | `make test-integration` | Tests de bout en bout lents (réseau) |
 | `make lint` / `make lint-all` / `make typecheck` | flake8 classe bugs / flake8 complet / mypy — les trois bloquent la CI |
 | `make bench-cache` / `make bench-links` / `make bench-determinism` | Banc hors ligne des liens du corps (voir [`benchmarks/body_links/README.md`](benchmarks/body_links/README.md)) |
+| `make image` / `make image-check` | Construire l'image du conteneur, puis la contrôler (uid, contenu de `/app`, réglages, CLI) ; les deux demandent Docker |
 | `make test-01` … `make test-05` | Raccourcis par fichier |
 | `make check` | `test-quick` + `test-cov` (recommandé pour la CI) |
 | `make joss-test` | Rejoue le flux d'évaluation JOSS |
@@ -1910,7 +1911,7 @@ sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 mv data/mwi_repaired.db data/mwi.db
 ```
 
-Remarque : vous pouvez faire pointer temporairement l'application vers un autre répertoire de données grâce à la variable d'environnement `MYWI_DATA_DIR` ; elle remplace `settings.py:data_location` pour cette session.
+Remarque : vous pouvez faire pointer temporairement l'application vers un autre répertoire de données grâce à la variable d'environnement `MYWI_DATA_DIR` ; elle remplace `settings.py:data_location` pour cette session si `settings.py` la lit, comme le font le gabarit et tout fichier écrit par les assistants. Un `settings.py` qui donne à `data_location` un chemin écrit en clair ignore la variable.
 
 # Pour les développeurs
 

@@ -135,22 +135,20 @@ Double-clicking the `.sh` file will not execute it.
    ```bash
    docker compose up -d --build
    ```
-4. Create `settings.py` **inside** the container (run once per environment):
-   ```bash
-   docker compose exec mwi bash -lc "cp settings-example.py settings.py"
-   ```
-   To customize settings interactively instead, run:
-   ```bash
-   docker compose exec -it mwi python scripts/install-basic.py --output settings.py
-   ```
-5. Initialize and verify the database:
+   The image makes its own `settings.py` from `settings-example.py` at build:
+   its values come from `.env`, which `docker-compose.yml` relays to the
+   container. Nothing is created inside the container.
+4. Initialize and verify the database:
    ```bash
    docker compose exec mwi python mywi.py db setup
    docker compose exec mwi python mywi.py land list
    ```
+   `db setup` drops every table: on a data folder that already holds a
+   database, run `db migrate` instead (the setup script makes that choice
+   itself).
 
-> ⚠️ `settings.py` is **not** created automatically inside the container.  
-> Create it from within the container (copy `settings-example.py` or run `python scripts/install-basic.py`) before executing MyWI commands; the file stores environment-specific paths and keys and is intentionally excluded from version control and Docker layers.
+> ⚠️ The image carries no `settings.py` of the host: the build context admits the code only (`.dockerignore`), and a setting without an environment variable (the heuristics, `parallel_connections`) keeps the value of the template. To keep a personal `settings.py`, mount it read-only over `/app/settings.py` (commented example in `docker-compose.yml`); no installer runs inside the container.  
+> The container runs as the account `mwi`, uid `10001` (build argument `MYWI_UID`, set in `.env`): on a Linux host the data folder must be writable by that uid, or build with `MYWI_UID=$(id -u)`.
 
 **Where is my data?**
 
@@ -171,25 +169,22 @@ docker compose exec mwi bash  # Enter container
 
 For quick tests or when Compose isn't available:
 ```bash
-# Build
+# Build (or: make image, then make image-check)
 docker build -t mwi:latest .
 
-# Run
+# Run (settings come from the environment: add --env-file .env if you keep one)
 docker run -dit --name mwi -v ~/mywi_data:/app/data mwi:latest
 
-# Create settings.py in the container (first run)
-docker exec mwi bash -lc "cp settings-example.py settings.py"
-# Or customize:
-# docker exec -it mwi python scripts/install-basic.py --output settings.py
-
-# Initialize
+# Initialize (a new data folder; on an existing database, run db migrate)
 docker exec -it mwi python mywi.py db setup
 
 # Use
 docker exec -it mwi python mywi.py land list
 ```
 
-> ⚠️ Before running commands in the container, make sure `settings.py` exists (copy `settings-example.py` or run `python scripts/install-basic.py`). The project never auto-generates this file.
+> ⚠️ The image makes its `settings.py` from `settings-example.py`: pass settings as environment variables (`-e NAME=value`, `--env-file .env`), or mount a personal file read-only (`-v "$PWD/settings.py:/app/settings.py:ro"`). The container runs as uid `10001`: on a Linux host, `~/mywi_data` must be writable by that uid.
+
+**Build and check with `make`.** `make image` builds `MWI_IMAGE` (default `mwi:latest`) with the build arguments `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` and `MYWI_UID` (defaults `0`, `0`, `10001`), each settable on the command line: `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (same `MWI_IMAGE`) runs five checks on the built image and stops at the first failure: the uid, the content of `/app`, `settings.py` equal to the template, `import settings`, and `python mywi.py search check` without network nor NLTK fallback warning; its last line is `image-check: OK`. Both need Docker.
 
 **Management:** `docker stop mwi` · `docker start mwi` · `docker rm mwi`
 
@@ -255,7 +250,7 @@ python mywi.py db setup
 - **Dynamic media (Playwright):**
   - Browsers: `uv run python install_playwright.py`
   - Debian/Ubuntu libs: `sudo apt-get install libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2`
-  - Docker: `docker compose exec mwi bash -lc "apt-get update && apt-get install -y <libs>"` then `docker compose exec mwi python install_playwright.py`
+  - Docker: set `MYWI_WITH_PLAYWRIGHT_BROWSERS=1` in `.env` and rebuild (`docker compose up -d --build`): Chromium and its system libraries come with the build, and nothing is installed inside the container
   - **Note (sprint-403)**: Playwright is now also leveraged by the cascade fetch
     (`crawl_fallback_playwright=True` in `settings.py`) and by
     `extract_dynamic_medias`. Both share the same `BrowserPool` singleton, so a
@@ -342,7 +337,7 @@ is reported on one line, the same for every command:
 *   **Inside the Docker container, drop the `uv run ` prefix** and type
     `python mywi.py ...`: the image already puts its environment on the `PATH`.
     The same goes for a manually activated venv (pip fallback).
-*   If using Docker, first execute `docker exec -it mwi bash` to enter the container. The prompt might be `root@<container_id>:/app#` or similar.
+*   If using Docker, first execute `docker exec -it mwi bash` to enter the container. The shell runs as the account `mwi`, not as root: the prompt looks like `mwi@<container_id>:/app$`.
 
 ```bash
 # Ensure the service is running
@@ -351,7 +346,7 @@ docker compose up -d
 docker compose exec mwi bash
 # or
 docker exec -it mwi bash
-#  >>> Prompt typically looks like root@<container_id>:/app#
+#  >>> Prompt typically looks like mwi@<container_id>:/app$
 
 # Then run any application command — without `uv run`
 python mywi.py land list
@@ -526,7 +521,10 @@ tables for reproducibility (JOSS).
 #### Quick start (SearXNG only — no API key required)
 
 ```bash
-# 1. Start a local SearXNG instance.
+# 1. Give the local SearXNG instance its key, once (docker/searxng/.env is
+#    ignored by git; the compose refuses to start without SEARXNG_SECRET),
+#    then start it. It listens on 127.0.0.1:8888 only.
+grep -qs "^SEARXNG_SECRET=" docker/searxng/.env || (umask 077; printf "SEARXNG_SECRET=%s\n" "$(openssl rand -hex 32)" >> docker/searxng/.env)
 cd docker/searxng && docker compose up -d
 cd ../..
 
@@ -1437,7 +1435,9 @@ uv run python mywi.py land export --name=bar --db /tmp/incoming.db --type=pagecs
 ```
 
 Alternative without code change: `MYWI_DATA_DIR=/some/dir uv run python mywi.py …`
-(the file must then be named `mwi.db` inside that directory).
+(the file must then be named `mwi.db` inside that directory, and `settings.py`
+must read the variable, as the template and the files written by the
+installers do).
 
 ---
 
@@ -1508,6 +1508,7 @@ Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` 
 | `make test-integration` | Slow end-to-end tests (network) |
 | `make lint` / `make lint-all` / `make typecheck` | flake8 bug class / full flake8 / mypy — all three block CI |
 | `make bench-cache` / `make bench-links` / `make bench-determinism` | Offline body-links benchmark (see [`benchmarks/body_links/README.md`](benchmarks/body_links/README.md)) |
+| `make image` / `make image-check` | Build the container image, then check it (uid, content of `/app`, settings, CLI); both need Docker |
 | `make test-01` … `make test-05` | Single file shortcuts |
 | `make check` | `test-quick` + `test-cov` (recommended for CI) |
 | `make joss-test` | Replays the JOSS evaluation flow |
@@ -1884,7 +1885,7 @@ sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 mv data/mwi_repaired.db data/mwi.db
 ```
 
-Note: You can temporarily point the app to a different data directory using the `MYWI_DATA_DIR` environment variable; it overrides `settings.py:data_location` for that session.
+Note: You can temporarily point the app to a different data directory using the `MYWI_DATA_DIR` environment variable; it overrides `settings.py:data_location` for that session when `settings.py` reads it, as the template and any file written by the installers do. A `settings.py` that sets `data_location` to a plain path ignores the variable.
 
 # For Developers
 

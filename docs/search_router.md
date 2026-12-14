@@ -32,7 +32,10 @@ Two strategies:
 ## 2. Minimum setup (SearXNG only, no API key)
 
 ```bash
-# 1. Start SearXNG locally (Docker required).
+# 1. Start SearXNG locally (Docker required). Give it its key first, once:
+#    the compose refuses to start without SEARXNG_SECRET, read from
+#    docker/searxng/.env (ignored by git). It listens on 127.0.0.1:8888.
+grep -qs "^SEARXNG_SECRET=" docker/searxng/.env || (umask 077; printf "SEARXNG_SECRET=%s\n" "$(openssl rand -hex 32)" >> docker/searxng/.env)
 cd docker/searxng
 docker compose up -d
 

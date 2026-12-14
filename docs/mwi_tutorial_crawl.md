@@ -498,8 +498,9 @@ Ou directement dans `settings.py`, dictionnaire `url_normalization`.
 Si votre Land Mélenchon a été crawlé **avant** ce sprint, il contient probablement des doublons archive ↔ canonique. La commande `land normalize` les nettoie :
 
 ```bash
-# Backup obligatoire (la base peut faire plusieurs Go)
-cp data/mwi.db data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)
+# Backup obligatoire (la base peut faire plusieurs Go), par SQLite : un simple
+# cp peut perdre les écritures encore dans le WAL
+sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 
 # Migration de la colonne expression.original_url (idempotent)
 uv run python mywi.py db migrate
@@ -989,7 +990,8 @@ done
 ### 10.2 — Toujours sauvegarder avant `db setup`
 
 ```bash
-cp data/mwi.db data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)
+# Par SQLite : un simple cp peut perdre les écritures encore dans le WAL
+sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 ```
 
 ### 10.3 — Utiliser `db migrate` (et jamais `db setup`) sur une base existante

@@ -146,7 +146,9 @@ gelées en tests.
 Ces gestes touchent des données de production ; ils n'ont pas été exécutés.
 
 1. **Sauvegarder la base** avant toute application :
-   `cp data/mwi.db data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)`.
+   `sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"`
+   (un simple `cp` peut perdre les écritures encore dans le WAL), sans autre
+   écrivain sur la base.
    `_merge_one` supprime des `Expression` et le CASCADE emporte médias,
    paragraphes et contenus tagués, sans annulation possible.
 2. **Trois dry-runs de décision** (D1 `path_casefold`, D2 trackers), qui

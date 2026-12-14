@@ -219,10 +219,9 @@ Le projet fournit un script qui automatise toute l'installation. Une seule comma
 **Ce qui se passe sous le capot** :
 
 1. Le script vous pose quelques questions (timezone, dossier de données…) et écrit un fichier `.env`.
-2. Il **construit l'image Docker** (`docker compose build`) — long la première fois (~5 minutes), instantané ensuite.
+2. Il **construit l'image Docker** (`docker compose build`) — long la première fois (~5 minutes), instantané ensuite. L'image fabrique elle-même son `settings.py` à partir de `settings-example.py` ; ses valeurs viennent du fichier `.env`.
 3. Il **démarre le conteneur** en arrière-plan (`docker compose up -d`).
-4. Il copie `settings-example.py` vers `settings.py` à l'intérieur du conteneur.
-5. Il crée la base de données SQLite (`python mywi.py db setup`).
+4. Il crée la base de données SQLite (`python mywi.py db setup`) si le dossier de données n'en contient pas encore ; sur une base déjà là, il lance `db migrate`, qui la garde.
 
 > ⚠️ **Sur Windows, lancez ce script depuis Git Bash, pas PowerShell.** Si vous êtes dans PowerShell, fermez-le et ouvrez Git Bash, puis refaites `cd` jusqu'au dossier `mwi/`.
 
@@ -254,22 +253,17 @@ docker compose up -d --build
 ```
 **Décodage** : `up` démarre les services, `-d` veut dire « *detached* » (en arrière-plan, votre terminal reste libre), `--build` (re)construit l'image avant de démarrer.
 
-```bash
-# 3) Créer settings.py À L'INTÉRIEUR du conteneur (étape obligatoire, à faire une fois)
-docker compose exec mwi bash -lc "cp settings-example.py settings.py"
-```
-**Décodage** : `docker compose exec mwi …` exécute une commande à l'intérieur du conteneur nommé `mwi`. Ici on lance `bash -lc "cp …"` pour copier le fichier d'exemple vers le vrai fichier de configuration.
-
-> ⚠️ Ce fichier `settings.py` n'est **jamais** créé automatiquement. Si vous oubliez cette étape, MWI plantera au démarrage.
+> 💡 Pas de `settings.py` à créer : l'image fabrique le sien au build, à partir de `settings-example.py`, et ses valeurs viennent de `.env`. Pour garder un `settings.py` personnel, montez-le en lecture seule sur `/app/settings.py` (exemple commenté dans `docker-compose.yml`).
 
 ```bash
-# 4) Initialiser la base de données SQLite
+# 3) Initialiser la base de données SQLite (dossier de données neuf)
 docker compose exec mwi python mywi.py db setup
 ```
-**Ce que ça fait** : crée le fichier `data/mwi.db` avec toutes les tables (Land, Expression, Word, Domain…).
+**Décodage** : `docker compose exec mwi …` exécute une commande à l'intérieur du conteneur nommé `mwi`.
+**Ce que ça fait** : crée le fichier `data/mwi.db` avec toutes les tables (Land, Expression, Word, Domain…). `db setup` supprime toutes les tables d'une base existante : si le dossier contient déjà votre base, lancez `db migrate` à la place.
 
 ```bash
-# 5) Vérifier que tout fonctionne : la commande doit afficher "0 lands"
+# 4) Vérifier que tout fonctionne : la commande doit afficher "0 lands"
 docker compose exec mwi python mywi.py land list
 ```
 
@@ -290,7 +284,7 @@ docker compose exec mwi python mywi.py land list
 ```bash
 docker compose exec mwi bash
 ```
-**Ce qui se passe** : votre invite change pour `root@a1b2c3:/app#`. Vous êtes maintenant **à l'intérieur du conteneur**, et vous pouvez taper directement :
+**Ce qui se passe** : votre invite change pour `mwi@a1b2c3:/app$` (le conteneur tourne sous le compte `mwi`, pas sous root). Vous êtes maintenant **à l'intérieur du conteneur**, et vous pouvez taper directement :
 
 ```bash
 python mywi.py land list
@@ -451,15 +445,13 @@ docker run -dit --name mwi -v ~/mywi_data:/app/data mwi:latest
 **Décodage** : `-d` = en arrière-plan, `-i` = interactif, `-t` = avec un terminal ; `--name mwi` nomme le conteneur ; `-v ~/mywi_data:/app/data` synchronise le dossier `~/mywi_data` (sur votre machine) avec `/app/data` (dans le conteneur).
 
 ```bash
-# 3) Créer settings.py dans le conteneur
-docker exec mwi bash -lc "cp settings-example.py settings.py"
-
-# 4) Initialiser la base
+# 3) Initialiser la base (dossier neuf ; sur une base existante : db migrate)
 docker exec -it mwi python mywi.py db setup
 
-# 5) Tester
+# 4) Tester
 docker exec -it mwi python mywi.py land list
 ```
+L'image porte son propre `settings.py`, fait à partir de `settings-example.py` : les réglages passent en variables d'environnement (`-e NOM=valeur` ou `--env-file .env` au `docker run`). Le conteneur tourne sous l'uid `10001` : sur Linux, `~/mywi_data` doit être inscriptible par cet uid.
 
 **Gestion :**
 
@@ -547,11 +539,12 @@ Lancez l'assistant interactif :
 uv run python scripts/install-api.py
 # Chemin B (variante pip, venv activé) : python scripts/install-api.py
 
-# Chemin A
-docker compose exec -it mwi python scripts/install-api.py
+# Chemin A : l'assistant Docker, niveau api, écrit les clés dans .env ; puis redémarrer
+python3 scripts/install-docker-compose.py --level=api
+docker compose up -d
 ```
 
-L'assistant vous demande chaque clé. Si vous n'en avez pas, validez avec **Entrée** pour passer cette ligne. Les clés sont sauvegardées dans `settings.py` (sur votre machine ou dans le conteneur) — elles ne sortent jamais de chez vous.
+L'assistant vous demande chaque clé. Si vous n'en avez pas, validez avec **Entrée** pour passer cette ligne. Les clés sont sauvegardées dans `settings.py` (chemin B) ou dans `.env`, que le compose relaie au conteneur (chemin A) — elles ne sortent jamais de chez vous.
 
 ### 6.2 — Activer les embeddings et la NLI (analyse sémantique)
 
@@ -585,16 +578,12 @@ Playwright pilote un vrai navigateur Chrome pour analyser les pages dont les ima
 uv run python install_playwright.py
 # Chemin B (variante pip, venv activé) : python install_playwright.py
 
-# Chemin A
-docker compose exec mwi python install_playwright.py
+# Chemin A : Chromium et ses bibliothèques système viennent avec le build
+# (posez MYWI_WITH_PLAYWRIGHT_BROWSERS=1 dans .env, puis reconstruisez)
+docker compose up -d --build
 ```
 
-Sur Linux/Docker, certaines bibliothèques système sont nécessaires. La commande ci-dessous les installe en une fois :
-
-```bash
-docker compose exec mwi bash -lc "apt-get update && apt-get install -y libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2"
-docker compose exec mwi python install_playwright.py
-```
+Dans Docker, rien ne s'installe dans le conteneur : le compte `mwi` n'est pas root, et le build installe Chromium avec ses bibliothèques (`playwright install --with-deps chromium`). Sur Linux hors Docker, certaines bibliothèques système sont nécessaires : voir la ligne `apt-get` de la section Playwright du README.
 
 ---
 
@@ -646,11 +635,7 @@ Lisez les logs pour comprendre :
 docker compose logs mwi
 ```
 
-L'erreur la plus fréquente : `settings.py` manquant. Recréez-le :
-
-```bash
-docker compose exec mwi bash -lc "cp settings-example.py settings.py"
-```
+L'image porte son propre `settings.py` : un fichier manquant n'en est plus la cause. Si vous montez un `settings.py` personnel, vérifiez qu'il existe sur votre machine et qu'il s'importe (`uv run python -c "import settings"`). Sur Linux, une erreur d'écriture dans `/app/data` vient du dossier de données : il doit être inscriptible par l'uid `10001` (ou par l'uid choisi dans `MYWI_UID`).
 
 ### 7.7 — `mercury-parser: command not found` lors d'un `land readable`
 
@@ -669,9 +654,10 @@ chmod +x scripts/docker-compose-setup.sh
 Sauvegardez d'abord, **toujours** :
 
 ```bash
-cp data/mwi.db data/mwi.db.bak
+sqlite3 data/mwi.db ".backup data/mwi.db.bak"
 bash scripts/sqlite_recover.sh data/mwi.db data/mwi_repaired.db
 ```
+**Décodage** : `.backup` fait une copie cohérente, WAL compris ; un simple `cp` du fichier peut perdre les dernières écritures. Si SQLite ne lit plus la base, `.backup` échoue : le script de récupération copie alors lui-même les fichiers tels quels, et le dit. Aucun autre programme ne doit écrire dans la base pendant ce temps.
 
 ### 7.10 — macOS : segfault au démarrage avec PyTorch
 

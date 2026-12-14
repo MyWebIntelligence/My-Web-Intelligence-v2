@@ -167,8 +167,9 @@ tavily            no
 > 💡 **Décodage** : le routeur multi-API n'exige aucune clé — une clé absente désactive
 > silencieusement le fournisseur, sans jamais lever d'erreur. Pour ce projet, l'idéal
 > méthodologique est d'avoir au moins **SearXNG** (auto-hébergé, gratuit, illimité) plus un
-> fournisseur commercial pour la triangulation. Pour démarrer SearXNG :
-> `cd docker/searxng && docker compose up -d` (instance locale sur le port 8888, voir
+> fournisseur commercial pour la triangulation. Pour démarrer SearXNG : posez d'abord sa clé
+> `SEARXNG_SECRET` dans `docker/searxng/.env` (le compose refuse de démarrer sans elle), puis
+> `cd docker/searxng && docker compose up -d` (instance locale sur `127.0.0.1:8888`, voir
 > `docs/searxng_setup.md`). On y revient en §4.
 
 ```bash
@@ -312,7 +313,9 @@ Act**. Version illustrative utilisée ici :
 Si `search check` (§1) a montré `searxng : not configured`, démarrez l'instance locale :
 
 ```bash
-# Instance SearXNG locale (Docker) — fournisseur primaire sans clé ni quota
+# Instance SearXNG locale (Docker) — fournisseur primaire sans clé d'API ni quota.
+# Sa clé de session d'abord, une fois (fichier ignoré par git) :
+grep -qs "^SEARXNG_SECRET=" docker/searxng/.env || ( umask 077; printf "SEARXNG_SECRET=%s\n" "$(openssl rand -hex 32)" >> docker/searxng/.env )
 ( cd docker/searxng && docker compose up -d )
 # Laisser quelques secondes au conteneur, puis re-vérifier
 sleep 5 && uv run python mywi.py search check
@@ -642,8 +645,9 @@ deux cas pour chaque URL transformée :
 > Règle d'or : on ne lance jamais `normalize` sans backup ni sans `--dry-run` préalable.
 
 ```bash
-# 1) Sauvegarde de la base (horodatée)
-cp "$DB" "$DB.bak_$(date +%Y%m%d_%H%M%S)"
+# 1) Sauvegarde de la base (horodatée), par SQLite : un simple cp peut perdre
+#    les écritures encore dans le WAL (data/mwi.db-wal)
+sqlite3 "$DB" ".backup '$DB.bak_$(date +%Y%m%d_%H%M%S)'"
 ls -lh "$DB".bak_*
 ```
 
