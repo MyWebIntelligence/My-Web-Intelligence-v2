@@ -141,6 +141,43 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
 
+### Added — `--db` on `prune_malformed_links.py`, which counts the tagged content it deletes
+
+- **The defect.** `scripts/prune_malformed_links.py` deletes malformed
+  orphan pages, and `ON DELETE CASCADE` deletes their tagged content with
+  them: the script counted the pages only. It opened the database of
+  `settings.data_location`, with no way to name another file, and advised
+  a plain `cp` of the database as a backup, which can miss the rows still
+  in the WAL.
+- **The fix.** The dry run and `--apply` print the number of tagged
+  contents that go with the pages, `--apply` before it deletes. `--db PATH`
+  works as `mywi.py --db`: the file must exist, and only the database is
+  re-bound. The backup advice is `sqlite3 ... ".backup ..."`, with the rule:
+  on a copy, with no other writer.
+- Tests: `tests/test_61_maintenance_scripts.py::TestPruneMalformedLinks`,
+  five tests on a temporary database.
+
+### Fixed — `sqlite_recover.sh` backs up through SQLite, `crawl_robuste.sh` takes its land
+
+- **Before.** `scripts/sqlite_recover.sh` backed a database up by copying
+  the file and its `-wal` and `-shm` one by one, which does not make a
+  consistent copy of a database another process still writes.
+  `scripts/crawl_robuste.sh` crawled the land `giletsjaunes` in 230
+  rounds, both written in the script.
+- **Now.** `sqlite_recover.sh` backs up by `.backup`, one consistent file
+  with the WAL rows in it; when SQLite cannot read the file, it copies the
+  three files as they are and says so. It still forces a WAL checkpoint on
+  the source: run it with no other writer. As before, a missing input
+  file stops it with code `1`; the `.backup` step does not create it.
+  `crawl_robuste.sh` takes the land name as its first argument, required,
+  and the number of rounds as its second (default `230`); without a land
+  name it prints its usage and exits `2`. Its header says when `land crawl`
+  exits non-zero, which is what triggers a retry.
+- Tests: `tests/test_61_maintenance_scripts.py::TestShellScripts`, seven
+  tests (skipped without `bash`, the recovery ones also without
+  `sqlite3`): six run the scripts, one checks that no script advises a
+  plain `cp` of the database.
+
 ### Fixed — the Docker setup script keeps an existing database
 
 - **The defect.** `scripts/docker-compose-setup.sh` ran `db setup` at each

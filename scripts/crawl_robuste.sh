@@ -1,4 +1,21 @@
 #!/bin/bash
+# Retry loop around `land crawl`, in rounds of --limit=100 pages.
+#
+# Usage: bash scripts/crawl_robuste.sh LAND_NAME [ROUNDS]
+#   LAND_NAME  the land to crawl (required)
+#   ROUNDS     number of rounds (default: 230)
+#
+# A round is retried when `land crawl` exits non-zero, which it does when
+# the land is unknown, when every page it attempted failed, or when a write
+# was lost to a lock held by another writer. A round where some pages failed
+# exits 0, with its count, and is not retried.
+
+if [ -z "${1:-}" ] || ! [[ "${2:-230}" =~ ^[0-9]+$ ]]; then
+    echo "Usage: bash scripts/crawl_robuste.sh LAND_NAME [ROUNDS]" >&2
+    exit 2
+fi
+LAND_NAME="$1"
+ROUNDS="${2:-230}"
 
 MAX_RETRIES=3
 LOG_FILE="crawl_errors.log"
@@ -8,7 +25,7 @@ fail_count=0
 
 try_block() {
     echo "Début du tour $1 - Tentative $2"
-    python mywi.py land crawl --name=giletsjaunes --depth=0 --limit=100 2>&1
+    python mywi.py land crawl --name="$LAND_NAME" --depth=0 --limit=100 2>&1
     return $?
 }
 
@@ -17,7 +34,7 @@ catch_block() {
     sleep $2
 }
 
-for ((i=1; i<=230; i++)); do
+for ((i=1; i<=ROUNDS; i++)); do
     attempt=1
     success=0
     

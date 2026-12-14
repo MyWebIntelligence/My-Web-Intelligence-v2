@@ -2,7 +2,11 @@
 set -euo pipefail
 
 # SQLite non-destructive recovery helper
-# - Backs up original DB (+ WAL/SHM)
+# - Backs up the original DB through SQLite (`.backup`, one consistent file,
+#   WAL included); if SQLite cannot read it, copies the DB and its -wal and
+#   -shm files as they are, and says so
+# - Then forces a WAL checkpoint on the source (it writes to the source
+#   file: run it with no other writer on the database)
 # - Attempts `.recover` (preferred), falls back to `.dump`
 # - Rebuilds into a new database file
 # - Runs integrity checks and lists tables
@@ -27,10 +31,20 @@ echo "[i] sqlite3 version: $(sqlite3 -version || echo 'sqlite3 not found')"
 echo "[i] Creating work directories under: $WORK_DIR"
 mkdir -p "$DUMP_DIR" "$LOG_DIR" "$BACKUP_DIR"
 
-echo "[i] Backing up original DB files"
-cp -p "$IN_DB" "$BACKUP_DIR/" || { echo "[!] Cannot copy $IN_DB"; exit 1; }
-[ -f "${IN_DB}-wal" ] && cp -p "${IN_DB}-wal" "$BACKUP_DIR/" || true
-[ -f "${IN_DB}-shm" ] && cp -p "${IN_DB}-shm" "$BACKUP_DIR/" || true
+[ -f "$IN_DB" ] || { echo "[!] No such file: $IN_DB"; exit 1; }
+BACKUP_FILE="$BACKUP_DIR/$(basename "$IN_DB")"
+echo "[i] Backing up original DB through SQLite (.backup)"
+set +e
+sqlite3 "$IN_DB" ".backup '$BACKUP_FILE'" 2>"$LOG_DIR/backup.err"
+BACKUP_STATUS=$?
+set -e
+if [ "$BACKUP_STATUS" -ne 0 ]; then
+  # A database too damaged for SQLite to read: keep its bytes as they are.
+  echo "[!] .backup failed (see $LOG_DIR/backup.err): copying the DB files as they are"
+  cp -p "$IN_DB" "$BACKUP_FILE" || { echo "[!] Cannot copy $IN_DB"; exit 1; }
+  [ -f "${IN_DB}-wal" ] && cp -p "${IN_DB}-wal" "$BACKUP_DIR/" || true
+  [ -f "${IN_DB}-shm" ] && cp -p "${IN_DB}-shm" "$BACKUP_DIR/" || true
+fi
 
 echo "[i] Attempting WAL checkpoint (best-effort)"
 set +e

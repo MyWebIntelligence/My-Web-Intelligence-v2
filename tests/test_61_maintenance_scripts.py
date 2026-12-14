@@ -1,0 +1,269 @@
+"""Maintenance scripts outside the dispatch: what they delete, where they write.
+
+The scripts of `scripts/` that write a database are run by hand, on a copy,
+with no other writer. These tests pin what they announce before deleting,
+which file they open, and how they back a database up.
+"""
+import importlib.util
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = REPO_ROOT / 'scripts'
+
+CORRUPT_URL = 'https://example.com/a)(b'
+
+
+def _load_script(name):
+    """Load a script of `scripts/` by its path, under its own module name."""
+    spec = importlib.util.spec_from_file_location(name[:-3], SCRIPTS / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _orphan_with_tagged_content(model, land_name='prune'):
+    """A land with a clean page and a malformed orphan carrying one excerpt."""
+    land = model.Land.create(name=land_name, description='d')
+    domain = model.Domain.create(name='example.com')
+    model.Expression.create(land=land, domain=domain, url='https://example.com/ok', depth=0)
+    orphan = model.Expression.create(land=land, domain=domain, url=CORRUPT_URL, depth=1)
+    tag = model.Tag.create(land=land, name='t', sorting=0, color='#000000')
+    model.TaggedContent.create(tag=tag, expression=orphan, text='x', from_char=0, to_char=1)
+    return orphan
+
+
+def _bind(model, db_path):
+    """Point the global database of the model at another file."""
+    if not model.DB.is_closed():
+        model.DB.close()
+    model.DB.init(str(db_path), pragmas=model.SQLITE_PRAGMAS)
+
+
+class TestPruneMalformedLinks:
+    """`scripts/prune_malformed_links.py` says what the cascade takes.
+
+    Deleting a node deletes its tagged content by `ON DELETE CASCADE`: the
+    annotations of a reader went with it, and the script counted only the
+    nodes. It also opened the database of `settings.data_location`, with no
+    way to name another file.
+    """
+
+    TAGGED = re.compile(r'\b1 tagged content\(s\)')
+
+    @pytest.fixture()
+    def script(self):
+        return _load_script('prune_malformed_links.py')
+
+    def test_dry_run_counts_the_tagged_content_at_stake(self, fresh_db, script,
+                                                        monkeypatch, capsys):
+        model = fresh_db['model']
+        orphan = _orphan_with_tagged_content(model)
+        monkeypatch.setattr(sys, 'argv', ['prune_malformed_links.py', '--land=prune'])
+
+        assert script.main() == 0
+
+        out = capsys.readouterr().out
+        assert self.TAGGED.search(out), out
+        assert model.Expression.get_or_none(model.Expression.id == orphan.id) is not None
+        assert model.TaggedContent.select().count() == 1
+
+    def test_apply_announces_the_count_before_deleting(self, fresh_db, script,
+                                                       monkeypatch, capsys):
+        model = fresh_db['model']
+        _orphan_with_tagged_content(model)
+        monkeypatch.setattr(sys, 'argv',
+                            ['prune_malformed_links.py', '--land=prune', '--apply'])
+
+        assert script.main() == 0
+
+        out = capsys.readouterr().out
+        announced = self.TAGGED.search(out)
+        assert announced, out
+        assert announced.start() < out.index('Deleted 1 malformed orphan node(s)'), out
+        assert model.Expression.select().where(
+            model.Expression.url == CORRUPT_URL).count() == 0
+        assert model.TaggedContent.select().count() == 0
+
+    def test_count_spans_every_chunk(self, fresh_db, script, monkeypatch, capsys):
+        """The count reads the ids by chunks of `CHUNK`: every chunk counts,
+        each once (one excerpt on the first orphan, two on the second)."""
+        model = fresh_db['model']
+        orphan = _orphan_with_tagged_content(model)
+        second = model.Expression.create(land=orphan.land, domain=orphan.domain,
+                                         url=CORRUPT_URL + '2', depth=1)
+        tag = model.Tag.get(model.Tag.land == orphan.land)
+        for text in ('y', 'z'):
+            model.TaggedContent.create(tag=tag, expression=second, text=text,
+                                       from_char=0, to_char=1)
+        monkeypatch.setattr(script, 'CHUNK', 1)
+        monkeypatch.setattr(sys, 'argv', ['prune_malformed_links.py', '--land=prune'])
+
+        assert script.main() == 0
+
+        out = capsys.readouterr().out
+        assert '2 malformed orphan node(s) matched' in out, out
+        assert re.search(r'\b3 tagged content\(s\)', out), out
+
+    def test_db_option_targets_the_given_file(self, fresh_db, script, tmp_path, monkeypatch):
+        """Same land name in both files: only the one named by --db is pruned."""
+        model, controller, core = fresh_db['model'], fresh_db['controller'], fresh_db['core']
+        default = model.DB.database
+        _orphan_with_tagged_content(model)
+        other = tmp_path / 'other.db'
+        try:
+            _bind(model, other)
+            assert controller.DbController.setup(core.Namespace()) == 1
+            _orphan_with_tagged_content(model)
+            _bind(model, default)
+            monkeypatch.setattr(sys, 'argv', ['prune_malformed_links.py', '--db', str(other),
+                                              '--land=prune', '--apply'])
+
+            assert script.main() == 0
+
+            _bind(model, other)
+            assert model.Expression.select().where(
+                model.Expression.url == CORRUPT_URL).count() == 0
+            _bind(model, default)
+            assert model.Expression.select().where(
+                model.Expression.url == CORRUPT_URL).count() == 1
+        finally:
+            _bind(model, default)
+
+    def test_db_option_refuses_a_missing_file(self, fresh_db, script, tmp_path, monkeypatch):
+        missing = tmp_path / 'missing.db'
+        monkeypatch.setattr(sys, 'argv', ['prune_malformed_links.py', '--db', str(missing),
+                                          '--land=prune'])
+        default = fresh_db['model'].DB.database
+        try:
+            with pytest.raises(SystemExit) as exc:
+                script.main()
+        finally:
+            _bind(fresh_db['model'], default)
+
+        assert exc.value.code not in (0, None)
+        assert 'file not found' in str(exc.value.code), exc.value.code
+        assert not missing.exists()
+
+
+needs_sqlite3 = pytest.mark.skipif(shutil.which('sqlite3') is None,
+                                   reason='the recovery script needs the sqlite3 shell')
+
+
+@pytest.mark.skipif(shutil.which('bash') is None, reason='the shell scripts need bash')
+class TestShellScripts:
+    """`sqlite_recover.sh` backs up through SQLite; `crawl_robuste.sh` names its land.
+
+    The recovery script copied the database and its `-wal` and `-shm` files
+    one by one, which does not make a consistent copy of a live WAL
+    database. The crawl loop had a land and a number of rounds written in.
+    """
+
+    @staticmethod
+    def _bash(tmp_path, script, args, fakes=()):
+        """Run a script of `scripts/` by bash, with logging fakes first on the PATH."""
+        fakebin = tmp_path / 'bin'
+        fakebin.mkdir(exist_ok=True)
+        log = tmp_path / 'calls.log'
+        for name in fakes:
+            body = '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' % log if name != 'sleep' \
+                else '#!/bin/sh\nexit 0\n'
+            (fakebin / name).write_text(body, encoding='utf-8')
+            (fakebin / name).chmod(0o755)
+        env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ.get('PATH', ''))
+        result = subprocess.run(['bash', str(SCRIPTS / script), *args], cwd=tmp_path,
+                                capture_output=True, text=True, env=env, timeout=120,
+                                stdin=subprocess.DEVNULL)
+        calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+        return result, calls
+
+    @staticmethod
+    def _backups(tmp_path):
+        return sorted((tmp_path / 'out').glob('sqlite_repair_*/backup/*'))
+
+    @needs_sqlite3
+    def test_recover_backs_up_through_sqlite(self, tmp_path):
+        """A WAL database still open elsewhere: one consistent file, WAL rows in."""
+        source = tmp_path / 'mwi.db'
+        con = sqlite3.connect(str(source))
+        con.execute('PRAGMA journal_mode=wal')
+        con.execute('PRAGMA wal_autocheckpoint=0')
+        con.execute('CREATE TABLE land (id INTEGER PRIMARY KEY, name TEXT)')
+        con.executemany('INSERT INTO land (name) VALUES (?)', [('l%d' % i,) for i in range(50)])
+        con.commit()
+        try:
+            assert (tmp_path / 'mwi.db-wal').exists(), 'the rows must still sit in the WAL'
+            result, _ = self._bash(tmp_path, 'sqlite_recover.sh',
+                                   [str(source), str(tmp_path / 'out' / 'repaired.db')])
+        finally:
+            con.close()
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        backups = self._backups(tmp_path)
+        assert [p.name for p in backups] == ['mwi.db'], backups
+        check = sqlite3.connect(str(backups[0]))
+        try:
+            assert check.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+            assert check.execute('SELECT count(*) FROM land').fetchone()[0] == 50
+        finally:
+            check.close()
+
+    @needs_sqlite3
+    def test_recover_falls_back_on_an_unreadable_file(self, tmp_path):
+        """`.backup` cannot read it: the bytes are copied as they are, and it is said."""
+        source = tmp_path / 'mwi.db'
+        junk = b'a file that is not a database\n' * 8
+        source.write_bytes(junk)
+
+        result, _ = self._bash(tmp_path, 'sqlite_recover.sh',
+                               [str(source), str(tmp_path / 'out' / 'repaired.db')])
+
+        backups = self._backups(tmp_path)
+        assert [p.name for p in backups] == ['mwi.db'], backups
+        assert backups[0].read_bytes() == junk
+        assert '.backup failed' in result.stdout, result.stdout
+
+    @needs_sqlite3
+    def test_recover_refuses_a_missing_file(self, tmp_path):
+        """Guard, green before and after: `sqlite3` would create the file it backs up."""
+        missing = tmp_path / 'typo.db'
+
+        result, _ = self._bash(tmp_path, 'sqlite_recover.sh',
+                               [str(missing), str(tmp_path / 'out' / 'repaired.db')])
+
+        assert result.returncode != 0
+        assert not missing.exists()
+
+    @pytest.mark.parametrize('args', [[], ['airegulation', 'many']],
+                             ids=['no land name', 'rounds not a number'])
+    def test_crawl_loop_requires_a_land_name(self, tmp_path, args):
+        result, calls = self._bash(tmp_path, 'crawl_robuste.sh', args,
+                                   fakes=('python', 'sleep'))
+
+        assert result.returncode != 0
+        assert 'Usage' in result.stderr, result.stderr
+        assert calls == [], 'python was called: %s' % calls[:3]
+
+    def test_crawl_loop_runs_the_given_land(self, tmp_path):
+        result, calls = self._bash(tmp_path, 'crawl_robuste.sh', ['airegulation', '2'],
+                                   fakes=('python', 'sleep'))
+
+        assert result.returncode == 0, result.stderr
+        assert calls == ['mywi.py land crawl --name=airegulation --depth=0 --limit=100'] * 2
+
+    def test_no_script_recommends_a_plain_copy(self):
+        """A plain `cp` of a WAL database can miss committed rows: none is advised."""
+        plain_copy = re.compile(r'\bcp\s+(?:-\S+\s+)*["\']?(?:\./)?data/mwi\.db\b')
+        advising = sorted(
+            '%s:%d' % (path.relative_to(REPO_ROOT), n)
+            for path in SCRIPTS.rglob('*') if path.is_file() and path.suffix in ('.py', '.sh')
+            for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1)
+            if plain_copy.search(line))
+        assert not advising, 'a plain copy is advised at %s' % advising

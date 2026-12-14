@@ -293,7 +293,7 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 **Utilities**
 - `scripts/install-nltk.py` — downloads the `punkt` and `punkt_tab` tokenizers required by NLTK. Run `uv run python scripts/install-nltk.py`.
-- `scripts/crawl_robuste.sh` — sample retry loop around `land crawl`; edit the land name/limits before running. Execute with `bash scripts/crawl_robuste.sh`.
+- `scripts/crawl_robuste.sh` — retry loop around `land crawl`, in rounds of 100 pages. Execute with `bash scripts/crawl_robuste.sh LAND_NAME [ROUNDS]` (the land name is required, `ROUNDS` defaults to 230); a round is retried when `land crawl` exits non-zero.
 - `scripts/install_utils.py` — shared helper library for the interactive installers (not executable on its own).
 
 ---
@@ -1492,6 +1492,7 @@ worth copying here.
 | `test_58` | Scoped saves: a command writes the columns it changes, an edit made meanwhile by another connection survives |
 | `test_59` | Output contract: progress markers, export count and result lines that MyWebAPI reads, summary lines |
 | `test_60` | Packaging, without Docker: the build context, the image and the files that build or start it |
+| `test_61` | Maintenance scripts: what `prune_malformed_links.py` deletes and from which file, the backup of `sqlite_recover.sh`, the arguments of `crawl_robuste.sh` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
@@ -1862,7 +1863,8 @@ scripts/sqlite_recover.sh data/mwi.db data/mwi_repaired.db
 ```
 
 What it does:
-- Backs up `data/mwi.db` (+ `-wal` / `-shm` if present) to `data/sqlite_repair_<timestamp>/backup/`
+- Backs up `data/mwi.db` through SQLite (`.backup`: one consistent file, WAL included) to `data/sqlite_repair_<timestamp>/backup/`; when SQLite cannot read it, copies the file and its `-wal` / `-shm` as they are, and says so
+- Forces a WAL checkpoint on `data/mwi.db` itself: run it with no other writer on the database
 - Attempts `.recover` first, falls back to `.dump` into `data/sqlite_repair_<timestamp>/dump/`
 - Rebuilds `data/mwi_repaired.db`, runs `PRAGMA integrity_check;` and lists tables under `data/sqlite_repair_<timestamp>/logs/`
 

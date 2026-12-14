@@ -295,7 +295,7 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 **Utilitaires**
 - `scripts/install-nltk.py` — télécharge les tokenizers `punkt` et `punkt_tab` requis par NLTK. Lancez `uv run python scripts/install-nltk.py`.
-- `scripts/crawl_robuste.sh` — exemple de boucle de relance autour de `land crawl` ; modifiez le nom du land et les limites avant de le lancer. Exécutez-le avec `bash scripts/crawl_robuste.sh`.
+- `scripts/crawl_robuste.sh` — boucle de relance autour de `land crawl`, par tours de 100 pages. Exécutez-le avec `bash scripts/crawl_robuste.sh LAND_NAME [ROUNDS]` (le nom du land est obligatoire, `ROUNDS` vaut 230 par défaut) ; un tour est relancé quand `land crawl` sort avec un code non nul.
 - `scripts/install_utils.py` — bibliothèque d'utilitaires partagée par les assistants d'installation interactifs (non exécutable seule).
 
 ---
@@ -1518,6 +1518,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_58` | Écritures restreintes : une commande n'écrit que les colonnes qu'elle modifie, une modification faite entre-temps par une autre connexion est conservée |
 | `test_59` | Contrat de sortie : marqueurs de progression, compte d'export et lignes de résultat que lit MyWebAPI, lignes de résumé |
 | `test_60` | Empaquetage, sans Docker : le contexte de build, l'image et les fichiers qui la construisent ou la lancent |
+| `test_61` | Scripts de maintenance : ce que supprime `prune_malformed_links.py` et dans quel fichier, la sauvegarde de `sqlite_recover.sh`, les arguments de `crawl_robuste.sh` |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1888,7 +1889,8 @@ scripts/sqlite_recover.sh data/mwi.db data/mwi_repaired.db
 ```
 
 Ce que fait le script :
-- Sauvegarde `data/mwi.db` (+ `-wal` / `-shm` s'ils existent) dans `data/sqlite_repair_<timestamp>/backup/`
+- Sauvegarde `data/mwi.db` par SQLite (`.backup` : un seul fichier cohérent, WAL compris) dans `data/sqlite_repair_<timestamp>/backup/` ; si SQLite ne peut pas le lire, copie le fichier et ses `-wal` / `-shm` tels quels, et le signale
+- Force un point de contrôle du WAL sur `data/mwi.db` lui-même : à lancer sans autre écrivain sur la base
 - Tente d'abord `.recover`, se replie sur `.dump` dans `data/sqlite_repair_<timestamp>/dump/`
 - Reconstruit `data/mwi_repaired.db`, exécute `PRAGMA integrity_check;` et liste les tables sous `data/sqlite_repair_<timestamp>/logs/`
 
