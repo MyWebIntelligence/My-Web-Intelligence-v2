@@ -65,7 +65,8 @@ def command_input():
     parser.add_argument('object',
                         metavar='object',
                         type=str,
-                        help='Object to interact with [db, land, request]')
+                        help='Object to interact with '
+                             '[db, domain, land, tag, embedding, heuristic, search]')
     parser.add_argument('verb',
                         metavar='verb',
                         type=str,

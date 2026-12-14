@@ -343,7 +343,8 @@ class DbController:
 
         Args:
             args: Namespace object containing command-line arguments. Optional arguments:
-                - dryrun: If True, only displays what would be changed without modifying database
+                - dry_run (`--dry-run`): If True, only displays what would be changed without
+                  modifying database
                 - limit: Maximum number of expressions to process (for testing)
 
         Returns:
@@ -1986,8 +1987,9 @@ class LandController:
             links} JSON, tags array + nested seorank), 'htmldump' (zip of
             raw stored HTML).
 
-            --fullhtml=TRUE (nodelinkcsv only): also emit the raw-HTML closed
-            link network — 4 extra *fullhtml.csv files built from every <a href>
+            --fullhtml=TRUE (nodelinkcsv only): write the raw-HTML closed
+            link network instead of the MyWI one — 4 *fullhtml.csv files, in
+            place of the 4 MyWI files, built from every <a href>
             of expression.html (requires a land crawled with --fullhtml).
             pageslinksfullhtml carries weight (anchor multiplicity) and in_mywi
             (1 if the edge also exists in ExpressionLink), enabling a direct
@@ -2009,8 +2011,8 @@ class LandController:
             minimum_relevance = args.minrel
             print("Minimum relevance set to %s" % minimum_relevance)
 
-        # --fullhtml (modifier, not a type): when TRUE, nodelinkcsv also emits
-        # the raw-HTML link network files. CLI value is 'TRUE'/'FALSE'/None
+        # --fullhtml (modifier, not a type): when TRUE, nodelinkcsv emits the
+        # raw-HTML link network files instead of the MyWI ones. CLI value is 'TRUE'/'FALSE'/None
         # (None = absent); 'FALSE' is not falsy-by-default, so parse explicitly.
         fullhtml_raw = core.get_arg_option('fullhtml', args, set_type=str, default=None)
         store_html = (fullhtml_raw is not None and fullhtml_raw.upper() == 'TRUE')

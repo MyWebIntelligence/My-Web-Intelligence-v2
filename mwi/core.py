@@ -3477,8 +3477,9 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
         land: The Land object to export.
         export_type: The export format (e.g., 'pagecsv', 'pagegexf', 'corpus').
         minimum_relevance: Minimum relevance score filter for expressions.
-        fullhtml: When True and export_type == 'nodelinkcsv', also emit the
-            raw-HTML link network files (*fullhtml.csv). Ignored otherwise.
+        fullhtml: When True and export_type == 'nodelinkcsv', emit the
+            raw-HTML link network files (*fullhtml.csv) instead of the MyWI
+            ones. Ignored otherwise.
         method: For pseudolinks, restrict the export to one similarity method
             ('cosine', 'verbatim', 'nli', 'cosine_lsh'). None exports all.
         resolve_twins: nodelinkcsv only. Re-attach body links stored towards

@@ -437,7 +437,7 @@ class Media(BaseModel):
             NEAR-duplicate detection: the same image recompressed or resized
             keeps a close fingerprint. NULL for every media analysed before
             migration 016.
-            Maximum 64 characters, nullable.
+            Maximum 16 characters, nullable.
         content_tags (TextField): JSON string of content tags, nullable.
         nsfw_score (FloatField): Not-safe-for-work score if analyzed, nullable.
         analyzed_at (DateTimeField): Timestamp when analysis was performed,
@@ -627,13 +627,13 @@ class Paragraph(BaseModel):
             depended on the order in which lands had been processed. The
             embedding is still computed once per (text_hash, model_name):
             occurrences share the cost, not the row.
-            Maximum 64 characters, unique, indexed.
+            Maximum 64 characters, indexed; unique with the expression only.
         created_at (DateTimeField): Timestamp when the paragraph was created.
             Automatically set to current datetime on creation.
         Meta: Inner class defining custom table name.
 
     Notes:
-        The text_hash field ensures that duplicate paragraphs are not stored.
+        The (expression, text_hash) index keeps a page from storing a paragraph twice.
         Paragraphs are ordered within an expression using para_index.
         Used in conjunction with ParagraphEmbedding for semantic analysis.
     """

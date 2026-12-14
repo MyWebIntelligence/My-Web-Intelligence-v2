@@ -19,6 +19,7 @@ argparse or from the engine (`core.UsageError`).
 """
 
 import os
+import re
 import subprocess
 import sys
 
@@ -485,6 +486,21 @@ class TestRealProcessExitCodes:
             assert 'unrecognized arguments: %s' % token in proc.stderr, token
             assert not [line for line in proc.stdout.splitlines()
                         if line.startswith('mywebintelligence')], token
+
+    def test_help_names_the_seven_dispatch_objects(self):
+        """The help of `object` lists the keys of the dispatch, and no other.
+
+        It said `[db, land, request]`: `request` is no object, and five of
+        the seven were missing.
+        """
+        proc = subprocess.run([sys.executable, 'mywi.py', '--help'], cwd=REPO_ROOT,
+                              capture_output=True, text=True)
+
+        assert proc.returncode == 0, proc.stderr
+        listed = re.search(r'Object to interact with \[([^\]]*)\]', ' '.join(proc.stdout.split()))
+        assert listed, proc.stdout
+        assert [name.strip() for name in listed.group(1).split(',')] == [
+            'db', 'domain', 'land', 'tag', 'embedding', 'heuristic', 'search']
 
 
 # `mywi.main` run on a substitute `mwi.cli` whose command prints one line and

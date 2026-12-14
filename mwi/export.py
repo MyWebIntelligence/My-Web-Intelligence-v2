@@ -88,8 +88,9 @@ class Export:
             export_type: The format type for export (e.g., 'pagecsv', 'gexf', 'corpus').
             land: The Land model instance representing the research project.
             minimum_relevance: Minimum relevance score threshold for including expressions.
-            fullhtml: When True (and export_type == 'nodelinkcsv'), also emit the
-                raw-HTML link network files (*fullhtml.csv). Ignored otherwise.
+            fullhtml: When True (and export_type == 'nodelinkcsv'), emit the
+                raw-HTML link network files (*fullhtml.csv) instead of the
+                MyWI ones. Ignored otherwise.
             link_profile: which structural link kinds belong to the exported
                 network (sprint body-links). Unknown names fall back to the
                 default rather than raising mid-export.
