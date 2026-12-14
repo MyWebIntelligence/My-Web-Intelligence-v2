@@ -65,6 +65,30 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   carries tagged excerpts. A lock met while the dynamic media of a page are
   extracted leaves the page with its text, without those media.
 
+### Fixed — a scoring error is no longer a relevance of `0`
+
+- **The defect.** `core.expression_relevance` caught every exception of
+  the tokenizer or the stemmer, printed it and returned `0`: a page whose
+  scoring failed was stored as irrelevant, below every `--minrel`, and
+  `land consolidate` replaced the failed score by the stored one and
+  counted the page as processed.
+- **The fix.** `expression_relevance` lets the error through, and each
+  caller counts it as the error of its unit. `land crawl` and
+  `land readable`: the page joins the error count of the batch and is not
+  saved, so the next run tries it again. `land consolidate`: the
+  expression is an error, before any write; its score, links and media
+  stay. `land addterm` and `land relemm` (`core.land_relevance`): the row
+  keeps its stored score, the loop goes on, and a closing line counts
+  both, `Relevance: <n> expressions updated, <e> kept on a scoring error`.
+  The OpenRouter gate of the crawl workers and of `land readable` keeps
+  its fallback on the lexical score; the scoring call left its `try`, so a
+  scoring error is no longer printed as an `OpenRouter gate error` and
+  scored a second time.
+- Tests: `tests/test_26_multilang.py::TestExpressionRelevance`, six tests:
+  `expression_relevance` raises, `land_relevance` keeps the stored score,
+  and the error counted by `land consolidate`, `land crawl`, the deprecated
+  `core.crawl_expression` and `land readable`.
+
 ### Changed — export files are named by their type, the success line prints the path written
 
 - **The defect.** The three `pseudolinks*` exports wrote a CSV without

@@ -1013,10 +1013,11 @@ class MercuryReadablePipeline:
 
         # Recalcul de la pertinence si le contenu a changé (avec garde-fou OpenRouter)
         if 'readable' in update.field_updates:
-            relevance = None
+            # A scoring error is raised to the batch, which counts the page
+            # as an error and saves nothing; a gate error keeps the score.
+            relevance = self._calculate_relevance(dictionary, expression)
             try:
                 import settings
-                relevance = self._calculate_relevance(dictionary, expression)
                 if (
                         self.llm_enabled
                         and getattr(settings, 'openrouter_enabled', False)
@@ -1033,7 +1034,6 @@ class MercuryReadablePipeline:
                         relevance = 0
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
-                relevance = self._calculate_relevance(dictionary, expression)
 
             setattr(expression, 'relevance', relevance)
             if relevance and relevance > 0:

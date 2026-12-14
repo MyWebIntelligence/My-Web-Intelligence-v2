@@ -1924,6 +1924,14 @@ Notes:
 
 If enabled, pages are first judged by an LLM (via OpenRouter) as relevant (yes) or not (no). A "no" sets `relevance=0` and skips further processing; otherwise, the classic weighted relevance is computed. This applies during crawl/readable/`llm validate`, but not during bulk recomputation (`land addterm`). `land consolidate` does not call the LLM by default but **respects** any stored `validllm='non'` verdict (and can re-run the gate with `--llm=true`).
 
+A gate error falls back on the weighted relevance. An error of the weighted
+relevance itself (the tokenizer or the stemmer raising) is not a relevance of
+`0`: `land crawl` and `land readable` count the page as an error and do not
+save it, so the next run tries it again; `land consolidate` counts it as an
+error and leaves the expression as it was; `land addterm` and `land relemm`
+keep its stored score and close on
+`Relevance: <n> expressions updated, <e> kept on a scoring error`.
+
 The prompts are **English everywhere** and explicitly state the project's working
 language (e.g. *"The project's working language is French (fr)"*), instructing the
 model to reason within the project's cultural and linguistic context. The yes/no

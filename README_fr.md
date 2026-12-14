@@ -1950,6 +1950,14 @@ Remarques :
 
 Si elle est activée, les pages sont d'abord jugées par un LLM (via OpenRouter) comme pertinentes (oui) ou non (non). Un « non » fixe `relevance=0` et interrompt la suite du traitement ; sinon, la pertinence pondérée classique est calculée. Cela s'applique pendant crawl/readable/`llm validate`, mais pas lors du recalcul en masse (`land addterm`). `land consolidate` n'appelle pas le LLM par défaut mais **respecte** tout verdict `validllm='non'` stocké (et peut relancer la gate avec `--llm=true`).
 
+Une erreur de la gate se replie sur la pertinence pondérée. Une erreur de la
+pertinence pondérée elle-même (le tokeniseur ou la racinisation qui lèvent)
+n'est pas une pertinence de `0` : `land crawl` et `land readable` comptent la
+page en erreur et ne l'enregistrent pas, la passe suivante la retente ;
+`land consolidate` la compte en erreur et laisse l'expression telle qu'elle
+était ; `land addterm` et `land relemm` gardent son score stocké et finissent
+sur `Relevance: <n> expressions updated, <e> kept on a scoring error`.
+
 Les prompts sont **en anglais partout** et énoncent explicitement la langue de
 travail du projet (par ex. *« The project's working language is French (fr) »*),
 en demandant au modèle de raisonner dans le contexte culturel et linguistique du

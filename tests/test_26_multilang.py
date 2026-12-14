@@ -11,12 +11,23 @@ Covers:
 - land relemm retro-fit verb
 """
 
+import asyncio
 import importlib.util
 import os
+from datetime import datetime
 from types import SimpleNamespace
 
 import peewee
 import pytest
+
+# A page the term "maison" matches, long enough for the crawl extraction.
+PAGE_HTML = """<!DOCTYPE html><html lang="fr"><head>
+<title>Une maison</title></head><body><article>
+<p>Premier paragraphe sur la maison, assez long pour que l extraction le
+retienne comme du contenu principal et non comme du gabarit de navigation.</p>
+<p>Second paragraphe sur la maison, encore de la prose pour depasser le seuil
+des cent caracteres exige avant d accepter une extraction locale.</p>
+</article></body></html>"""
 
 
 def _load_migration_011():
@@ -142,6 +153,157 @@ class TestExpressionRelevance:
         assert core._resolve_text_lang(expr_foreign) == "fr"
         expr_nolang = SimpleNamespace(land=SimpleNamespace(lang=None), lang=None)
         assert core._resolve_text_lang(expr_nolang) == "fr"
+
+    # A scoring error is not a score of 0: each caller counts it as the
+    # error of its unit and writes nothing for it.
+
+    @staticmethod
+    def _scored_page(env, name, **fields):
+        """A French land with the term "maison", and one of its pages."""
+        m, core = env["model"], env["core"]
+        land = m.Land.create(name=name, description="t", lang="fr")
+        env["controller"].LandController.addterm(
+            core.Namespace(land=name, terms="maison"))
+        domain = m.Domain.create(name="%s.example" % name.replace("_", "-"))
+        expr = m.Expression.create(land=land, domain=domain, depth=0,
+                                   url="https://%s/page" % domain.name, **fields)
+        return land, expr
+
+    @staticmethod
+    def _failing_stemmer(core, monkeypatch, word=None):
+        """Stemming raises, on every word or on `word` alone."""
+        real = core.stem_word
+
+        def stem_word(token, lang='fr'):
+            if word is None or token == word:
+                raise RuntimeError("stemmer down")
+            return real(token, lang)
+
+        monkeypatch.setattr(core, "stem_word", stem_word)
+
+    def test_scoring_error_is_raised_not_zeroed(self, fresh_db, monkeypatch):
+        core = fresh_db["core"]
+        land, expr = self._scored_page(fresh_db, "ml_err", title="La maison",
+                                       readable="Une maison.")
+        dictionary = core.get_land_dictionary(land)
+        self._failing_stemmer(core, monkeypatch)
+
+        with pytest.raises(RuntimeError, match="stemmer down"):
+            core.expression_relevance(dictionary, expr)
+
+    def test_land_relevance_keeps_the_stored_score_on_error(self, fresh_db,
+                                                            monkeypatch, capsys):
+        """The page whose scoring fails keeps its stored score, the loop goes
+        on with the next page, and the closing line counts both."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, broken = self._scored_page(fresh_db, "ml_err_land", title="La panne",
+                                         readable="Une maison en panne.", relevance=7)
+        sound = m.Expression.create(land=land, domain=broken.domain, depth=0,
+                                    url="https://ml-err-land.example/sound",
+                                    title="La maison", readable="Une maison.",
+                                    relevance=7)
+        self._failing_stemmer(core, monkeypatch, word="panne")
+
+        core.land_relevance(land)
+
+        out = capsys.readouterr().out
+        assert m.Expression.get_by_id(broken.id).relevance == 7
+        assert m.Expression.get_by_id(sound.id).relevance == 11
+        assert "Relevance: 1 expressions updated, 1 kept on a scoring error" in out
+
+    def test_consolidate_counts_a_scoring_error(self, fresh_db, monkeypatch, capsys):
+        """The error joins the counter of the loop before any write: the
+        stored score and the outgoing link stay."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, expr = self._scored_page(fresh_db, "ml_err_cons", title="La maison",
+                                       readable="Une maison sans lien.", relevance=7,
+                                       readable_at=datetime.now())
+        target = m.Expression.create(land=land, domain=expr.domain, depth=1,
+                                     url="https://ml-err-cons.example/target")
+        m.ExpressionLink.create(source=expr, target=target)
+        self._failing_stemmer(core, monkeypatch)
+
+        ret = fresh_db["controller"].LandController.consolidate(
+            core.Namespace(name="ml_err_cons", limit=0, depth=None, minrel=0))
+
+        out = capsys.readouterr().out
+        assert "0 expressions consolidated (1 errors, minrel=0)" in out
+        assert ret == 0
+        assert m.Expression.get_by_id(expr.id).relevance == 7
+        assert m.ExpressionLink.select().where(
+            m.ExpressionLink.source == expr.id).count() == 1
+
+    @staticmethod
+    def _serve(core, monkeypatch):
+        from mwi.fetcher import FetchResult
+
+        async def fake_fetch(url, session=None, **kwargs):
+            return FetchResult(url=url, status_code='200', html=PAGE_HTML,
+                               method_used='aiohttp')
+
+        monkeypatch.setattr(core, "fetch_html", fake_fetch)
+
+    def test_crawl_counts_a_scoring_error_and_saves_nothing(self, fresh_db,
+                                                            monkeypatch, capsys):
+        """The error reaches the counter of the batch: the page is an error,
+        it is not saved, and it is not reported as an error of the gate."""
+        m, core = fresh_db["model"], fresh_db["core"]
+        _land, expr = self._scored_page(fresh_db, "ml_err_crawl")
+        self._serve(core, monkeypatch)
+        self._failing_stemmer(core, monkeypatch)
+
+        ret = fresh_db["controller"].LandController.crawl(
+            core.Namespace(name="ml_err_crawl", limit=0, http=None, depth=None))
+
+        out = capsys.readouterr().out
+        assert "0 expressions processed (1 errors)" in out
+        assert "stemmer down" in out
+        assert "OpenRouter gate error" not in out
+        assert ret == 0
+        stored = m.Expression.get_by_id(expr.id)
+        assert stored.fetched_at is None
+        assert stored.relevance is None
+
+    def test_deprecated_crawl_worker_raises_and_saves_nothing(self, fresh_db,
+                                                              monkeypatch, capsys):
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, expr = self._scored_page(fresh_db, "ml_err_old")
+        self._serve(core, monkeypatch)
+        dictionary = core.get_land_dictionary(land)
+        self._failing_stemmer(core, monkeypatch)
+
+        with pytest.raises(RuntimeError, match="stemmer down"):
+            asyncio.run(core.crawl_expression(expr, dictionary, session=None))
+
+        assert "OpenRouter gate error" not in capsys.readouterr().out
+        stored = m.Expression.get_by_id(expr.id)
+        assert stored.fetched_at is None
+        assert stored.relevance is None
+
+    def test_readable_counts_a_scoring_error_and_saves_nothing(self, fresh_db,
+                                                               monkeypatch, capsys):
+        m, core = fresh_db["model"], fresh_db["core"]
+        _land, expr = self._scored_page(fresh_db, "ml_err_read",
+                                        fetched_at=datetime.now(), http_status="200")
+        from mwi.readable_pipeline import MercuryReadablePipeline, MercuryResult
+
+        async def extract(self, url):
+            return MercuryResult(title="La maison", markdown="Une maison, un texte lisible.")
+
+        monkeypatch.setattr(MercuryReadablePipeline, "_extract_with_mercury", extract)
+        self._failing_stemmer(core, monkeypatch)
+
+        ret = fresh_db["controller"].LandController.readable(core.Namespace(
+            name="ml_err_read", limit=0, depth=None, merge="smart_merge", llm="false"))
+
+        out = capsys.readouterr().out
+        assert "0 expressions processed (1 errors)" in out
+        assert "OpenRouter gate error" not in out
+        assert ret == 0
+        stored = m.Expression.get_by_id(expr.id)
+        assert stored.readable is None
+        assert stored.readable_at is None
+        assert stored.relevance is None
 
 
 class TestMigration011:

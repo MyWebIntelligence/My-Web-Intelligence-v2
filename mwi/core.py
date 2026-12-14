@@ -1959,7 +1959,10 @@ async def crawl_expression_with_media_analysis(
                 f"Language mismatch for expression #{expression.id}: lang='{expression.lang}' not "
                 f"in land langs='{expression.land.lang}'")
         else:
-            # Compute relevance with OpenRouter gate when enabled
+            # Compute relevance with OpenRouter gate when enabled. A gate
+            # error falls back on the lexical score; a scoring error is
+            # raised to the batch, which counts the page as an error.
+            verdict = None
             try:
                 # O01: the async variant — the gate is a synchronous
                 # requests.post and this is a coroutine running next to
@@ -1969,14 +1972,11 @@ async def crawl_expression_with_media_analysis(
                            False) and settings.openrouter_api_key and settings.openrouter_model:
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression, issue_mode=issue_mode)
-                    if verdict is False:
-                        expression.relevance = 0
-                    else:
-                        expression.relevance = expression_relevance(dictionary, expression)
-                else:
-                    expression.relevance = expression_relevance(dictionary, expression)
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
+            if verdict is False:
+                expression.relevance = 0
+            else:
                 expression.relevance = expression_relevance(dictionary, expression)
         expression.readable_at = model.datetime.datetime.now()
         if expression.relevance is not None and expression.relevance > 0:
@@ -2070,6 +2070,8 @@ async def consolidate_land(
     Notes:
         - Only processes expressions that have been approved or have readable content.
         - Recalculates relevance scores based on current land dictionary.
+          A scoring error is the error of its expression, counted before
+          any write: the stored score, links and media stay.
         - Respects existing LLM verdicts: an expression with validllm='non'
           keeps relevance=0 (it is never resurrected by the lexical recompute).
         - With llm_revalidate=True, re-runs the OpenRouter gate (issue_mode
@@ -2185,11 +2187,9 @@ async def consolidate_land(
                         expr.validmodel = settings.openrouter_model
                         written = written_verdict
                     # verdict None (désactivé/budget/erreur) : ne pas toucher validllm
-                try:
-                    new_rel = expression_relevance(dictionary, expr)
-                except Exception as e:
-                    print(f"Error recalculating relevance for {expr.url}: {e}")
-                    new_rel = expr.relevance or 0
+                # Une erreur de calcul du score rejoint le compteur de la
+                # boucle, avant toute écriture : le score stocké reste.
+                new_rel = expression_relevance(dictionary, expr)
                 # Respecter le verdict LLM : ne pas ressusciter une page rejetée
                 # ('non' => 0). Traçabilité scientifique.
                 if getattr(expr, 'validllm', None) == 'non':
@@ -2378,20 +2378,20 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                 f"Language mismatch for expression #{expression.id}: lang='{expression.lang}' not "
                 f"in land langs='{expression.land.lang}'")
         else:
+            # A gate error falls back on the lexical score; a scoring error
+            # is raised to the caller.
+            verdict = None
             try:
                 from .llm_openrouter import is_relevant_via_openrouter_async
                 if getattr(settings, 'openrouter_enabled',
                            False) and settings.openrouter_api_key and settings.openrouter_model:
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression, issue_mode=issue_mode)
-                    if verdict is False:
-                        expression.relevance = 0
-                    else:
-                        expression.relevance = expression_relevance(dictionary, expression)
-                else:
-                    expression.relevance = expression_relevance(dictionary, expression)
             except Exception as e:
                 print(f"OpenRouter gate error for {expression.url}: {e}")
+            if verdict is False:
+                expression.relevance = 0
+            else:
                 expression.relevance = expression_relevance(dictionary, expression)
         expression.readable_at = model.datetime.datetime.now()
         if expression.relevance is not None and expression.relevance > 0:
@@ -3273,6 +3273,9 @@ def land_relevance(land: model.Land):
         - Higher scores indicate better match with land's topic/theme.
         - Writes `relevance` alone: the other columns of a row may have been
           changed by another writer since the row was loaded.
+        - A scoring error is printed and counted; that row keeps its stored
+          score and the loop goes on. The closing line counts both:
+          `Relevance: <n> expressions updated, <e> kept on a scoring error`.
     """
     written = [model.Expression.relevance]
     words = get_land_dictionary(land)
@@ -3281,9 +3284,19 @@ def land_relevance(land: model.Land):
     row_count = select.count()
     if row_count > 0:
         print(f"Updating relevances for {row_count} expressions, it may take some time.")
+        updated = errors = 0
         for expression in select:
-            expression.relevance = expression_relevance(words, expression)
+            try:
+                score = expression_relevance(words, expression)
+            except Exception as e:
+                print(f"Error computing relevance for #{expression.id} "
+                      f"({expression.url}): {e}")
+                errors += 1
+                continue
+            expression.relevance = score
             expression.save(only=written)
+            updated += 1
+        print(f"Relevance: {updated} expressions updated, {errors} kept on a scoring error")
 
 
 def _resolve_text_lang(expression: model.Expression) -> str:
@@ -3317,6 +3330,11 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
     Returns:
         int: The relevance score (title matches × 10 + content matches × 1).
 
+    Raises:
+        Exception: whatever tokenization or stemming raises. A scoring error
+            is not a score of 0: each caller counts it as the error of its
+            unit and writes no score for it.
+
     Notes:
         - Title matches are weighted 10x more than content matches.
         - Tokenization and stemming use the language resolved by
@@ -3330,8 +3348,6 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
           model is unavailable.
     """
     lemmas = [w.lemma for w in dictionary]
-    title_relevance = [0]
-    content_relevance = [0]
     text_lang = _resolve_text_lang(expression)
     punkt_lang = _PUNKT_LANGS.get(text_lang)
 
@@ -3347,12 +3363,8 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
         return [sum(weight for _ in re.finditer(r'\b%s\b' % re.escape(lemma), stemmed_text))
                 for lemma in lemmas]
 
-    try:
-        title_relevance = get_relevance(expression.title, 10)
-        content_relevance = get_relevance(expression.readable, 1)
-    except Exception as e:
-        print(f"Error computing relevance: {e}")
-        pass
+    title_relevance = get_relevance(expression.title, 10)
+    content_relevance = get_relevance(expression.readable, 1)
     return sum(title_relevance) + sum(content_relevance)
 
 
