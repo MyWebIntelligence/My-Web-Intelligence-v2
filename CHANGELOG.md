@@ -91,6 +91,34 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   Symptom: a script that read the path from the old line reads it after
   `records to`.
 
+### Fixed — a media of unknown size is not judged, `land readable` names `land consolidate`
+
+- **The defect, media.** `Media.is_conforming` read a NULL width, height
+  or file size as `0`. Pillow measures images only: a video, an audio
+  file, an SVG or a failed download keeps NULL dimensions, so each of them
+  was too small for any `--minwidth` or `--minheight`.
+  `land preview_deletion` counted them among the media to delete and
+  `land reanalyze --suppress` deleted them, every video and audio file of
+  the land among them.
+- **The fix.** An unknown value is not judged: `Media.is_conforming`
+  compares the known values only, and `land preview_deletion` no longer
+  counts a NULL width or height as too small. A known value beyond its
+  limit still makes the media non conforming, whatever the others.
+- **The defect, readable.** `land readable` rebuilds the links of a page
+  it updates from the readable text alone: the links that
+  `land consolidate` also takes from the stored HTML were gone until the
+  next consolidation, and nothing said so.
+- **The fix.** When at least one page was updated, the run prints, just
+  before its summary line,
+  `Links of <n> updated page(s) now come from their readable text alone:
+  run "land consolidate --name=<land>" to extract them again, from the
+  stored HTML too when the land keeps it.`
+- Tests: `tests/test_05_media_analysis.py::TestMediaMaintenanceVerbs::test_unknown_dimensions_are_not_judged`,
+  `::test_preview_deletion_spares_unknown_dimensions` and
+  `::test_reanalyze_suppress_spares_video_and_audio`;
+  `tests/test_44_readable_batching.py::TestReadableRemindsToConsolidate::test_reminder_names_the_command`,
+  with and without an updated page.
+
 ### Fixed — progress reaches a pipe, one wording for a missing land, no second lock delay
 
 - **The defects.** `land readable` counted its batches with

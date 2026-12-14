@@ -681,7 +681,9 @@ class LandController:
         do NOT conform to --minwidth/--minheight/--maxsize (defaults come from
         settings.media_min_width/media_min_height/media_max_file_size) and
         prints up to 20 example URLs. Never deletes anything. Media not yet
-        analyzed are excluded and reported separately.
+        analyzed are excluded and reported separately. A NULL width, height
+        or file size is unknown and is not judged, as in
+        Media.is_conforming: a video or an audio file is not counted.
 
         Args:
             args: Namespace object containing command-line arguments. Required
@@ -702,12 +704,14 @@ class LandController:
         unanalyzed = base.where(model.Media.analyzed_at.is_null(True)).count()
         analyzed_query = base.where(model.Media.analyzed_at.is_null(False))
 
+        # A NULL dimension is unknown and is not judged (Media.is_conforming):
+        # in SQL, NULL < n is not true, so such a media is not counted.
         conditions = None
         if min_width > 0:
-            cond = model.Media.width.is_null(True) | (model.Media.width < min_width)
+            cond = model.Media.width < min_width
             conditions = cond if conditions is None else (conditions | cond)
         if min_height > 0:
-            cond = model.Media.height.is_null(True) | (model.Media.height < min_height)
+            cond = model.Media.height < min_height
             conditions = cond if conditions is None else (conditions | cond)
         if max_file_size > 0:
             cond = model.Media.file_size > max_file_size
@@ -739,7 +743,8 @@ class LandController:
         (analyzed_at NULL) or in error (analysis_error not NULL). With
         --suppress, media that fail Media.is_conforming() against
         --minwidth/--minheight/--maxsize (defaults from settings) are deleted
-        AFTER an explicit confirmation (sprint-multilang, C/P7).
+        AFTER an explicit confirmation (sprint-multilang, C/P7). A media
+        whose dimensions stay unknown (a video, an audio file) is kept.
 
         Args:
             args: Namespace object containing command-line arguments. Required

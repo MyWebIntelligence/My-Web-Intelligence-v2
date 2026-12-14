@@ -843,6 +843,11 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
   - Recalcule les scores de pertinence
 - **Progression** : chaque lot imprime `Processing batch <n>/<total>` sur la
   sortie standard au moment où il commence.
+- **Liens après une mise à jour** : les liens d'une page mise à jour sont
+  reconstruits depuis son seul texte lisible. Dès qu'une page au moins a été
+  mise à jour, le passage imprime, juste avant sa ligne de bilan, une ligne
+  qui nomme `land consolidate --name=<land>`, qui les extrait de nouveau, du
+  HTML stocké aussi quand le land le conserve.
 
 **Exemples :**
 ```bash
@@ -978,7 +983,11 @@ uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N]
 ```
 
 Les critères par défaut viennent de `settings.media_min_width`, `media_min_height`
-et `media_max_file_size`.
+et `media_max_file_size`. Une largeur, une hauteur ou une taille restée
+inconnue (NULL : une vidéo, un fichier audio, un SVG, un téléchargement
+échoué) n'est pas jugée : `land preview_deletion` ne compte pas ce média et
+`land reanalyze --suppress` le garde. Une valeur connue hors de sa limite
+compte toujours, quelles que soient les autres.
 
 ---
 

@@ -1354,6 +1354,9 @@ async def run_readable_pipeline(land: model.Land,
         - Maps merge strategy strings to MergeStrategy enum values
         - Defaults to SMART_MERGE if an invalid strategy is provided
         - Returns statistics about expressions processed, updated, and errors
+        - When at least one page was updated, ends on a line that names
+          ``land consolidate --name=<land>``: the links of an updated page
+          come from its readable text alone until the next consolidation
     """
     strategy_map = {
         'mercury_priority': MergeStrategy.MERCURY_PRIORITY,
@@ -1382,6 +1385,15 @@ async def run_readable_pipeline(land: model.Land,
             f"{stats['skipped']}")
         if stats.get('wayback_used'):
             print(f"📼 Wayback snapshots used: {stats['wayback_used']}")
+        if stats['updated'] > 0:
+            # An updated page has its links rebuilt from its markdown alone:
+            # the links consolidate also takes from the stored HTML are gone
+            # until the next consolidate.
+            print(
+                f"Links of {stats['updated']} updated page(s) now come from "
+                f"their readable text alone: run "
+                f"\"land consolidate --name={land.name}\" to extract them again, "
+                f"from the stored HTML too when the land keeps it.")
         return stats['processed'], stats['errors']
     except Exception as e:
         print(f"❌ Pipeline failed: {str(e)}")

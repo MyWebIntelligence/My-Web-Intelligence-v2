@@ -198,6 +198,31 @@ class TestExhaustivenessUnchanged:
         assert len(seen) == 4
 
 
+class TestReadableRemindsToConsolidate:
+    """`land readable` rewrites a page's links from its markdown only.
+
+    The links `land consolidate` takes from the stored HTML are lost until the
+    next consolidate: the run ends by saying so whenever a page was updated.
+    """
+
+    @pytest.mark.parametrize("updated,expect_reminder", [(2, True), (0, False)])
+    def test_reminder_names_the_command(self, fresh_db, monkeypatch, capsys,
+                                        updated, expect_reminder):
+        from mwi import readable_pipeline
+        land, _ = _land_with_rows(fresh_db, "remind_%d" % updated, [])
+
+        async def fake_process_land(self, land, limit=None, depth=None):
+            return {'processed': 3, 'updated': updated, 'errors': 0, 'skipped': 1}
+
+        monkeypatch.setattr(readable_pipeline.MercuryReadablePipeline,
+                            "process_land", fake_process_land)
+
+        _run(readable_pipeline.run_readable_pipeline(land))
+
+        out = capsys.readouterr().out
+        assert ("land consolidate --name=%s" % land.name in out) is expect_reminder
+
+
 class TestBatchCounterIsPrinted:
     """The counter of the batches went to `logger.info`, and nothing in the
     engine configures logging: it reached neither the terminal nor the

@@ -517,21 +517,24 @@ class Media(BaseModel):
             bool: True if media meets all specified criteria, False otherwise.
 
         Notes:
-            Null values are treated as 0 for comparison purposes.
+            A NULL width, height or file size is unknown and is not judged:
+            only the known values are compared. Pillow measures images only,
+            so a video, an audio file, an SVG or a failed download keeps
+            NULL dimensions; read as 0, they made every such media "too
+            small".
             Returns False if conversion errors occur.
             A limit of 0 means no constraint is applied for that dimension.
         """
         try:
-            # Assurer que les valeurs sont des nombres avant la comparaison
-            width = self.width if self.width is not None else 0
-            height = self.height if self.height is not None else 0
-            file_size = self.file_size if self.file_size is not None else 0
+            width = self.width
+            height = self.height
+            file_size = self.file_size
 
-            if min_width > 0 and width < min_width:
+            if min_width > 0 and width is not None and width < min_width:
                 return False
-            if min_height > 0 and height < min_height:
+            if min_height > 0 and height is not None and height < min_height:
                 return False
-            if max_file_size > 0 and file_size > max_file_size:
+            if max_file_size > 0 and file_size is not None and file_size > max_file_size:
                 return False
         except (ValueError, TypeError):
             # En cas d'erreur de conversion ou de type, considérer non conforme

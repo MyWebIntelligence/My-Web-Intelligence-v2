@@ -553,6 +553,64 @@ class TestMediaMaintenanceVerbs:
         assert ret == 0  # aborted
         assert model.Media.select().count() == before
 
+    # Pillow measures images only: a video, an audio file, an SVG or a failed
+    # download keeps NULL dimensions. Read as 0, NULL made every one of them
+    # "too small" — `reanalyze --suppress` deleted all videos and audios.
+
+    def test_unknown_dimensions_are_not_judged(self, fresh_db):
+        model = fresh_db["model"]
+        video = model.Media(type="video", width=None, height=None, file_size=None)
+        narrow = model.Media(type="img", width=50, height=None, file_size=None)
+
+        assert video.is_conforming(200, 200, 1000) is True
+        assert narrow.is_conforming(200, 200, 1000) is False  # known width too small
+
+    def test_preview_deletion_spares_unknown_dimensions(self, fresh_db, capsys):
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land, (big, small, pending) = self._make_land_with_media(fresh_db)
+        model.Media.create(
+            expression=small.expression, url=f"https://{name}.example/clip.mp4",
+            type="video", analyzed_at=datetime.now())
+
+        ret = controller.LandController.preview_deletion(
+            core.Namespace(name=name, minwidth=200, minheight=200))
+
+        assert ret == 1
+        out = capsys.readouterr().out
+        assert "1 media would be deleted" in out  # 'small' only
+        assert "clip.mp4" not in out
+
+    def test_reanalyze_suppress_spares_video_and_audio(self, fresh_db, monkeypatch):
+        controller = fresh_db["controller"]
+        model = fresh_db["model"]
+        core = fresh_db["core"]
+        name, land, (big, small, pending) = self._make_land_with_media(fresh_db)
+        for ext, kind in (("mp4", "video"), ("mp3", "audio")):
+            model.Media.create(
+                expression=small.expression, url=f"https://{name}.example/clip.{ext}",
+                type=kind, analyzed_at=datetime.now())
+
+        class FakeAnalyzer:  # cannot measure a video or an audio file
+            def __init__(self, session, config):
+                pass
+
+            async def analyze_image(self, url):
+                return {}
+
+        import mwi.media_analyzer as media_analyzer_module
+        monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", FakeAnalyzer)
+        # fresh_db patches confirm -> True, so --suppress proceeds
+        ret = controller.LandController.reanalyze(
+            core.Namespace(name=name, minwidth=200, minheight=200, suppress=True))
+
+        assert ret == 1
+        urls = {str(m.url) for m in model.Media.select()}
+        assert f"https://{name}.example/clip.mp4" in urls
+        assert f"https://{name}.example/clip.mp3" in urls
+        assert f"https://{name}.example/small.jpg" not in urls  # measured, too small
+
 
 class TestImageHashIsCryptographic:
     """R02 lot A - `image_hash` is a SHA-256 of the bytes, not a perceptual hash.
