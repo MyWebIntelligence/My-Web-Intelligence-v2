@@ -11,6 +11,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = REPO_ROOT / 'Dockerfile'
+COMPOSE = REPO_ROOT / 'docker-compose.yml'
+ENV_EXAMPLE = REPO_ROOT / '.env.example'
+SEARXNG_DIR = REPO_ROOT / 'docker' / 'searxng'
 
 
 def _rules(path):
@@ -77,6 +80,46 @@ def _last_user(instructions):
     """Index of the last USER instruction, or None."""
     users = [i for i, (keyword, _) in enumerate(instructions) if keyword == 'USER']
     return users[-1] if users else None
+
+
+def _uncommented(path):
+    """Text of a file without its full-line comments."""
+    return '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines()
+                     if not line.lstrip().startswith('#'))
+
+
+def _yaml_lists(path):
+    """{dotted key: [items]} of the block lists of a YAML file read as text.
+
+    Without PyYAML, which the project does not declare: enough for the
+    compose files of this repository (block mappings, lists of scalars,
+    comments on their own line). `services.mwi.environment` holds the
+    items of that list, quotes removed.
+    """
+    lists, stack = {}, []
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        indent = len(raw) - len(raw.lstrip(' '))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if stripped.startswith('- '):
+            dotted = '.'.join(key for _, key in stack)
+            lists.setdefault(dotted, []).append(stripped[2:].strip().strip('"\''))
+            continue
+        stack.append((indent, stripped.split(':', 1)[0].strip().strip('"\'')))
+    return lists
+
+
+def _env_example_keys():
+    """Keys assigned in `.env.example`, in order."""
+    keys = []
+    for line in ENV_EXAMPLE.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            keys.append(line.split('=', 1)[0].strip())
+    return keys
 
 
 class TestBuildContext:
@@ -203,3 +246,75 @@ class TestDockerfile:
         last = _last_user(instructions)
         assert last is not None and installs[-1] < last, 'Chromium must install before USER'
         assert not [a for _, a in instructions if 'install_playwright.py' in a]
+
+
+class TestComposeEnvironment:
+    """What `.env.example` offers reaches the container.
+
+    Its search router section sat under the title "Docker Compose
+    Environment Configuration" while the compose relayed none of it.
+    """
+
+    SERVICES = ('mwi', 'mwi-run')
+
+    # Read by the compose itself (build arguments, mount source, timezone).
+    COMPOSE_ONLY = {
+        'TZ', 'HOST_DATA_DIR', 'MYWI_WITH_ML', 'MYWI_WITH_PLAYWRIGHT_BROWSERS',
+        'MYWI_UID',
+    }
+
+    # Set by the compose to a fixed value; `.env.example` says so.
+    FIXED = {'MYWI_DATA_DIR': '/app/data'}
+
+    def test_every_env_example_key_reaches_the_container(self):
+        lists = _yaml_lists(COMPOSE)
+        text = _uncommented(COMPOSE)
+        missing = []
+        for key in _env_example_keys():
+            if key in self.COMPOSE_ONLY:
+                if '${%s' % key not in text:
+                    missing.append('%s (not used by the compose)' % key)
+                continue
+            for service in self.SERVICES:
+                items = lists.get('services.%s.environment' % service, [])
+                if key in self.FIXED:
+                    found = '%s=%s' % (key, self.FIXED[key]) in items
+                else:
+                    found = any(i.startswith('%s=${%s:-' % (key, key)) for i in items)
+                if not found:
+                    missing.append('%s (service %s)' % (key, service))
+        assert not missing, 'not relayed: %s' % missing
+
+    def test_runtime_uid_is_a_build_argument(self):
+        """`.env.example` -> build argument of the compose -> ARG of the image."""
+        assert 'MYWI_UID' in _env_example_keys()
+        args = _yaml_lists(COMPOSE).get('services.mwi.build.args', [])
+        assert any(a.startswith('MYWI_UID=${MYWI_UID:-') for a in args), args
+        assert [a for k, a in _instructions() if k == 'ARG'
+                and a.split('=', 1)[0] == 'MYWI_UID'], 'no ARG MYWI_UID in the Dockerfile'
+
+
+class TestSearxngCompose:
+    """No key in a tracked file, no instance open to the network."""
+
+    COMPOSE = SEARXNG_DIR / 'docker-compose.yml'
+    SETTINGS = SEARXNG_DIR / 'settings.yml'
+
+    def test_no_literal_secret_is_tracked(self):
+        """Line numbers only in the message: a failure must not print the key."""
+        lines = self.SETTINGS.read_text(encoding='utf-8').splitlines()
+        offending = [n for n, line in enumerate(lines, 1)
+                     if 'secret_key' in line and not line.lstrip().startswith('#')]
+        assert not offending, 'settings.yml carries a secret_key at line(s) %s' % offending
+
+    def test_secret_is_a_required_variable(self):
+        """Compose stops with a message when SEARXNG_SECRET is not set."""
+        items = _yaml_lists(self.COMPOSE).get('services.searxng.environment', [])
+        required = [i for i in items
+                    if re.fullmatch(r'SEARXNG_SECRET=\$\{SEARXNG_SECRET:\?[^}]+\}', i)]
+        assert required, 'SEARXNG_SECRET is not required with a message: %s' % items
+
+    def test_port_is_published_on_loopback(self):
+        ports = _yaml_lists(self.COMPOSE).get('services.searxng.ports', [])
+        assert ports, 'no published port'
+        assert all(p.startswith('127.0.0.1:') for p in ports), ports

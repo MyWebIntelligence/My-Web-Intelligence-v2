@@ -7,6 +7,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Action required — Docker installations
 
+- **The SearXNG instance no longer starts without its key.**
+  `docker/searxng/docker-compose.yml` requires the variable
+  `SEARXNG_SECRET` and stops with a message naming it when it is missing;
+  `docker/searxng/settings.yml` no longer carries a key. Before the next
+  `docker compose up -d` in `docker/searxng/`: generate a key
+  (`openssl rand -hex 32`) and write `SEARXNG_SECRET=<key>` in
+  `docker/searxng/.env`, which git ignores. The key the tracked file
+  carried is public: an instance that used it gets a new one this way.
+  The port is now published on `127.0.0.1` only.
 - **The image no longer carries the `settings.py` of the host.** The build
   context admits the code only, and the image makes its `settings.py` from
   `settings-example.py`: its values come from the environment (`.env`,
@@ -131,6 +140,45 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   after a `land crawl` or a `land readable --llm=true` with the gate on
   examines fewer pages. Run the command on a copy of the database first
   and compare the relevances when its scores are in use.
+
+### Fixed — the compose relays the search settings and the uid of the image
+
+- **Before.** `.env.example` offered seven variables of the search router
+  (`SEARXNG_BASE_URL`, `BRAVE_API_KEY`, `SERPER_API_KEY`,
+  `SERPAPI_API_KEY`, `TAVILY_API_KEY`, `SEARCH_DEFAULT_STRATEGY`,
+  `SEARCH_PROVIDER_TIMEOUT`) under the title of the Docker Compose
+  configuration, and `docker-compose.yml` passed none of them to the
+  containers. The service `playwright-setup` installed Chromium in a
+  one-shot container.
+- **Now.** The seven reach `mwi` and `mwi-run` as `${VAR:-}`: a variable
+  missing from `.env` arrives empty, and the template then falls back to
+  its default. `MYWI_UID` is a build argument read from `.env`. The service
+  `playwright-setup` is removed: the account of the image cannot install
+  anything, and Chromium comes with the build
+  (`MYWI_WITH_PLAYWRIGHT_BROWSERS=1`, then `docker compose up -d --build`).
+  A commented mount shows how to put a personal `settings.py`, read-only,
+  over the one of the image. `.env.example` documents `MYWI_UID`, says
+  that the compose sets `MYWI_DATA_DIR` itself, and that `localhost` in
+  `SEARXNG_BASE_URL` is the container itself when the CLI runs in it.
+- **Symptom.** `docker compose run --rm playwright-setup` reports that the
+  service does not exist.
+- Tests: `tests/test_60_packaging.py::TestComposeEnvironment`,
+  `::test_every_env_example_key_reaches_the_container` and
+  `::test_runtime_uid_is_a_build_argument`, on both files read as text.
+
+### Fixed — SearXNG keeps no key in a tracked file and listens on loopback
+
+- **Before.** `docker/searxng/settings.yml` carried a literal
+  `secret_key`, which the compose did not override, and the compose
+  published `8888:8080` on every interface of the machine.
+- **Now.** The key comes from the variable `SEARXNG_SECRET`, required by
+  the compose (`${SEARXNG_SECRET:?...}`, with a message that says where
+  to write it); `settings.yml` names the variable in a comment. The port
+  is published as `127.0.0.1:8888:8080`.
+- Tests: `tests/test_60_packaging.py::TestSearxngCompose`,
+  `::test_no_literal_secret_is_tracked` (its failure names line numbers,
+  never the key), `::test_secret_is_a_required_variable` and
+  `::test_port_is_published_on_loopback`.
 
 ### Fixed — the build context holds the code only
 

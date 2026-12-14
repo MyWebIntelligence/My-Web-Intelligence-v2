@@ -15,8 +15,10 @@ server:
   base_url: "http://localhost:8888/"
   port: 8080
   bind_address: "0.0.0.0"
-  # Random secret_key — override via env in production
-  secret_key: "mwi-dev-secret-please-change-me"
+  # secret_key: not set in this tracked file. SearXNG reads it from the
+  # variable SEARXNG_SECRET, which docker-compose.yml requires: write
+  # SEARXNG_SECRET=<key> in docker/searxng/.env (ignored by git), the key
+  # made by `openssl rand -hex 32`. See docs/searxng_setup.md.
   limiter: true
   image_proxy: false
   http_protocol_version: "1.1"

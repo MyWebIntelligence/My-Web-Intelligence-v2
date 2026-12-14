@@ -36,8 +36,10 @@ services:
         # Build-time toggles (optional)
         # WITH_ML=1 pour installer les extras ML (FAISS + transformers)
         - WITH_ML=${MYWI_WITH_ML:-0}
-        # WITH_PLAYWRIGHT_BROWSERS=1 pour pré-installer les navigateurs Playwright
+        # WITH_PLAYWRIGHT_BROWSERS=1 pour pré-installer Chromium et ses bibliothèques
         - WITH_PLAYWRIGHT_BROWSERS=${MYWI_WITH_PLAYWRIGHT_BROWSERS:-0}
+        # MYWI_UID : uid du compte non root qui exécute le conteneur (défaut 10001)
+        - MYWI_UID=${MYWI_UID:-10001}
     image: mwi:latest
     container_name: mwi
     environment:
@@ -73,6 +75,15 @@ services:
       - MWI_SIMILARITY_TOP_K=${MWI_SIMILARITY_TOP_K:-}
       - MWI_NLI_ENTAILMENT_THRESHOLD=${MWI_NLI_ENTAILMENT_THRESHOLD:-}
       - MWI_NLI_CONTRADICTION_THRESHOLD=${MWI_NLI_CONTRADICTION_THRESHOLD:-}
+      # Routeur de recherche (`python mywi.py search …`). Une variable absente
+      # de .env arrive vide : settings.py retombe alors sur sa valeur par défaut.
+      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-}
+      - BRAVE_API_KEY=${BRAVE_API_KEY:-}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+      - SERPAPI_API_KEY=${SERPAPI_API_KEY:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - SEARCH_DEFAULT_STRATEGY=${SEARCH_DEFAULT_STRATEGY:-}
+      - SEARCH_PROVIDER_TIMEOUT=${SEARCH_PROVIDER_TIMEOUT:-}
     volumes:
       # Mappage volume : HOST:CONTAINER
       # - source (HOST_DATA_DIR) : dossier sur votre machine (défaut ./data)
@@ -80,26 +91,20 @@ services:
       - type: bind
         source: ${HOST_DATA_DIR:-./data}
         target: /app/data
+      # Optionnel : remplacer le settings.py de l’image (copie du gabarit) par
+      # le vôtre, monté en lecture seule. Décommenter les quatre lignes :
+      # - type: bind
+      #   source: ./settings.py
+      #   target: /app/settings.py
+      #   read_only: true
     tty: true
     stdin_open: true
     restart: unless-stopped
     command: ["tail", "-f", "/dev/null"]
 
-  # Optional: one-shot helper to install Playwright browsers post-build
-  # Use: docker compose run --rm playwright-setup
-  playwright-setup:
-    image: mwi:latest
-    depends_on:
-      - mwi
-    environment:
-      - MYWI_DATA_DIR=/app/data
-    volumes:
-      # Utilise le même dossier de données que le service principal
-      - type: bind
-        source: ${HOST_DATA_DIR:-./data}
-        target: /app/data
-    entrypoint: ["python", "install_playwright.py"]
-    profiles: ["tools"]
+  # Chromium : MYWI_WITH_PLAYWRIGHT_BROWSERS=1 dans .env, puis reconstruire
+  # l’image (docker compose up -d --build). Le compte non root ne peut rien
+  # installer dans un conteneur déjà construit.
 
   # Optional: ephemeral runner for direct commands without attaching to mwi
   # Use: docker compose run --rm mwi-run python mywi.py db setup
@@ -133,6 +138,13 @@ services:
       - MWI_SIMILARITY_TOP_K=${MWI_SIMILARITY_TOP_K:-}
       - MWI_NLI_ENTAILMENT_THRESHOLD=${MWI_NLI_ENTAILMENT_THRESHOLD:-}
       - MWI_NLI_CONTRADICTION_THRESHOLD=${MWI_NLI_CONTRADICTION_THRESHOLD:-}
+      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-}
+      - BRAVE_API_KEY=${BRAVE_API_KEY:-}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+      - SERPAPI_API_KEY=${SERPAPI_API_KEY:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - SEARCH_DEFAULT_STRATEGY=${SEARCH_DEFAULT_STRATEGY:-}
+      - SEARCH_PROVIDER_TIMEOUT=${SEARCH_PROVIDER_TIMEOUT:-}
     volumes:
       # Runner éphémère pour exécuter une commande ponctuelle
       - type: bind

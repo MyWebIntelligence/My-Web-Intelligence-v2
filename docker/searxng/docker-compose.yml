@@ -6,13 +6,17 @@ services:
     container_name: mwi-searxng
     restart: unless-stopped
     ports:
-      - "8888:8080"
+      # Loopback only: the instance answers this machine, not its network.
+      - "127.0.0.1:8888:8080"
     volumes:
       - ./settings.yml:/etc/searxng/settings.yml:ro
       - ./limiter.toml:/etc/searxng/limiter.toml:ro
     environment:
       - SEARXNG_BASE_URL=http://localhost:8888/
       - INSTANCE_NAME=mwi-searxng
+      # Required, no default: generate the key with `openssl rand -hex 32` and
+      # write SEARXNG_SECRET=<key> in docker/searxng/.env (ignored by git).
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET in docker/searxng/.env (openssl rand -hex 32), see docs/searxng_setup.md}
     cap_drop:
       - ALL
     cap_add:
