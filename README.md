@@ -323,6 +323,13 @@ crawlable). Until 2026-09 every run exited `0`, so a chain like
 that had failed. If a script of yours relied on that, it will now stop
 where it should have stopped all along.
 
+**Standard output.** Each line is written out as soon as it is printed,
+into a pipe as on a terminal: a program that reads the output of
+`mywi.py` line by line gets each progress line when it happens, and keeps
+the lines printed before a command was killed. A land that does not exist
+is reported on one line, the same for every command:
+`Land "<name>" not found`.
+
 *   **Version.** `uv run python mywi.py --version` prints
     `mywebintelligence <version>` and exits `0`. It needs neither `settings.py`
     nor a data folder, and `--help` does not list it. Wherever `--version`
@@ -818,6 +825,8 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
   - Creates expression links from discovered URLs
   - Updates metadata (author, publication date, language)
   - Recalculates relevance scores
+- **Progress**: each batch prints `Processing batch <n>/<total>` on standard
+  output as it starts.
 
 **Examples:**
 ```bash
@@ -1603,7 +1612,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is the same case, without that remedy: the page keeps its text and misses those media.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is the same case, without that remedy: the page keeps its text and misses those media.
 
 ## Best Practices — Performance
 

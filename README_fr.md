@@ -326,6 +326,13 @@ données, aucune ajoutée, toutes refusées comme non crawlables). Jusqu'en
 étape qui avait échoué. Si un de vos scripts comptait là-dessus, il
 s'arrêtera désormais là où il aurait toujours dû s'arrêter.
 
+**Sortie standard.** Chaque ligne est écrite dès qu'elle est imprimée,
+dans un tube comme dans un terminal : un programme qui lit la sortie de
+`mywi.py` ligne à ligne reçoit chaque ligne de progression au moment où
+elle se produit, et garde les lignes imprimées avant qu'une commande soit
+tuée. Un land qui n'existe pas est signalé sur une seule ligne, la même
+pour toutes les commandes : `Land "<nom>" not found`.
+
 *   **Version.** `uv run python mywi.py --version` affiche
     `mywebintelligence <version>` et sort en `0`. La commande ne demande ni
     `settings.py` ni dossier de données, et `--help` ne la liste pas. Où que
@@ -834,6 +841,8 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
   - Crée des liens entre expressions à partir des URLs découvertes
   - Met à jour les métadonnées (auteur, date de publication, langue)
   - Recalcule les scores de pertinence
+- **Progression** : chaque lot imprime `Processing batch <n>/<total>` sur la
+  sortie standard au moment où il commence.
 
 **Exemples :**
 ```bash
@@ -1630,7 +1639,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
-- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est le même cas, sans ce remède : la page garde son texte, sans ces médias.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Le rafraîchissement des statistiques qui clôt chaque commande n'attend pas le verrou : il imprime aussitôt `PRAGMA optimize skipped (database is locked)`, et la commande suivante les rafraîchit. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est le même cas, sans ce remède : la page garde son texte, sans ces médias.
 
 ## Bonnes pratiques — performance
 

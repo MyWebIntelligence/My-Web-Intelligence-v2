@@ -63,6 +63,35 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   dynamic media of a page are extracted leaves the page with its text,
   without those media.
 
+### Fixed — progress reaches a pipe, one wording for a missing land, no second lock delay
+
+- **The defects.** `land readable` counted its batches with
+  `logger.info`, and nothing in the engine configures logging: the
+  counter reached neither a terminal nor a pilot. Into a pipe, standard
+  output was block buffered, so the lines printed before a hard end (a
+  killed job) never reached the reader. Three verbs said a missing land
+  their own way: `Land "<name>" introuvable` (`land medianalyse`),
+  `[seorank] Error: Land "<name>" not found` (`land seorank`) and
+  `Land "<name>" non trouvé` (`land llm validate`). Under a lock held by
+  another writer, the `PRAGMA optimize` that closes every command waited
+  the whole busy timeout a second time, after the command had paid it on
+  its own writes, then printed `PRAGMA optimize skipped (database is
+  locked)`.
+- **The fix.** `land readable` prints `Processing batch <n>/<total>` on
+  standard output as each batch starts. `mywi.py` sets standard output
+  to line buffering as it starts, when the stream allows it. The three
+  verbs print `Land "<name>" not found`, the line of every other verb;
+  the help lines of `land seorank` that follow stay. `PRAGMA optimize`
+  runs with a busy timeout of `0`, restored after it: under a lock it
+  gives up at once, with the same line, and the next command refreshes
+  the statistics. `core.delete_media`, which ran no query and which only
+  a legacy test called, is removed with that test.
+- Tests: `tests/test_44_readable_batching.py::TestBatchCounterIsPrinted::test_two_batches_print_their_counter`;
+  `tests/test_59_output_contract.py::TestProgressMarkers::test_readable_batch_marker`
+  and `::TestMissingLandMessage::test_one_wording`, on the three verbs;
+  `tests/test_45_exit_code.py::TestStdoutIsLineBuffered::test_a_printed_line_survives_a_hard_exit`,
+  in a real process; `tests/test_56_write_lock.py::TestClosingOptimize::test_a_held_lock_costs_no_second_delay`.
+
 ### Changed — `land delete` and `db setup` say what a prompt destroys
 
 - **The defect.** A refused `land delete` printed nothing after its prompt.

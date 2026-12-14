@@ -1022,33 +1022,6 @@ def test_core_update_heuristic_logic(monkeypatch, fresh_db):
     refreshed = model.Expression.get_by_id(expression.id)
     assert "example" in refreshed.domain.name
 
-
-def test_core_delete_media(monkeypatch, fresh_db):
-    core = fresh_db["core"]
-    controller = fresh_db["controller"]
-    model = fresh_db["model"]
-
-    land = _create_land_with_terms(controller, core, model)
-    expression = core.add_expression(land, "https://example.com/page")
-    assert expression
-    model.Media.create(expression=expression, url="https://example.com/img.jpg", type="img")
-
-    called = {"where": False}
-
-    class DummyDelete:
-        def where(self, expr):
-            called["where"] = True
-            return self
-
-        def execute(self):
-            called["executed"] = True
-            return 1
-
-    monkeypatch.setattr(core.model.Media, "delete", lambda: DummyDelete())
-
-    core.delete_media(land)
-    assert called["where"] is True
-
 # ---------------------------------------------------------------------------
 # Asynchronous pipelines coverage
 # ---------------------------------------------------------------------------

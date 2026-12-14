@@ -468,3 +468,51 @@ class TestRealProcessExitCodes:
             assert 'unrecognized arguments: %s' % token in proc.stderr, token
             assert not [line for line in proc.stdout.splitlines()
                         if line.startswith('mywebintelligence')], token
+
+
+# `mywi.main` run on a substitute `mwi.cli` whose command prints one line and
+# leaves by `os._exit`, which flushes nothing: the line reaches the pipe only
+# if every line is written out as soon as it is printed.
+HARD_EXIT_SCRIPT = """
+import os
+import sys
+import types
+
+import mwi
+
+cli = types.ModuleType('mwi.cli')
+
+
+def command_input():
+    print('line before a hard exit')
+    os._exit(3)
+
+
+cli.command_input = command_input
+sys.modules['mwi.cli'] = cli
+mwi.cli = cli
+
+import mywi
+
+sys.argv = ['mywi.py']
+mywi.main()
+"""
+
+
+@pytest.mark.skipif(not HAS_SETTINGS,
+                    reason="settings.py is not versioned; subprocess run needs it")
+class TestStdoutIsLineBuffered:
+    """Into a pipe, stdout is block buffered: what a command printed before a
+    hard end (a killed job, `os._exit`) stayed in the buffer and never
+    reached the pilot, which reads the pipe line by line."""
+
+    def test_a_printed_line_survives_a_hard_exit(self):
+        env = dict(os.environ)
+        env.pop('PYTHONUNBUFFERED', None)
+
+        proc = subprocess.run([sys.executable, '-c', HARD_EXIT_SCRIPT],
+                              cwd=REPO_ROOT, env=env, capture_output=True,
+                              text=True)
+
+        assert proc.returncode == 3, proc.stderr
+        assert 'line before a hard exit' in proc.stdout.splitlines()

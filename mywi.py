@@ -27,7 +27,15 @@ def main() -> int:
     `mwi.cli` is imported: that import loads `settings.py` and creates the
     data folder, which a version probe must not require. Whatever else is on
     the line is ignored.
+
+    Standard output is line buffered from the start, when the stream allows
+    it: into a pipe it is block buffered otherwise, and what a command
+    printed before a hard end (a killed job) never reached the reader.
     """
+    reconfigure = getattr(sys.stdout, 'reconfigure', None)
+    if reconfigure is not None:
+        reconfigure(line_buffering=True)
+
     if '--version' in sys.argv[1:]:
         print('mywebintelligence %s' % mwi.__version__)
         return 0

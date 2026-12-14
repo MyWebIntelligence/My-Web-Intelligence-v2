@@ -3697,28 +3697,6 @@ def prune_orphan_expressions(land: model.Land, *, dry_run: bool = False,
     return deleted, []
 
 
-def delete_media(land: model.Land, max_width: int = 0, max_height: int = 0, max_size: int = 0):
-    """Delete all media associated with expressions in a land.
-
-    This function removes all Media records linked to expressions in the specified
-    land from the database.
-
-    Args:
-        land: The Land object whose media should be deleted.
-        max_width: Unused parameter (kept for compatibility).
-        max_height: Unused parameter (kept for compatibility).
-        max_size: Unused parameter (kept for compatibility).
-
-    Notes:
-        - Deletes all media for all expressions in the land.
-        - Currently ignores size/dimension filters.
-        - Performs database DELETE operation (irreversible).
-        - Does not delete actual media files, only database records.
-    """
-    expressions = model.Expression.select().where(model.Land == land)
-    model.Media.delete().where(model.Media.expression << expressions)
-
-
 async def medianalyse_land(land: model.Land,
                            depth: Optional[int] = None,
                            minrel: Optional[int] = None) -> dict:

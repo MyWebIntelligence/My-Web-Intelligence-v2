@@ -30,7 +30,10 @@ finds nothing, look with `in` for a fixed line: RESULT_LITERALS holds both.
 The summary lines of `land crawl`, `land readable` and `land consolidate`
 (`N expressions processed (M errors)`, `N expressions consolidated (M errors,
 minrel=m)`) are read by no parser of the service: `SUMMARY_*` below are the
-engine's own forms, pinned so that a change to them is a decision.
+engine's own forms, pinned so that a change to them is a decision. So are the
+batch counter of `land readable` (`Processing batch n/total`, READABLE_BATCH),
+for which the service has no marker yet, and the one wording of a land that
+is not found (MISSING_LAND), which the service's double of the engine prints.
 """
 import re
 from datetime import datetime
@@ -99,6 +102,8 @@ SUMMARY_PROCESSED = re.compile(r"^(\d+) expressions processed \((\d+) errors\)$"
                                re.MULTILINE)
 SUMMARY_CONSOLIDATED = re.compile(
     r"^(\d+) expressions consolidated \((\d+) errors, minrel=(\d+)\)$", re.MULTILINE)
+READABLE_BATCH = re.compile(r"^Processing batch (\d+)/(\d+)$", re.MULTILINE)
+MISSING_LAND = 'Land "%s" not found'
 
 
 def _land(env, name, lang="fr"):
@@ -152,7 +157,8 @@ def _archived(model, land, count, unwrappable=0):
 
 
 class TestProgressMarkers:
-    """The four markers the service turns into a progress value."""
+    """The four markers the service turns into a progress value, and the
+    batch counter of `land readable`, which it does not read yet."""
 
     def test_crawl_batch_marker(self, fresh_db, monkeypatch, capsys):
         controller, core, m = (fresh_db["controller"], fresh_db["core"],
@@ -212,6 +218,28 @@ class TestProgressMarkers:
 
         found = PROGRESS_MARKERS['fix-archive'].findall(capsys.readouterr().out)
         assert found == [("100", "100")]
+
+    def test_readable_batch_marker(self, fresh_db, monkeypatch, capsys):
+        """The engine's own form, with the total the crawl marker lacks."""
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_readable")
+        _page(m, land, "https://a.example/page", depth=0,
+              fetched_at=datetime.now(), http_status="200")
+        from mwi.readable_pipeline import MercuryReadablePipeline, MercuryResult
+
+        async def extract(self, url):
+            return MercuryResult(title="A title", markdown="A readable text.")
+
+        monkeypatch.setattr(MercuryReadablePipeline, "_extract_with_mercury",
+                            extract)
+
+        controller.LandController.readable(core.Namespace(
+            name="contract_readable", limit=0, depth=None, merge="smart_merge",
+            llm="false"))
+
+        found = READABLE_BATCH.findall(capsys.readouterr().out)
+        assert found == [("1", "1")]
 
 
 class TestExportLine:
@@ -458,3 +486,49 @@ class TestResultLines:
         out = capsys.readouterr().out
 
         assert RESULT_LITERALS[kind] in out, out
+
+
+# Each verb is run on a land that does not exist, with what it checks before
+# the land made ready: the SEO Rank key, the OpenRouter judge.
+
+def _medianalyse_absent(env, monkeypatch, name):
+    env["controller"].LandController.medianalyse(
+        env["core"].Namespace(name=name, depth=None, minrel=None))
+
+
+def _seorank_absent(env, monkeypatch, name):
+    monkeypatch.setattr(env["controller"].settings, "seorank_api_key", "k",
+                        raising=False)
+    env["controller"].LandController.seorank(env["core"].Namespace(
+        name=name, limit=None, depth=None, http=None, minrel=None, force=False))
+
+
+def _llm_validate_absent(env, monkeypatch, name):
+    settings = env["controller"].settings
+    monkeypatch.setattr(settings, "openrouter_enabled", True, raising=False)
+    monkeypatch.setattr(settings, "openrouter_api_key", "k", raising=False)
+    monkeypatch.setattr(settings, "openrouter_model", "org/model",
+                        raising=False)
+    env["controller"].LandController.llm_validate(
+        env["core"].Namespace(name=name, limit=None, force=False))
+
+
+MISSING_LAND_SCENARIOS = {
+    'medianalyse': _medianalyse_absent,
+    'seorank': _seorank_absent,
+    'llm validate': _llm_validate_absent,
+}
+
+
+class TestMissingLandMessage:
+    """Three verbs said it their own way (`introuvable`, `non trouvé`,
+    `[seorank] Error: Land ...`) where every other verb prints one line."""
+
+    # Prefixed ids, as above: a bare `seorank` id would skip the test.
+    @pytest.mark.parametrize('verb', sorted(MISSING_LAND_SCENARIOS),
+                             ids=lambda verb: 'verb_' + verb.replace(' ', '_'))
+    def test_one_wording(self, verb, fresh_db, monkeypatch, capsys):
+        MISSING_LAND_SCENARIOS[verb](fresh_db, monkeypatch, "absent_land")
+        out = capsys.readouterr().out
+
+        assert MISSING_LAND % "absent_land" in out.splitlines(), out

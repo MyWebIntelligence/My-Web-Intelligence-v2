@@ -236,6 +236,48 @@ class TestBusyTimeout:
             model.Domain.name == "waited.example").count() == 1
 
 
+class TestClosingOptimize:
+    """`cli.call` closes every command on `PRAGMA optimize`. Under a lock
+    held by another writer it waited the whole busy timeout a second time,
+    after the command had paid it on its own writes, and then gave up."""
+
+    OPTIMIZE_TIMEOUT_MS = 1000
+
+    def test_a_held_lock_costs_no_second_delay(self, fresh_db, capsys):
+        model, cli = fresh_db["model"], fresh_db["cli"]
+        path = model.DB.database
+        model.DB.close()
+        model.DB.init(path, pragmas=dict(
+            model.SQLITE_PRAGMAS, busy_timeout=self.OPTIMIZE_TIMEOUT_MS))
+        try:
+            # Tables this connection has queried, without statistics: the
+            # ones `PRAGMA optimize` analyses, under the write lock.
+            land, first = _page(model, "lock_optimize")
+            for i in range(30):
+                model.Expression.create(
+                    land=land, domain=first.domain, depth=0,
+                    url="https://lock-optimize.example/%d" % i)
+            assert model.Expression.select().where(
+                model.Expression.land == land).count() == 31
+            capsys.readouterr()
+
+            with _write_lock(path):
+                started = time.monotonic()
+                cli._refresh_planner_statistics()
+                waited = time.monotonic() - started
+            delay = model.DB.execute_sql("PRAGMA busy_timeout").fetchone()[0]
+        finally:
+            if not model.DB.is_closed():
+                model.DB.close()
+            model.DB.init(path, pragmas=model.SQLITE_PRAGMAS)
+
+        assert capsys.readouterr().out.splitlines() == [
+            "PRAGMA optimize skipped (database is locked)"]
+        assert waited < self.OPTIMIZE_TIMEOUT_MS / 1000 / 2, waited
+        # The connection keeps its delay for whatever runs after.
+        assert delay == self.OPTIMIZE_TIMEOUT_MS
+
+
 class TestLockErrors:
     """A write lost to a lock was one more page error and the command still
     reported success. It is now counted apart, printed after the unchanged

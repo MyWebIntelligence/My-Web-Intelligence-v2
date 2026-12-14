@@ -214,7 +214,9 @@ class MercuryReadablePipeline:
             batch_num = (i // self.batch_size) + 1
             total_batches = (total_expressions + self.batch_size - 1) // self.batch_size
 
-            self.logger.info(f"Processing batch {batch_num}/{total_batches}")
+            # On stdout, not the logger: nothing in the engine configures
+            # logging, so an info line reached neither a terminal nor a pilot.
+            print(f"Processing batch {batch_num}/{total_batches}", flush=True)
             await self._process_batch(batch, dictionary)
 
         return self._get_pipeline_stats()

@@ -414,12 +414,23 @@ def _refresh_planner_statistics() -> None:
     optimisation; a crawl that did its work must not be reported as failed
     because a PRAGMA could not take the write lock. The reason is printed,
     never hidden.
+
+    It does not wait for another writer: the busy timeout is 0 for this one
+    statement and restored after it. Under a held lock the command has
+    already waited the full delay on its own writes, and a second delay
+    bought nothing but a later "PRAGMA optimize skipped (database is
+    locked)"; the next command refreshes the statistics.
     """
     from . import model
     if model.DB.is_closed():
         return
     try:
-        model.DB.execute_sql('PRAGMA optimize')
+        delay = model.DB.execute_sql('PRAGMA busy_timeout').fetchone()[0]
+        model.DB.execute_sql('PRAGMA busy_timeout = 0')
+        try:
+            model.DB.execute_sql('PRAGMA optimize')
+        finally:
+            model.DB.execute_sql('PRAGMA busy_timeout = %d' % delay)
     except Exception as exc:
         print(f'PRAGMA optimize skipped ({exc})')
 

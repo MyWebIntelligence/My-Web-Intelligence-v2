@@ -196,3 +196,30 @@ class TestExhaustivenessUnchanged:
         _run(pipeline.process_land(land, limit=4))
 
         assert len(seen) == 4
+
+
+class TestBatchCounterIsPrinted:
+    """The counter of the batches went to `logger.info`, and nothing in the
+    engine configures logging: it reached neither the terminal nor the
+    pilot, and a long `land readable` printed nothing until its summary."""
+
+    def test_two_batches_print_their_counter(self, fresh_db, monkeypatch,
+                                             capsys):
+        now = datetime.now()
+        land, made = _land_with_rows(fresh_db, "batch_counter", [
+            ("a", 0, now, None, None),
+            ("b", 0, now, None, None),
+        ])
+        pipeline = MercuryReadablePipeline(batch_size=1)
+
+        async def neutral(batch, dictionary):
+            return None
+
+        monkeypatch.setattr(pipeline, "_process_batch", neutral)
+        capsys.readouterr()
+
+        _run(pipeline.process_land(land))
+
+        lines = capsys.readouterr().out.splitlines()
+        assert [line for line in lines if line.startswith("Processing batch")] == [
+            "Processing batch 1/2", "Processing batch 2/2"]
