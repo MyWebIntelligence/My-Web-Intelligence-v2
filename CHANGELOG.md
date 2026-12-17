@@ -155,8 +155,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   marked to review or assigned before it was ever fetched: it had no text to
   keep and was never collected while the mark stayed.
 - **The fix.** The crawl leaves out the protected pages that hold a text;
-  the others are fetched and keep their marks. The trash, `land readable`
-  and `land normalize` keep the protection as it was.
+  the others are fetched and keep their marks. The trash and
+  `land normalize` keep the protection as it was; `land readable` follows
+  the crawl (see below).
 - Tests: `tests/test_69_query_crawl.py::TestProtection`.
 
 ### Added — the archive.org fallback of the crawl can be turned off
@@ -167,6 +168,102 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   crawl stays on the host of its page, as a closed network or a local test
   bench requires.
 - Tests: `tests/test_10_fetcher.py::TestDefaultChainArchiveOrgSetting`.
+
+### Added — consolidate the pages named: `land consolidate --ids`
+
+- **`land consolidate --name L --ids 12,40,41`** recomputes these pages
+  only (relevance, links, media), under the same rules as without `--ids`,
+  with the same lines and the same summary; `relevance_stale` goes back to
+  0 for each page scored on its stored text. The list is read as the trash
+  reads its own (numbers separated by commas, duplicates dropped), 1 to 500
+  pages. Refused before any write (controller code 0, exit 1): an empty or
+  unreadable list, more than 500 pages, a number that is not a page of the
+  land, and `--minrel`, which filters on a relevance that may be stale.
+- Consolidation, with or without `--ids`, never writes `readable`.
+- Tests: `tests/test_70_text_pipelines.py::TestConsolidateIds`.
+
+### Changed — `land readable --merge` takes three names, no other
+
+- **The defect.** An unknown strategy fell back on `smart_merge` in
+  silence, while the run printed the name given.
+- **The fix.** `smart_merge`, `mercury_priority` and `preserve_existing`
+  are accepted; any other name is refused before any work (controller code
+  0, exit 1), and `run_readable_pipeline` raises `ValueError` for it.
+- The README no longer calls `preserve_existing` free of loss: like the
+  two others, it rebuilds the links of the page from its final text and
+  removes the media that text no longer cites.
+- Tests: `tests/test_70_text_pipelines.py::TestMergeClosed`.
+
+### Added — `land readable` counts its extraction failures
+
+- A page for which no text is obtained (an extraction failure, or an
+  extraction that answers an empty text and leaves the page without one) is
+  marked read and counted in `processed`, as before. When there are any, a
+  line is added after the
+  summary: `[readable] <n> extraction failure(s)`. The existing lines do
+  not change.
+- Tests: `tests/test_70_text_pipelines.py::TestExtractionFailures`.
+
+### Fixed — an error answer of Mercury is an extraction failure
+
+- **The defect.** For a page it cannot read (a 404, any refused status),
+  `mercury-parser` exits 0 and prints `{"error": true, "message": ...}`.
+  `land readable` took that answer for a page without a text: the page was
+  marked read, counted `Skipped (no changes)` and not as an extraction
+  failure, and the Wayback lookup was never tried for it. Found by the
+  bench of the platform (C4e), on a page answering 404.
+- **The fix.** That answer is a failure carrying Mercury's message, not
+  retried (the same page gives the same answer): it follows the failure
+  path, the Wayback lookup when `crawl_fallback_archive_org` allows it,
+  then the line `[readable] <n> extraction failure(s)`.
+- Tests: `tests/test_70_text_pipelines.py::TestMercuryErrorAnswer`.
+
+### Fixed — `land readable` extracts a page marked before any text
+
+- **The defect.** `land readable` left out every protected page, including
+  one marked to review or assigned before it had any text: it had nothing
+  to keep and was never extracted while the mark stayed.
+- **The fix.** The rule of the crawl: the selection and the write guard
+  leave out the protected pages that hold a text; the others are extracted
+  and keep their marks. A protected page with a text is never rewritten,
+  whatever the strategy, including when it becomes protected during the run.
+- Tests: `tests/test_70_text_pipelines.py::TestMarkedWithoutText`.
+
+### Fixed — the mapping of `land normalize` holds what was done
+
+- **The defect.** In a real run, a row of `--mapping-out` was emitted
+  before its rename or merge: one that failed, or a merge refused because
+  the duplicate became protected since the scan, stayed in the file.
+- **The fix.** A row is written after its operation succeeded, and the file
+  no longer waits for the end of the run: its header is written before the
+  first operation and each row is flushed as soon as it is written, so a run
+  stopped by an uncaught error or a signal keeps the rows of the merges it
+  made. A winner whose promotion failed keeps its variant address: the
+  merges into it are skipped and counted in `Skipped`, not mapped. The
+  format (four columns) does not change; a simulation still maps its plan.
+- Tests: `tests/test_70_text_pipelines.py::TestMappingAfterSuccess`.
+
+### Fixed — `land normalize` gives no page an address of the trash
+
+- **The defect.** A rename did not read `removedexpression`: a page could
+  take an address removed from the land or excluded from it, whose
+  restoration was then refused.
+- **The fix.** A rename towards such an address is refused, and so is a
+  promotion with the merges of its group into the winner; the trash is read
+  again in the transaction of each rename. Its addresses are compared in
+  their normalized form, since the trash keeps the raw address of the page
+  removed. A line is added after the
+  summary, in a simulation as in a real run:
+  `[normalize] <n> rename(s) refused (address in the trash)`; `--verbose`
+  prints `REFUSE <url>` for each. The return code does not change.
+- Tests: `tests/test_70_text_pipelines.py::TestTrash`.
+
+### Changed — `crawl_fallback_archive_org` covers `land readable`
+
+- Set to `False`, the setting also turns off the Wayback lookup that
+  `land readable` makes after a Mercury failure: no request leaves for
+  archive.org from the extraction either.
+- Tests: `tests/test_70_text_pipelines.py::TestWaybackSetting`.
 
 ### Added — trash of a land: `land remove`, `land restore`, `land purge`
 

@@ -841,7 +841,8 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-dep
 > défaut), puis, en option, sur Playwright (`crawl_fallback_playwright=True`
 > pour l'activer, ~3-5 s/page), puis sur archive.org (activé par défaut ;
 > `crawl_fallback_archive_org = False` garde chaque requête d'un crawl sur
-> l'hôte de la page). La stratégie qui a
+> l'hôte de la page, et coupe aussi la recherche Wayback de `land readable`).
+> La stratégie qui a
 > finalement fourni le HTML est enregistrée dans `expression.fetch_method`
 > (visible dans `uv run python mywi.py land list`).
 > Utilisez `--retry-status=403,429` pour rejouer la cascade sur des URLs déjà
@@ -935,7 +936,7 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
 | --name   | str    | Oui    |         | Nom du land à traiter                               |
 | --limit  | int    | Non    |         | Nombre maximal de pages à traiter lors de cette exécution |
 | --depth  | int    | Non    |         | Profondeur de crawl maximale à traiter (ex. 2 = URLs de départ + 2 niveaux) |
-| --merge  | str    | Non    | smart_merge | Stratégie de fusion du contenu (voir ci-dessous) |
+| --merge  | str    | Non    | smart_merge | Stratégie de fusion du contenu (voir ci-dessous) : `smart_merge`, `mercury_priority` ou `preserve_existing` ; toute autre valeur est refusée avant tout travail (code de sortie `1`) |
 | --llm    | bool   | Non    | false   | Activer la vérification de pertinence OpenRouter (`true` pour l'activer) |
 | --issuecrawl | flag | Non  | désactivé | Forcer la gate OpenRouter en mode analyse de controverse pour cette exécution (remplace la valeur par défaut du réglage `openrouter_issue_mode`) |
 
@@ -950,7 +951,10 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
   - À utiliser pour une migration de données ou quand on préfère l'extraction Mercury
   
 - **`preserve_existing`** : ne remplit que les champs vides, n'écrase jamais rien
-  - Option sûre pour enrichir sans perte de données
+  - Garde le texte, le titre et la description déjà enregistrés ; elle n'est
+    pas sans perte : comme les deux autres, elle reconstruit les liens de la
+    page depuis son texte final et supprime les médias que ce texte ne cite
+    plus
 
 **Fonctionnalités du pipeline :**
 
@@ -971,6 +975,20 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
   mise à jour, le passage imprime, juste avant sa ligne de bilan, une ligne
   qui nomme `land consolidate --name=<land>`, qui les extrait de nouveau, du
   HTML stocké aussi quand le land le conserve.
+- **Échecs d'extraction** : une page dont aucun texte n'est obtenu, réponse
+  d'erreur de Mercury comprise (une page qui répond 404), ou extraction qui
+  rend un texte vide et laisse la page sans texte, est tout de même
+  marquée lue (elle n'est pas retentée) et comptée dans `processed`, pas
+  dans les erreurs. S'il y en a, le passage ajoute
+  `[readable] <n> extraction failure(s)` après sa ligne de bilan.
+- **Pages protégées** : une page qu'un chercheur a codée, corrigée, marquée
+  « à revoir » ou attribuée, et qui porte un texte, n'est ni sélectionnée ni
+  réécrite, quelle que soit la stratégie, y compris quand elle devient
+  protégée pendant le passage. Une page marquée ou attribuée avant d'avoir
+  un texte est extraite et garde ses marques : la règle du crawl.
+- **Wayback** : après un échec de Mercury, la Wayback Machine est interrogée
+  sauf si `crawl_fallback_archive_org = False` ; ce réglage couvre
+  l'extraction comme le crawl.
 
 **Exemples :**
 ```bash
@@ -1410,6 +1428,14 @@ uv run python mywi.py land consolidate --name=LAND_NAME [--limit=LIMIT] [--depth
 - `--limit` (facultatif) : nombre maximal de pages à traiter.
 - `--depth` (facultatif) : ne traite que les pages à la profondeur de crawl indiquée.
 - `--minrel` (facultatif) : ne traite que les pages dont la pertinence est ≥ cette valeur.
+- `--ids` (facultatif) : ne traite que ces pages, de 1 à 500 numéros séparés
+  par des virgules (doublons écartés), selon les mêmes règles, avec le même
+  traitement et le même bilan. La commande est refusée avant toute écriture
+  si la liste est vide ou dépasse 500, si un numéro n'est pas une page du
+  land, et avec `--minrel`, qui filtrerait sur une pertinence peut-être
+  périmée. Elle sert à recalculer les pages dont une correction a rendu la
+  pertinence périmée (`expressiontext.relevance_stale = 1`) : leur indicateur
+  revient à 0.
 - `--llm` (facultatif, défaut `false`) : si `true`, relance la gate de pertinence OpenRouter par expression (même idiome que `land readable --llm=true`), rafraîchit `validllm`/`validmodel`, puis applique la règle de verdict ci-dessus. Si OpenRouter n'est pas configuré, le flag est ignoré avec un avertissement et la consolidation continue sans LLM (en respectant toujours les verdicts stockés). Utilisez `--limit`/`--depth`/`--minrel` pour borner les appels au LLM.
 - `--issuecrawl` (facultatif) : avec `--llm=true`, force la gate en mode « analyse de controverse » pour cette exécution (prend le pas sur la valeur par défaut du réglage `openrouter_issue_mode`).
 
@@ -1422,7 +1448,13 @@ uv run python mywi.py land consolidate --name="AsthmaResearch" --llm=true --limi
 
 # Idem, en mode analyse de controverse
 uv run python mywi.py land consolidate --name="AsthmaResearch" --llm=true --issuecrawl
+
+# Recalculer trois pages seulement (pertinence, liens et médias)
+uv run python mywi.py land consolidate --name="AsthmaResearch" --ids=12,40,41
 ```
+
+La consolidation n'écrit jamais le texte d'une page (`readable`), ni son
+titre, ni sa description, ni ses dates.
 
 **Remarques :**
 - Seules les pages déjà crawlées (`fetched_at` renseigné) sont concernées.
@@ -1516,6 +1548,23 @@ appartiennent à un même groupe) :
   `embedding similarity`. (Cette page affirmait jusqu'en 2026-09 que la
   consolidation reconstruisait aussi Paragraph et TaggedContent ; elle n'a
   jamais touché ni à l'un ni à l'autre.)
+- **Une adresse de la corbeille n'est reprise par aucune page.** Un
+  renommage vers une adresse retirée du land ou exclue (`land remove`,
+  `land purge`) est refusé, de même qu'une promotion avec les fusions de son
+  groupe dans la gagnante ; la page garde son URL. Le bilan ajoute
+  `[normalize] <n> rename(s) refused (address in the trash)`, en `--dry-run`
+  comme à l'application, et `--verbose` nomme chacun (`REFUSE <url>`). La
+  corbeille est relue au moment de chaque renommage. Ses adresses sont
+  comparées sous leur forme normalisée : la corbeille garde l'adresse brute
+  de la page retirée.
+- **La correspondance dit ce qui a été fait.** À l'application, l'en-tête de
+  `--mapping-out` est écrit avant la première opération, et chaque ligne est
+  écrite et vidée sur le disque après la réussite de son renommage ou de sa
+  fusion : un passage arrêté par une erreur ou un signal garde les lignes des
+  fusions faites. Une opération échouée ou refusée (doublon protégé depuis
+  l'analyse, adresse de la corbeille) n'y figure pas, ni une fusion dans une
+  gagnante dont la promotion a échoué (sautée : cette page garde son adresse
+  variante). En `--dry-run`, le fichier décrit le plan.
 - Les chaînes Wayback-de-Wayback sont résolues transitivement en une seule passe.
 - Le bilan compte `renamed`, `promoted`, `merged`, `collision groups` et les
   champs `backfilled`. En `--dry-run`, les trois lignes `Cascade-deleted`
@@ -1645,6 +1694,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_67` | Alimentation d'un land : `split_arg` écarte les morceaux vides, `land addterm` sans terme ne recalcule rien, lignes et compteurs de `land addurl` pour les URL créées, présentes et refusées, une URL à virgule gardée entière par `--path`, `land_relevance` par pages d'identifiants malgré le commit d'une autre connexion |
 | `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par fenêtre de `land urlist` avec ses dates, son usage, ses rangs et sa provenance, une fenêtre abandonnée gardée sans fin, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
 | `test_69` | Crawl d'une requête de recherche : les options et leurs refus, la fermeture de ses résultats par les liens enregistrés (chaîne, cycle, plus court chemin, autre land, page commune), la contre-épreuve (le crawl d'une requête ne lit jamais une page propre à une autre), une page déjà lue rattachée sans nouvelle lecture, une exécution jusqu'à la profondeur visée, une page lue au dernier niveau reliée depuis son texte par un crawl plus profond, ses liens gardés quand elle y est relue, les lignes imprimées, `--limit`, `crawl_depth` et `crawled_at` (interruption, UTC), le crawl du corpus qui prolonge une requête crawlée ; une page protégée pendant sa collecte garde liens et médias, une page marquée avant sa première collecte est collectée ; liens vers des adresses retirées comptés |
+| `test_70` | Traitements du texte : `land consolidate --ids` (sélection exacte, refus, pertinence et son indicateur de péremption), `--merge` fermé, échecs d'extraction comptés (réponse d'erreur de Mercury comprise), une page marquée avant tout texte extraite et une page protégée avec texte jamais réécrite sous les trois stratégies, la correspondance de `land normalize` écrite après l'opération, les renommages vers la corbeille refusés, la recherche Wayback coupée par `crawl_fallback_archive_org`, textes et positions d'extraits gardés par les trois verbes |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
