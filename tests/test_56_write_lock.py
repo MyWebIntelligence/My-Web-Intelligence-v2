@@ -606,7 +606,10 @@ class TestSwallowedLockErrors:
                 "https://lock-media-text.example/page, readable text kept: "
                 "database is locked") in out
         assert "Trafilatura failed" not in out
-        assert "Trafilatura succeeded" not in out
+        # The media rows are written in the save of the page, after its
+        # protection check (C4d, K6): the extraction succeeded before them.
+        assert (out.index("Trafilatura succeeded")
+                < out.index("Media or link extraction failed"))
         assert ret == 0
         stored = m.Expression.get_by_id(expr.id)
         assert "Premier paragraphe" in (stored.readable or ""), out

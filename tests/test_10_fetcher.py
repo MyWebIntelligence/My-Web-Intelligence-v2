@@ -17,6 +17,7 @@ from mwi.fetcher import (
     CurlCffiStrategy,
     FetchResult,
     _ArchiveOrgBreaker,
+    default_chain,
     fetch_html,
 )
 
@@ -274,3 +275,43 @@ class TestFetchHtmlOrchestrator:
         assert result.status_code == '404'
         assert result.html is None
         assert result.method_used == 'aiohttp'
+
+
+# ---------------------------------------------------------------------------
+# default_chain: the archive.org fallback can be turned off (C4d, Y14)
+# ---------------------------------------------------------------------------
+
+class TestDefaultChainArchiveOrgSetting:
+    """`crawl_fallback_archive_org` keeps archive.org last in the chain by
+    default; set to False, the chain never reaches archive.org, so a page
+    that is not 200 HTML costs no request outside its own host."""
+
+    @staticmethod
+    def _names():
+        async def _build():
+            async with aiohttp.ClientSession() as s:
+                return [strategy.name for strategy in default_chain(s)]
+        return run(_build())
+
+    def test_archive_org_last_when_the_setting_is_absent(self, monkeypatch):
+        import settings
+        monkeypatch.delattr(settings, 'crawl_fallback_archive_org', raising=False)
+        assert self._names()[-1] == 'archive_org'
+
+    def test_archive_org_last_when_the_setting_is_true(self):
+        with patch('mwi.fetcher.settings.crawl_fallback_archive_org', True, create=True):
+            assert self._names()[-1] == 'archive_org'
+
+    def test_no_archive_org_when_the_setting_is_false(self):
+        with patch('mwi.fetcher.settings.crawl_fallback_archive_org', False, create=True):
+            names = self._names()
+        assert 'archive_org' not in names
+        assert names[0] == 'aiohttp'
+
+    def test_a_404_asks_nothing_of_archive_org_when_off(self):
+        session = _MockSession(_MockResponse(404, 'text/html', ''))
+        with patch('mwi.fetcher.settings.crawl_fallback_archive_org', False, create=True):
+            with patch('mwi.fetcher.requests.get') as mocked_get:
+                result = run(fetch_html('https://gone.test', session=session))
+        mocked_get.assert_not_called()
+        assert (result.status_code, result.html, result.method_used) == ('404', None, 'aiohttp')

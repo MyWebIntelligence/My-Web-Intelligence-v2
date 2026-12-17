@@ -443,14 +443,17 @@ def default_chain(session: aiohttp.ClientSession) -> List[FetchStrategy]:
          opt-in via ``settings.crawl_fallback_playwright`` (off by default
          because each invocation costs ~3-5s).
       3. ArchiveOrgStrategy — last resort (live unreachable, breaker
-         honored).
+         honored); opt-out via ``settings.crawl_fallback_archive_org``
+         (on by default), for a crawl that must ask nothing of a host
+         other than the page's own.
     """
     chain: List[FetchStrategy] = [AiohttpStrategy(session)]
     if getattr(settings, 'crawl_fallback_curl_cffi', True):
         chain.append(CurlCffiStrategy())
     if getattr(settings, 'crawl_fallback_playwright', False):
         chain.append(PlaywrightStrategy())
-    chain.append(ArchiveOrgStrategy())
+    if getattr(settings, 'crawl_fallback_archive_org', True):
+        chain.append(ArchiveOrgStrategy())
     return chain
 
 

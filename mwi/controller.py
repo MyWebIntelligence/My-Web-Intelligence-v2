@@ -2006,11 +2006,16 @@ class LandController:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional arguments include
                 'limit' (max URLs to fetch), 'http' (HTTP status filter), and
-                'depth' (expression depth filter).
+                'depth' (expression depth filter). 'query_id' crawls the pages
+                of one search query of the land, down to 'max_depth' (0 to
+                core.MAX_QUERY_DEPTH; default the `crawl_depth` stored for the
+                query, else 1); 'depth' is refused with it, 'max_depth'
+                without it.
 
         Returns:
             int: 1 if crawl completed successfully, nothing left to fetch
-            included; 0 if land not found, if every expression attempted was
+            included; 0 if land not found, if the scope of a query crawl is
+            refused (before any write), if every expression attempted was
             an error, or if a write was lost to a lock held by another
             writer.
 
@@ -2019,9 +2024,24 @@ class LandController:
             settings.parallel_connections for rate limiting. Extracts page
             title, content, outbound links, and media references. Updates
             expression metadata including HTTP status, fetch timestamp, and
-            relevance scores.
+            relevance scores. After the summary, the count of the links
+            refused towards a removed or excluded address, when there is one.
         """
         core.check_args(args, 'name')
+        # C4d (Y2): the scope of a query crawl, refused before any write.
+        query_id = core.get_arg_option('query_id', args, set_type=int, default=None)
+        max_depth = core.get_arg_option('max_depth', args, set_type=int, default=None)
+        if (query_id is not None
+                and core.get_arg_option('depth', args, set_type=int, default=None) is not None):
+            print('--depth cannot be combined with --query-id: --max-depth sets '
+                  'the depth aimed at from the query')
+            return 0
+        if max_depth is not None and query_id is None:
+            print('--max-depth requires --query-id')
+            return 0
+        if max_depth is not None and not 0 <= max_depth <= core.MAX_QUERY_DEPTH:
+            print('--max-depth must be between 0 and %d' % core.MAX_QUERY_DEPTH)
+            return 0
         fetch_limit = core.get_arg_option('limit', args, set_type=int, default=0)
         if fetch_limit > 0:
             print('Fetch limit set to %s URLs' % fetch_limit)
@@ -2046,6 +2066,15 @@ class LandController:
         if land is None:
             print('Land "%s" not found' % args.name)
             return 0
+        query = None
+        if query_id is not None:
+            query = model.SearchQuery.get_or_none(
+                (model.SearchQuery.id == query_id) & (model.SearchQuery.land == land))
+            if query is None:
+                print('Search query %d not found in land "%s"' % (query_id, args.name))
+                return 0
+            if max_depth is None:
+                max_depth = query.crawl_depth if query.crawl_depth is not None else 1
 
         # Resolve --fullhtml: CLI override > land default
         fullhtml_raw = core.get_arg_option('fullhtml', args, set_type=str, default=None)
@@ -2065,11 +2094,15 @@ class LandController:
 
         loop = _get_event_loop()
         lock_errors: List[Any] = []
+        report: Dict[str, int] = {}
         results = loop.run_until_complete(core.crawl_land(
             land, fetch_limit, http_status, depth,
             store_html=store_html, retry_status=retry_status, issue_mode=issue_mode,
-            lock_sink=lock_errors.append))
+            lock_sink=lock_errors.append, query=query, max_depth=max_depth,
+            report=report))
         print("%d expressions processed (%d errors)" % results)
+        if report.get('links_to_removed'):
+            print('[crawl] %d link(s) to removed addresses' % report['links_to_removed'])
         outcome = _lock_errors_outcome(len(lock_errors))
         return 0 if _nothing_succeeded(*results) else outcome
 

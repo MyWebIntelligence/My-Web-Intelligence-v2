@@ -13,7 +13,7 @@ import shutil
 import zipfile
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from os import path
 from typing import Callable, Dict, List, Literal, Optional, Union
 from urllib.parse import urlparse, urljoin, quote, unquote
@@ -23,7 +23,7 @@ import nltk
 import requests
 from bs4 import BeautifulSoup
 from nltk.tokenize import word_tokenize
-from peewee import IntegrityError, JOIN
+from peewee import IntegrityError, JOIN, ModelSelect
 import trafilatura
 try:
     from playwright.async_api import async_playwright  # noqa: F401  (availability probe)
@@ -64,6 +64,15 @@ _LockSink = Optional[Callable[[BaseException], None]]
 # `gather` inherit the binding. Outside a crawl the value is None.
 _CRAWL_LOCK_SINK: contextvars.ContextVar[_LockSink] = contextvars.ContextVar(
     'mwi_crawl_lock_sink', default=None)
+
+
+# The sink of the links a crawl refused because their address was removed
+# from the land or excluded (O13). Bound by `crawl_land` for the length of
+# the call, like `_CRAWL_LOCK_SINK`: `link_expression` runs several frames
+# below the batch, inside the save of a page. Outside a crawl, None.
+_REMOVED_LINK_SINK: contextvars.ContextVar[
+    Optional[Callable[[str], None]]] = contextvars.ContextVar(
+    'mwi_crawl_removed_link_sink', default=None)
 
 
 def _note_lock_error(exc: BaseException, lock_sink: _LockSink) -> None:
@@ -1609,13 +1618,84 @@ def get_keywords(soup: BeautifulSoup) -> str:
     return ""
 
 
+# Deepest level a crawl of one search query may aim at (C4d, Y2): the
+# ceiling the corpus crawl applies to the links it follows (`depth < 3`).
+MAX_QUERY_DEPTH = 3
+
+
+def _utc_now() -> datetime:
+    """Now in UTC, naive, as the columns of migration 018 store it (O2)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _protected_text():
+    """The pages the crawl leaves out: protected (`model.protected`) and
+    holding a text. A page coded, marked or assigned before its first fetch
+    has no text to keep: it is fetched, its marks untouched (C4d, Y8). The
+    predicate stays local to the crawl: the trash and the annotations keep
+    `model.protected` as it is."""
+    return model.protected() & model.Expression.readable.is_null(False)
+
+
+def _keeps_its_text(expression_id: int) -> bool:
+    """Tell whether the page `expression_id` is left as it is by the crawl
+    (`_protected_text`), read in the database at the time of the call."""
+    return model.Expression.select(model.Expression.id).where(
+        (model.Expression.id == expression_id) & _protected_text()).exists()
+
+
+def propagate_query_provenance(query: model.SearchQuery, max_depth: int) -> int:
+    """Tie to `query` the pages its seeds reach over the stored links.
+
+    The provenance of a search query is the closure of its seeds
+    (`expressionquery.depth = 0`) along `expressionlink`, between pages of
+    the land of the query, bounded by `max_depth`. Computed level by level,
+    from 0 to `max_depth - 1` in ascending order: each link leaving a page
+    of the query at depth `d` gives its target the depth `d + 1`, the
+    smallest depth and the earliest date kept on a row that exists (the
+    upsert of `normalize_pipeline`). A cycle inserts nothing again, the
+    composite key forbids a second row, no row is ever deleted, and a seed
+    is touched by `min` only. The links built by `consolidate` and
+    `readable` count as the others.
+
+    Args:
+        query: The search query, of any land.
+        max_depth: The deepest level to reach (0 writes nothing).
+
+    Returns:
+        int: The number of rows added or lowered; 0 when the closure was
+        already complete.
+    """
+    found_at = _utc_now()
+    changed = 0
+    for level in range(max_depth):
+        cursor = model.DB.execute_sql(
+            "INSERT INTO expressionquery (expression_id, searchquery_id,"
+            " depth, found_at)"
+            " SELECT DISTINCT l.target_id, q.searchquery_id, ?, ?"
+            " FROM expressionquery q"
+            " JOIN expressionlink l ON l.source_id = q.expression_id"
+            " JOIN expression t ON t.id = l.target_id"
+            " WHERE q.searchquery_id = ? AND q.depth = ? AND t.land_id = ?"
+            " ON CONFLICT (expression_id, searchquery_id) DO UPDATE SET"
+            " depth = min(depth, excluded.depth),"
+            " found_at = min(found_at, excluded.found_at)"
+            " WHERE excluded.depth < depth OR excluded.found_at < found_at",
+            (level + 1, found_at, query.id, level, query.land_id))
+        changed += max(cursor.rowcount, 0)
+    return changed
+
+
 async def crawl_land(land: model.Land, limit: int = 0,
                      http: Optional[str] = None,
                      depth: Optional[int] = None,
                      store_html: bool = False,
                      retry_status: Optional[list] = None,
                      issue_mode: Optional[bool] = None,
-                     lock_sink: _LockSink = None) -> tuple:
+                     lock_sink: _LockSink = None,
+                     query: Optional[model.SearchQuery] = None,
+                     max_depth: Optional[int] = None,
+                     report: Optional[dict] = None) -> tuple:
     """Asynchronously crawl all expressions in a land.
 
     This function orchestrates the crawling process for a land, processing
@@ -1637,6 +1717,17 @@ async def crawl_land(land: model.Land, limit: int = 0,
             ``mapping_sink`` of ``normalize_land``: the returned counts do
             not change, a lock error stays in ``total_errors`` when it was
             there.
+        query: Optional search query of the land: crawl its pages only
+            (C4d), level by level from its seeds to `max_depth`, the depth
+            from the query (`expressionquery.depth`), in one run. `depth`
+            stays None. `crawl_depth` is written at launch with `crawled_at`
+            NULL; `crawled_at` is set at the end when no page of the query
+            is left to fetch down to `max_depth`.
+        max_depth: The depth aimed at with `query`, 0 to MAX_QUERY_DEPTH;
+            1 when None.
+        report: Optional dict filled at the end of a run that was not
+            interrupted: `links_to_removed` (links refused towards a removed
+            or excluded address) and, with `query`, `queue_left`.
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -1648,6 +1739,12 @@ async def crawl_land(land: model.Land, limit: int = 0,
         - Respects parallel connection limits from settings.
         - Updates expression metadata, content, relevance, and links.
         - Handles different event loop policies for Windows vs Unix.
+        - A query crawl follows the links of a page when its depth from the
+          query is below `max_depth`, recomputes the closure of the query
+          (`propagate_query_provenance`) at launch and after each level,
+          and prints one line per level and the queue left. A corpus crawl
+          refreshes, at its end, the closure of every query of the land
+          already crawled, bounded by its `crawl_depth`.
     """
     print(f"Crawling land {land.id}")
     dictionary = get_land_dictionary(land)
@@ -1672,25 +1769,163 @@ async def crawl_land(land: model.Land, limit: int = 0,
                 model.Expression.http_status == http)
 
     def _base_filter():
-        """The selection, protected pages left out: a crawl rewrites
-        `readable`, and a coded, corrected, reviewed or assigned page keeps
-        the text it has (`model.protected`)."""
+        """The selection, protected pages with a text left out: a crawl
+        rewrites `readable`, and a coded, corrected, reviewed or assigned
+        page keeps the text it has (`_protected_text`)."""
         return _selection() + (
-            ~model.protected(),)
+            ~_protected_text(),)
+
+    def _of_query(select, *where):
+        """`select` restricted to the pages of `query`, with `where` on
+        their provenance rows."""
+        return (select
+                .join(model.ExpressionQuery,
+                      on=(model.ExpressionQuery.expression == model.Expression.id))
+                .where(model.ExpressionQuery.searchquery == query_id, *where))
+
+    query_id = query.id if query is not None else None
+    query_depth = 1 if max_depth is None else max_depth
+    if query is not None:
+        # Written before the first page: a crawl stopped on the way reads
+        # as crawl_depth set and crawled_at NULL.
+        model.SearchQuery.update(crawl_depth=query_depth, crawled_at=None).where(
+            model.SearchQuery.id == query.id).execute()
+        propagate_query_provenance(query, query_depth)
 
     skipped = model.Expression.select().where(
-        *_selection(), model.protected())
-    if depth is not None:
+        *_selection(), _protected_text())
+    if query is not None:
+        skipped = _of_query(skipped, model.ExpressionQuery.depth <= query_depth)
+    elif depth is not None:
         skipped = skipped.where(model.Expression.depth == depth)
     skipped_count = skipped.count()
     if skipped_count:
         print(f"{skipped_count} protected page(s) skipped "
               "(coded, corrected, to review or assigned)")
 
+    async def _crawl_batches(session, expressions, marker_depth,
+                             worker_options) -> bool:
+        """Crawl `expressions` batch by batch; False once --limit is reached."""
+        nonlocal total_processed, total_errors, total_attempted
+        batch_size = settings.parallel_connections
+        # Keyset pagination by id, never OFFSET: the workers rewrite
+        # the very columns _base_filter() selects on (fetched_at,
+        # http_status), so each processed row leaves the result set
+        # and an OFFSET would skip exactly as many rows as were just
+        # handled (A02: 30 rows in batches of 10 => 20 processed).
+        # `last_id` restarts at 0 for each depth, because a depth-1
+        # row can carry a lower id than the last depth-0 row (typical
+        # after `land addurl` on an already crawled land).
+        last_id = 0
+        batch_number = 0
+
+        while True:
+            # Enforce the global --limit on attempts (not successes)
+            if limit > 0:
+                remaining = max(0, limit - total_attempted)
+                if remaining == 0:
+                    return False
+                effective_batch_limit = min(batch_size, remaining)
+            else:
+                effective_batch_limit = batch_size
+
+            current_batch_expressions = list(
+                expressions
+                .where(model.Expression.id > last_id)
+                .order_by(model.Expression.id)
+                .limit(effective_batch_limit))
+            attempted_in_batch = len(current_batch_expressions)
+
+            if attempted_in_batch == 0:
+                return True
+
+            batch_number += 1
+            print(f"Batch {batch_number} for depth {marker_depth}")
+
+            tasks = [
+                crawl_expression_with_media_analysis(
+                    expr, dictionary, session, store_html=store_html, issue_mode=issue_mode,
+                    **worker_options)
+                for expr in current_batch_expressions
+            ]
+            # return_exceptions=True: a single expression raising
+            # (e.g. a malformed link reaching urlparse) must never
+            # sink the whole batch. Exceptions fall into the error
+            # bucket (errors = attempted - processed).
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            processed_in_batch = 0
+            for expr, res in zip(current_batch_expressions, results):
+                if isinstance(res, Exception):
+                    print(f"Error crawling #{expr.id} ({expr.url}): {res}")
+                    _note_lock_error(res, lock_sink)
+                elif res:
+                    processed_in_batch += 1
+            total_processed += processed_in_batch
+            total_errors += (attempted_in_batch - processed_in_batch)
+            total_attempted += attempted_in_batch
+
+            last_id = current_batch_expressions[-1].id
+
+    async def _crawl_corpus(session) -> None:
+        for current_depth in depths_to_process:
+            print(f"Processing depth {current_depth}")
+
+            expressions = model.Expression.select().where(
+                *_base_filter(),
+                model.Expression.depth == current_depth,
+            )
+            if not await _crawl_batches(session, expressions, current_depth, {}):
+                return
+
+    async def _relink(target: model.SearchQuery, level: int) -> None:
+        # Y17: a page read at the last level of a crawl, of this query or of
+        # another, or beyond the ceiling of the corpus crawl, stored no link.
+        # Reached here above the depth aimed at, its links are rebuilt from
+        # its stored text by `land consolidate`, without a fetch, before the
+        # closure of the next level. A page of relevance 0 is left as it is:
+        # the crawl follows no link of it either.
+        bare = _of_query(
+            model.Expression.select(model.Expression.id).where(
+                model.Expression.land == land,
+                model.Expression.fetched_at.is_null(False),
+                model.Expression.readable.is_null(False),
+                model.Expression.relevance > 0,
+                model.Expression.id.not_in(
+                    model.ExpressionLink.select(model.ExpressionLink.source))),
+            model.ExpressionQuery.depth == level)
+        count = bare.count()
+        if count:
+            print(f"[crawl] query id={target.id} depth {level}/{query_depth}: "
+                  f"{count} page(s) relinked from their stored text")
+            await consolidate_land(land, lock_sink=lock_sink, only=bare)
+
+    async def _crawl_query(session, target: model.SearchQuery) -> None:
+        # The levels of the query in order, each queue read after the
+        # closure of the level before: the depth aimed at in one run.
+        for level in range(query_depth + 1):
+            if level:
+                propagate_query_provenance(target, query_depth)
+            if level < query_depth:
+                await _relink(target, level)
+            expressions = _of_query(
+                model.Expression.select().where(*_base_filter()),
+                model.ExpressionQuery.depth == level)
+            print(f"[crawl] query id={target.id} depth {level}/{query_depth}: "
+                  f"{expressions.count()} page(s) to fetch")
+            # The links of a page are followed while a deeper level is aimed
+            # at, whatever its processing depth (`expression.depth`).
+            if not await _crawl_batches(session, expressions, level,
+                                        {'follow_links': level < query_depth}):
+                return
+
+    removed_links: List[str] = []
     lock_token = _CRAWL_LOCK_SINK.set(lock_sink)
+    removed_token = _REMOVED_LINK_SINK.set(removed_links.append)
     try:
         # If depth is specified, only process that depth
-        if depth is not None:
+        if query is not None:
+            depths_to_process = []
+        elif depth is not None:
             depths_to_process = [depth]
         else:
             depths_query = (model.Expression
@@ -1710,74 +1945,40 @@ async def crawl_land(land: model.Land, limit: int = 0,
         # hard exception in the body).
         connector = aiohttp.TCPConnector(limit=settings.parallel_connections, ssl=False)
         async with aiohttp.ClientSession(connector=connector, max_field_size=16384) as session:
-            for current_depth in depths_to_process:
-                print(f"Processing depth {current_depth}")
+            if query is None:
+                await _crawl_corpus(session)
+            else:
+                await _crawl_query(session, query)
 
-                expressions = model.Expression.select().where(
-                    *_base_filter(),
-                    model.Expression.depth == current_depth,
-                )
-
-                batch_size = settings.parallel_connections
-                # Keyset pagination by id, never OFFSET: the workers rewrite
-                # the very columns _base_filter() selects on (fetched_at,
-                # http_status), so each processed row leaves the result set
-                # and an OFFSET would skip exactly as many rows as were just
-                # handled (A02: 30 rows in batches of 10 => 20 processed).
-                # `last_id` restarts at 0 for each depth, because a depth-1
-                # row can carry a lower id than the last depth-0 row (typical
-                # after `land addurl` on an already crawled land).
-                last_id = 0
-                batch_number = 0
-
-                while True:
-                    # Enforce the global --limit on attempts (not successes)
-                    if limit > 0:
-                        remaining = max(0, limit - total_attempted)
-                        if remaining == 0:
-                            return total_processed, total_errors
-                        effective_batch_limit = min(batch_size, remaining)
-                    else:
-                        effective_batch_limit = batch_size
-
-                    current_batch_expressions = list(
-                        expressions
-                        .where(model.Expression.id > last_id)
-                        .order_by(model.Expression.id)
-                        .limit(effective_batch_limit))
-                    attempted_in_batch = len(current_batch_expressions)
-
-                    if attempted_in_batch == 0:
-                        break
-
-                    batch_number += 1
-                    print(f"Batch {batch_number} for depth {current_depth}")
-
-                    tasks = [
-                        crawl_expression_with_media_analysis(
-                            expr, dictionary, session, store_html=store_html, issue_mode=issue_mode)
-                        for expr in current_batch_expressions
-                    ]
-                    # return_exceptions=True: a single expression raising
-                    # (e.g. a malformed link reaching urlparse) must never
-                    # sink the whole batch. Exceptions fall into the error
-                    # bucket (errors = attempted - processed).
-                    results = await asyncio.gather(*tasks, return_exceptions=True)
-                    processed_in_batch = 0
-                    for expr, res in zip(current_batch_expressions, results):
-                        if isinstance(res, Exception):
-                            print(f"Error crawling #{expr.id} ({expr.url}): {res}")
-                            _note_lock_error(res, lock_sink)
-                        elif res:
-                            processed_in_batch += 1
-                    total_processed += processed_in_batch
-                    total_errors += (attempted_in_batch - processed_in_batch)
-                    total_attempted += attempted_in_batch
-
-                    last_id = current_batch_expressions[-1].id
-
+        if query is None:
+            # A corpus crawl does not erase the future provenance of the
+            # queries already crawled: what it found joins their closure.
+            for crawled in (model.SearchQuery.select()
+                            .where(model.SearchQuery.land == land,
+                                   model.SearchQuery.crawl_depth.is_null(False))
+                            .order_by(model.SearchQuery.id)):
+                propagate_query_provenance(crawled, crawled.crawl_depth)
+        else:
+            propagate_query_provenance(query, query_depth)
+            # Left to fetch: the pages of the query down to the depth aimed
+            # at that were never fetched, whatever the filter of this run.
+            queue_left = _of_query(
+                model.Expression.select().where(
+                    model.Expression.land == land,
+                    model.Expression.fetched_at.is_null(True),
+                    ~_protected_text()),
+                model.ExpressionQuery.depth <= query_depth).count()
+            print(f"[crawl] query id={query.id} queue: {queue_left} page(s) left")
+            if queue_left == 0:
+                model.SearchQuery.update(crawled_at=_utc_now()).where(
+                    model.SearchQuery.id == query.id).execute()
+            if report is not None:
+                report['queue_left'] = queue_left
+        if report is not None:
+            report['links_to_removed'] = len(removed_links)
         return total_processed, total_errors
     finally:
+        _REMOVED_LINK_SINK.reset(removed_token)
         _CRAWL_LOCK_SINK.reset(lock_token)
         # Shutdown the shared BrowserPool if it was started during this crawl
         # (sprint-403 Sprint 3b). Idempotent — does nothing when the pool
@@ -1791,7 +1992,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
             print(f"BrowserPool shutdown warning: {e}")
 
 
-def _extract_content_and_links(raw_html, expression, source_method: str = "aiohttp"):
+def _extract_content_and_links(raw_html, expression, source_method: str = "aiohttp",
+                               media_writes: Optional[list] = None):
     """Run Trafilatura then BeautifulSoup on ``raw_html`` and persist medias.
 
     Returns ``(content, links)`` where ``content`` is the markdown body
@@ -1803,7 +2005,10 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
     the success log line ("aiohttp" vs "archive_org"). The text is
     assigned and the links extracted before the media rows are written:
     a failure there (a lock on ``Media.create``) leaves the text and the
-    links, and costs those rows alone.
+    links, and costs those rows alone. With ``media_writes`` (a list), the
+    media rows are not written here: one callable is appended, that the
+    crawl runs in the transaction of the save of the page, after its
+    protection check (C4d, K6).
     """
     if not raw_html:
         return None, []
@@ -1856,16 +2061,23 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             # above are images and bracketed markers, never hyperlinks.
             links = body_links.extract_body_links(
                 extracted_content, readable_html, page_url, soup=soup_readable)
-            if soup_readable is not None:
-                extract_medias(soup_readable, expression)
-            img_md_links = list(link_context.iter_markdown_image_tokens(content))
-            for img_url in img_md_links:
-                resolved_img_url = resolve_url(str(expression.url), img_url)
-                if not model.Media.select().where(
-                    (model.Media.expression == expression) &
-                    (model.Media.url == resolved_img_url)
-                ).exists():
-                    model.Media.create(expression=expression, url=resolved_img_url, type='img')
+
+            def write_media(soup_readable=soup_readable, content=content) -> None:
+                if soup_readable is not None:
+                    extract_medias(soup_readable, expression)
+                img_md_links = list(link_context.iter_markdown_image_tokens(content))
+                for img_url in img_md_links:
+                    resolved_img_url = resolve_url(str(expression.url), img_url)
+                    if not model.Media.select().where(
+                        (model.Media.expression == expression) &
+                        (model.Media.url == resolved_img_url)
+                    ).exists():
+                        model.Media.create(expression=expression, url=resolved_img_url, type='img')
+
+            if media_writes is None:
+                write_media()
+            else:
+                media_writes.append(lambda: _write_media_apart(expression, write_media))
             if source_method == "archive_org":
                 print(f"Archive.org + Trafilatura succeeded for {expression.url}")
             else:
@@ -1921,21 +2133,53 @@ _CRAWL_CONTENT_COLUMNS = [model.Expression.readable, model.Expression.title,
 _VERDICT_COLUMNS = [model.Expression.validllm, model.Expression.validmodel]
 
 
-def _save_crawled(expression: model.Expression, written: list) -> None:
+def _save_crawled(expression: model.Expression, written: list,
+                  writes: Optional[list] = None) -> None:
     """Save a crawled page with its text, unless it became protected.
 
     The crawl selects its pages before the fetch, the LLM gate and the
     archive fallback: a page coded, corrected, marked or assigned through
-    the API meanwhile keeps its text (`model.protected`), checked again in
+    the API meanwhile keeps its text (`_protected_text`), checked again in
     the transaction of the save. Its fetch columns are still written.
+    `writes`, the media rows and the links of the new text, run in the same
+    transaction after the check, media first: a page that keeps its text
+    keeps its links and its media (C4d, K6). A page protected with no text
+    yet gets its first one.
     """
     with model.DB.atomic():
-        if model.is_protected(expression.id):
+        if _keeps_its_text(expression.id):
             print(f"Page #{expression.id} protected since the selection,"
                   " its text is kept")
             expression.save(only=written)
         else:
+            for write in writes or ():
+                write()
             expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
+
+
+def _write_media_apart(expression: model.Expression,
+                       write_media: Callable[[], None]) -> None:
+    """Write the media rows of a crawled page in a savepoint of its save.
+
+    A failure there (a lock on ``Media.create``) costs the page those rows
+    alone, not its text and its links; a lock is reported to the sink of
+    the crawl. ``land consolidate`` writes the missing rows back.
+    """
+    try:
+        with model.DB.atomic():
+            write_media()
+    except Exception as e:
+        _note_lock_error(e, _CRAWL_LOCK_SINK.get())
+        print(f"Media or link extraction failed for {expression.url}, "
+              f"readable text kept: {e}")
+
+
+def _write_links(expression: model.Expression, links: list) -> None:
+    """Replace the outgoing links of a crawled page by `links`, a list of
+    (url, keywords of `link_expression`); the pages they lead to are added."""
+    model.ExpressionLink.delete().where(model.ExpressionLink.source == expression.id).execute()
+    for url, fields in links:
+        link_expression(expression.land, expression, url, **fields)
 
 
 def record_verdict(expression: model.Expression, verdict: Optional[bool]) -> list:
@@ -1956,7 +2200,8 @@ def record_verdict(expression: model.Expression, verdict: Optional[bool]) -> lis
 async def crawl_expression_with_media_analysis(
         expression: model.Expression, dictionary,
         session: aiohttp.ClientSession, store_html: bool = False,
-        issue_mode: Optional[bool] = None):
+        issue_mode: Optional[bool] = None,
+        follow_links: Optional[bool] = None):
     """Crawl and process an expression with integrated media analysis.
 
     This function fetches an expression's URL, extracts content using Trafilatura,
@@ -1966,6 +2211,9 @@ async def crawl_expression_with_media_analysis(
         expression: The Expression database object to process.
         dictionary: The land's word dictionary for relevance scoring.
         session: An aiohttp ClientSession for making HTTP requests.
+        follow_links: Whether the links of a relevant page are followed.
+            None keeps the rule of the corpus crawl (`expression.depth < 3`);
+            a query crawl decides from the depth of the page in the query.
 
     Returns:
         int: 1 if content was successfully processed, 0 on failure.
@@ -1985,6 +2233,10 @@ async def crawl_expression_with_media_analysis(
         - Saves the columns it assigns and no other (_CRAWL_FETCH_COLUMNS,
           _CRAWL_CONTENT_COLUMNS, `html` under store_html, and the verdict
           pair when the gate answered).
+        - The media rows, the removal of the old outgoing links and the new
+          links are written in the transaction of the save, after its
+          protection check (`_save_crawled`). With `follow_links` False (a
+          query crawl at its last level), the stored outgoing links stay.
     """
     print(f"Crawling expression #{expression.id} with media analysis: {expression.url}")
     written = list(_CRAWL_FETCH_COLUMNS)
@@ -2007,8 +2259,10 @@ async def crawl_expression_with_media_analysis(
         written.append(model.Expression.html)
 
     # Step 2: extract content from whichever raw_html we got (live or archived)
+    writes: list = []
     content, links = _extract_content_and_links(
         raw_html, expression, source_method=fetch_result.method_used,
+        media_writes=writes,
     )
 
     if not content and fetch_result.html is None:
@@ -2053,7 +2307,6 @@ async def crawl_expression_with_media_analysis(
         expression.readable_at = model.datetime.datetime.now()
         if expression.relevance is not None and expression.relevance > 0:
             expression.approved_at = model.datetime.datetime.now()
-        model.ExpressionLink.delete().where(model.ExpressionLink.source == expression.id).execute()
 
         # Extract dynamic media using headless browser (only for approved expressions)
         if (expression.relevance is not None and expression.relevance > 0 and
@@ -2077,9 +2330,16 @@ async def crawl_expression_with_media_analysis(
                 f"Dynamic media extraction requested but Playwright not available for "
                 f"#{expression.id}")
 
+        # A query crawl at its last level (follow_links False) keeps the
+        # outgoing links a former read stored: the closures of the other
+        # queries pass through them. The corpus crawl replaces them.
+        replace_links = follow_links is not False
+        if follow_links is None:
+            follow_links = expression.depth is not None and expression.depth < 3
+        followed: list = []
         if (
                 expression.relevance is not None and expression.relevance > 0
-                and expression.depth is not None and expression.depth < 3
+                and follow_links
                 and links):
             print(f"Linking {len(links)} expressions to #{expression.id}")
             # sprint link-context: locate each link in the raw DOM (soup reused, no re-parse)
@@ -2095,13 +2355,15 @@ async def crawl_expression_with_media_analysis(
                     content, link.raw or link.url)
                 if ctx is None and info is not None:
                     ctx = info.block_text
-                link_expression(expression.land, expression, link.url,
-                                context=ctx,
-                                dom=info.dom if info else None,
-                                dom_html=info.dom_html if info else None,
-                                kind=link.kind, kind_rule=link.kind_rule,
-                                origin=link.origin)
-        _save_crawled(expression, written)
+                followed.append((link.url, dict(
+                    context=ctx,
+                    dom=info.dom if info else None,
+                    dom_html=info.dom_html if info else None,
+                    kind=link.kind, kind_rule=link.kind_rule,
+                    origin=link.origin)))
+        if replace_links:
+            writes.append(lambda: _write_links(expression, followed))
+        _save_crawled(expression, written, writes)
         return 1
     else:
         if fetch_result.html is not None:
@@ -2121,6 +2383,7 @@ async def consolidate_land(
     llm_revalidate: bool = False,
     issue_mode: Optional[bool] = None,
     lock_sink: _LockSink = None,
+    only: Optional[ModelSelect] = None,
 ) -> tuple:
     """Consolidate a land by reprocessing expressions and rebuilding relationships.
 
@@ -2135,6 +2398,11 @@ async def consolidate_land(
         lock_sink: Optional callable handed every lock failure
             (``model.is_lock_error``) among the errors counted below. The
             returned counts do not change.
+        only: Optional subquery of expression ids: the expressions outside
+            it are left as they are. A query crawl (C4d, Y17) rebuilds so
+            the links of the pages it reached that hold none; the land and
+            batch lines are not printed then (the progress marker of the
+            crawl job stays its own).
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -2181,7 +2449,8 @@ async def consolidate_land(
         - Useful for repairing data after manual content edits or dictionary updates.
         - Does not re-fetch URLs; works with existing content in the database.
     """
-    print(f"Consolidating land {land.id}")
+    if only is None:
+        print(f"Consolidating land {land.id}")
     # Columns the save() of phase 2 writes. A full-row save would write back
     # every column as it was loaded, over what another writer stored during
     # phase 1. The verdict pair is written only when the gate produced one.
@@ -2202,6 +2471,8 @@ async def consolidate_land(
         query = query.where(model.Expression.depth == depth)
     if min_relevance > 0:
         query = query.where(model.Expression.relevance >= min_relevance)
+    if only is not None:
+        query = query.where(model.Expression.id.in_(only))
 
     total_processed = 0
     total_errors = 0
@@ -2235,7 +2506,8 @@ async def consolidate_land(
             break
 
         batch_number += 1
-        print(f"Consolidation batch {batch_number}")
+        if only is None:
+            print(f"Consolidation batch {batch_number}")
 
         for expr in current_expressions:
             try:
@@ -2688,9 +2960,7 @@ def add_expression(land: model.Land, url: str,
     # An address removed from this land stays out of it, whichever route
     # brings it back (search, import, link, normalization): the trash and
     # exclusion register of migration 018 holds it in its stored form.
-    if model.RemovedExpression.select().where(
-            (model.RemovedExpression.land == land)
-            & (model.RemovedExpression.url == url)).exists():
+    if _removed_from_land(land, url):
         return False
     if is_crawlable(url):
         domain_name = get_domain_name(url)
@@ -2707,6 +2977,26 @@ def add_expression(land: model.Land, url: str,
                 depth=depth)
         return expression
     return False
+
+
+def _removed_from_land(land: model.Land, url: str) -> bool:
+    """Tell whether the normalized `url` is an address removed from `land`
+    or excluded from it (`removedexpression`)."""
+    return model.RemovedExpression.select().where(
+        (model.RemovedExpression.land == land)
+        & (model.RemovedExpression.url == url)).exists()
+
+
+def _note_removed_link(land: model.Land, url: str) -> None:
+    """Hand `url` to the sink of the crawl when a link towards it was
+    refused because its address was removed from the land or excluded
+    (O13); a link to a non crawlable address is not counted."""
+    sink = _REMOVED_LINK_SINK.get()
+    if sink is None:
+        return
+    from mwi.url_normalizer import normalize_url
+    if _removed_from_land(land, normalize_url(url)):
+        sink(url)
 
 
 def unwrap_archive_url(url: str) -> str:
@@ -3095,9 +3385,14 @@ def link_expression(land: model.Land, source_expression: model.Expression, url: 
         - Creates ExpressionLink record in the database.
         - Handles IntegrityError silently (link already exists).
         - Returns False if target URL is not crawlable.
+        - A link refused because its address was removed from the land or
+          excluded is counted by the crawl in progress (O13).
         - Builds the directed graph structure for land crawling.
     """
     target_expression = add_expression(land, url, source_expression.depth + 1)
+    if target_expression is False:
+        _note_removed_link(land, url)
+        return False
     if target_expression:
         if target_expression.id == source_expression.id:
             return False  # self-citation (permalink/variant) -> no self-loop
