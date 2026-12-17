@@ -45,6 +45,57 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   the replace deletes the row without the trigger that keeps the full text
   index in step, and the index is then damaged.
 
+### Added — search provenance and dated queries in the history
+
+- **`search run`** writes the providers asked for in
+  `searchquery.providers_requested` (lower case, joined by `+`; every
+  configured provider when `--providers` is omitted), sets `created_at` at
+  the launch instead of the end of the search, and ties each stored result
+  to its query by one `expressionquery` row (depth 0), in the transaction
+  of its `searchresultlog` row. Until now no query run after migration 018
+  had a provenance row. It prints two lines more:
+  `[search run] query id=<n>` after the write, and
+  `[search run] <K> refused (removed from this land or not crawlable).`
+  after the summary line; the existing lines and the exit code are
+  unchanged.
+- **`land urlist`** enters the history: one `searchquery` row per date
+  window, or one without dates (`strategy = urlist`,
+  `providers_requested = serpapi:<engine>`, `date_from` and `date_to`,
+  `num_requested = 0`, `num_collected`, `usage_report` with the SerpAPI
+  pages served, the error and its status, `completed_at` only when the
+  window ended without error), one `searchresultlog` row per stored URL
+  with the rank SerpAPI returned, and one `expressionquery` row. Each
+  window is written when it ends; a failed window keeps its row. The
+  command prints `[urlist] query id=<n>` per window; its exit codes are
+  unchanged.
+- Neither route adds a term to the dictionary.
+- `expressionquery.found_at` is written in naive UTC, as every column of
+  migration 018; the older columns (`created_at`, `completed_at`) stay in
+  local time.
+- Tests: `tests/test_68_search_provenance.py`.
+
+### Fixed — search check finds the SerpAPI key that land urlist finds
+
+- **The defect.** `land urlist` looked for the SerpAPI key in four
+  sources, the last one `MWI_SERPAPI_API_KEY`; the SerpAPI provider, hence
+  `search check`, ignored that variable. A base configured by it alone was
+  told SerpAPI is not configured, while `land urlist` ran.
+- **The fix.** One lookup, same order: the provider reads
+  `MWI_SERPAPI_API_KEY` as its last source, and `land urlist` calls it.
+- Tests: `tests/test_68_search_provenance.py::TestSerpApiKeyFromMwiVariable`.
+
+### Fixed — land urlist counts an URL already known under its normalized form
+
+- **The defect.** `land urlist` looked for a result in the land under its
+  raw link. A page the land held under the normalized form of that link
+  (trackers removed, for instance) was not found: `add_expression` returned
+  it, and the command counted it `+new`.
+- **The fix.** Existence is read on `normalize_url(link)`, as `land addurl`
+  does: such a page counts as skipped. A page stored in the past under a
+  link that was never normalized is no longer found by its raw form;
+  `land normalize` merges those.
+- Tests: `tests/test_68_search_provenance.py::TestUrlistTrace::test_url_known_under_its_normalized_form_is_skipped`.
+
 ### Added — trash of a land: `land remove`, `land restore`, `land purge`
 
 - **`land remove --name L --ids 3,8 --expect FINGERPRINT`** archives pages

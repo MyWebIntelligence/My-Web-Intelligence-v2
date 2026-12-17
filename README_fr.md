@@ -536,6 +536,21 @@ uv run python mywi.py land urlist --name="MyResearchTopic" --query="(gilets jaun
 > **Clé d'API** — renseignez `settings.serpapi_api_key` ou exportez
 > `MWI_SERPAPI_API_KEY` avant de lancer la commande.
 
+Chaque fenêtre de dates (ou l'unique requête sans dates) entre dans
+l'historique des requêtes : une ligne `searchquery` (`strategy = urlist`,
+`providers_requested = serpapi:<moteur>`, `date_from` et `date_to` à minuit
+du premier et du dernier jour de la fenêtre, `NULL` sans dates,
+`num_requested = 0`, `num_collected` = URL stockées, `usage_report` avec les
+pages servies par SerpAPI, l'erreur et son statut, `completed_at` laissé vide
+quand la fenêtre a été abandonnée ou arrêtée par une erreur), puis une ligne
+`searchresultlog` par URL stockée (rang rendu par SerpAPI, sinon ordre
+d'arrivée ; fournisseurs `serpapi:<moteur>`) et une ligne `expressionquery`
+(profondeur 0). Une fenêtre est écrite dès sa fin : elle reste écrite si la
+suivante échoue. La commande affiche `[urlist] query id=<n>` pour chaque
+fenêtre. Une URL que le land contient déjà sous sa forme normalisée compte
+comme sautée, pas comme nouvelle. Aucun terme n'entre au dictionnaire. Les
+codes de sortie ne changent pas.
+
 > **Voir aussi** : le nouveau **Routeur de recherche multi-API** (section suivante)
 > est la voie recommandée pour amorcer les Lands en MWI v2. `land urlist` est
 > conservé pour la compatibilité et pour les collectes Google ponctuelles filtrées
@@ -580,6 +595,19 @@ uv run python mywi.py search run --land=DemoSearch \
 | `uv run python mywi.py search run --land=X --query=… [--limit=20] [--strategy=fallback\|parallel] [--language=fr] [--providers=searxng,brave]` | Exécute la recherche, dédoublonne les URLs **après normalisation d'URL** (les variantes d'une même page — trackers, ordre des paramètres, Wayback — sont fusionnées en un seul résultat : fournisseurs concaténés, meilleur rang conservé, titre et extrait complétés s'ils manquaient), insère les Expressions dans le Land. **`--limit` plafonne les résultats PAR FOURNISSEUR**, et non au total : avec `--strategy=parallel` et deux fournisseurs, vous pouvez obtenir jusqu'à `limit x providers` URLs distinctes (la liste fusionnée n'est jamais tronquée — la tronquer jetterait la triangulation pour laquelle `parallel` existe). Avec `fallback`, vous en obtenez au plus `limit`, fournies par le premier fournisseur qui répond. `SearchQuery.num_requested` stocke donc un chiffre par fournisseur. |
 | `uv run python mywi.py search list --land=X` | Liste les lignes `SearchQuery` passées d'un Land |
 | `uv run python mywi.py search usage --land=X` | Rapport d'usage agrégé par fournisseur (appels, erreurs, statut, quota) |
+
+Chaque `search run` écrit une ligne `searchquery` : les fournisseurs demandés
+dans `providers_requested` (en minuscules, joints par `+` ; tous les
+fournisseurs configurés quand `--providers` est omis), `created_at` au
+lancement, avant la réponse des fournisseurs, et une ligne `expressionquery`
+(profondeur 0) par résultat stocké, dans la transaction de sa ligne
+`searchresultlog`. En plus de ses lignes existantes, la commande affiche
+`[search run] query id=<n>` après l'écriture et
+`[search run] <K> refused (removed from this land or not crawlable).` après
+la ligne de bilan, K comptant les résultats que le moteur a refusés. Une
+recherche vide et une recherche où chaque fournisseur a échoué sortent toutes
+deux en `0` et écrivent chacune leur ligne ; `usage_report` les distingue.
+Aucun terme n'entre au dictionnaire.
 
 #### Configuration
 
@@ -1560,6 +1588,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_65` | Corbeille : retrait entier ou nul sur l'empreinte de l'aperçu, restauration avec renumérotation et liens en attente, échéance, refus qui gardent l'archive, purge et exclusion |
 | `test_66` | `settings show` : une ligne JSON, une clé posée dans l'environnement jamais imprimée, booléens et nombres en chaînes, une adresse sans ses identifiants, un attribut manquant listé absent, l'environnement lu d'abord là où le moteur le lit d'abord, ni contrôle de niveau ni base ouverte |
 | `test_67` | Alimentation d'un land : `split_arg` écarte les morceaux vides, `land addterm` sans terme ne recalcule rien, lignes et compteurs de `land addurl` pour les URL créées, présentes et refusées, une URL à virgule gardée entière par `--path`, `land_relevance` par pages d'identifiants malgré le commit d'une autre connexion |
+| `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par fenêtre de `land urlist` avec ses dates, son usage, ses rangs et sa provenance, une fenêtre abandonnée gardée sans fin, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

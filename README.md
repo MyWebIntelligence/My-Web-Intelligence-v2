@@ -530,6 +530,20 @@ uv run python mywi.py land urlist --name="MyResearchTopic" --query="(gilets jaun
 > **API key** — populate `settings.serpapi_api_key` or export
 > `MWI_SERPAPI_API_KEY` before running the command.
 
+Each date window (or the single query without dates) enters the query
+history: one `searchquery` row (`strategy = urlist`,
+`providers_requested = serpapi:<engine>`, `date_from` and `date_to` at
+midnight of the first and last day of the window, `NULL` without dates,
+`num_requested = 0`, `num_collected` = URLs stored, `usage_report` with the
+SerpAPI pages served, the error and its status, `completed_at` left empty
+when the window was abandoned or stopped by an error), then one
+`searchresultlog` row per stored URL (rank returned by SerpAPI, else the
+arrival order; providers `serpapi:<engine>`) and one `expressionquery` row
+(depth 0). A window is written when it ends: it stays written if the next
+one fails. The command prints `[urlist] query id=<n>` for each window. An
+URL the land already holds under its normalized form counts as skipped, not
+new. No term enters the dictionary. Exit codes are unchanged.
+
 > **See also**: the new **Multi-API Search Router** (next section) is the
 > recommended way to seed Lands in MWI v2. `land urlist` is preserved for
 > compatibility and one-shot Google date-filtered scrapes.
@@ -573,6 +587,18 @@ uv run python mywi.py search run --land=DemoSearch \
 | `uv run python mywi.py search run --land=X --query=… [--limit=20] [--strategy=fallback\|parallel] [--language=fr] [--providers=searxng,brave]` | Execute search, dedup URLs **after URL normalisation** (tracker/parameter-order/Wayback variants of one page are merged into a single result: providers concatenated, best rank kept, title and snippet backfilled), insert Expressions in the Land. **`--limit` caps results PER PROVIDER**, not in total: with `--strategy=parallel` and two providers you can get up to `limit x providers` distinct URLs (the merged list is never truncated — truncating it would throw away the triangulation `parallel` exists for). With `fallback` you get at most `limit`, from the first provider that answers. `SearchQuery.num_requested` therefore stores a per-provider figure. |
 | `uv run python mywi.py search list --land=X` | List past `SearchQuery` rows for a Land |
 | `uv run python mywi.py search usage --land=X` | Aggregate per-provider usage report (calls, errors, status, quota) |
+
+Each `search run` writes one `searchquery` row: the providers asked for in
+`providers_requested` (lower case, joined by `+`; every configured provider
+when `--providers` is omitted), `created_at` at the launch, before the
+providers answer, and one `expressionquery` row (depth 0) per stored result,
+in the transaction of its `searchresultlog` row. Besides its existing lines
+it prints `[search run] query id=<n>` after the write and
+`[search run] <K> refused (removed from this land or not crawlable).` after
+the summary line, K counting the results the engine refused. An empty
+search and a search where every provider failed both exit `0` and both
+write their row; `usage_report` tells them apart. No term enters the
+dictionary.
 
 #### Configuration
 
@@ -1533,6 +1559,7 @@ worth copying here.
 | `test_65` | Trash: removal all or nothing on the preview fingerprint, restoration with renumbering and waiting links, expiry, refusals that keep the archive, purge and exclusion |
 | `test_66` | `settings show`: one JSON line, a key set in the environment never printed, booleans and numbers as strings, an address without its credentials, a missing attribute listed absent, the environment read first where the engine reads it first, no level check and no database opened |
 | `test_67` | Feeding a land: `split_arg` drops blank pieces, `land addterm` without a term recomputes nothing, `land addurl` lines and counts for created, present and refused URLs, a URL with a comma kept whole by `--path`, `land_relevance` by pages of ids through a commit of another connection |
+| `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per window of `land urlist` with its dates, usage, ranks and provenance, an abandoned window kept without completion, an URL known under its normalized form skipped; no term added by either route |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
