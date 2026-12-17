@@ -147,7 +147,9 @@ class DbController:
             the manager opens it, and left as it was: it needs `db setup`.
             So is a database left with a hot journal, on the instruction of
             the schema level check. A failure of the column check fails the
-            command; a migration that raises is not caught.
+            command; a migration that raises is not caught. Rows of the 018
+            tables whose page, land or query is gone are counted in a
+            warning; the command still succeeds.
         """
         migrate_module = _migration_module()
         if migrate_module is None:
@@ -220,6 +222,15 @@ class DbController:
             # let the command report a schema it did not verify.
             print(f"[migrate] Error: columns check failed: {e}")
             return 0
+        # A writer without `foreign_keys` (mwiR, an older tool) leaves the
+        # 018 rows of what it deleted. Reported, not repaired: which rows
+        # to drop is the user's call.
+        orphans = model.orphan_rows()
+        if orphans:
+            print('[migrate] Warning: rows of migration 018 point at a deleted'
+                  ' page, land or query (%s): a tool without foreign keys'
+                  ' wrote the file.' % ', '.join(
+                      '%s %d' % item for item in sorted(orphans.items())))
         return 1
 
     @staticmethod
@@ -237,11 +248,15 @@ class DbController:
                 the migration manager could not be located.
 
         Notes:
-            This method destroys all existing data. The 14 tables dropped
+            This method destroys all existing data. The 21 tables dropped
             and created: Land, Domain, Expression, ExpressionLink, Word,
             LandDictionary, Media, Paragraph, ParagraphEmbedding,
-            ParagraphSimilarity, Tag, TaggedContent, SearchQuery and
-            SearchResultLog. User must type 'Y' to confirm the operation:
+            ParagraphSimilarity, Tag, TaggedContent, SearchQuery,
+            SearchResultLog, and the seven of migration 018
+            (`model.SCHEMA_018_MODELS`); `expression_fts` is dropped too,
+            then `model.ensure_schema_018` creates the indexes, full text
+            table and triggers that the migration creates. User must
+            type 'Y' to confirm the operation:
             the prompt gives the absolute path of the database and the
             number of lands, expressions and tagged contents it holds, a
             table not created yet counting 0; a refusal prints `Aborted`.
@@ -268,6 +283,8 @@ class DbController:
             # Multi-API search router (sprint-searchrouter)
             getattr(model, 'SearchQuery', None),
             getattr(model, 'SearchResultLog', None),
+            # Phase C (migration 018)
+            *model.SCHEMA_018_MODELS,
         ]
 
         # Located before anything is dropped: a schema whose level cannot be
@@ -296,8 +313,13 @@ class DbController:
         if core.confirm(prompt):
             # Filter out None entries (older versions)
             tables_clean = [t for t in tables if t is not None]
+            # The full text table is no model: dropped by name, or the
+            # index of the dropped pages would survive. Triggers go with
+            # their tables.
+            model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
             model.DB.drop_tables(tables_clean)
             model.DB.create_tables(tables_clean)
+            model.ensure_schema_018(model.DB)
             migrate_module.MigrationManager().stamp_all()
             print("Model created, setup complete")
             return 1
@@ -1734,9 +1756,13 @@ class LandController:
             a refusal prints `Aborted`. With force, no question is asked and
             stdin is not read: the announcement is printed with
             `(--force)` in place of the question; a dry run and the cascade
-            refusal below hold all the same. With maxrel, the announcement,
-            in the dry run, in the prompt and under force, also counts the
-            tagged content that the cascade deletes with those expressions.
+            refusal below hold all the same. With maxrel, protected pages
+            (`model.protected`: coded, corrected, to review or assigned)
+            are kept, and the announcement, in the dry run, in the prompt and
+            under force, counts them. Deleting the whole land spares nothing;
+            its announcement counts the protected pages, tagged contents,
+            assigned pages and pages in the trash when there are any.
+            --prune-orphans spares protected orphans.
             The `maxrel` and `prune_orphans` deletes count on ON DELETE
             CASCADE: they are refused on a file where a key to expression
             does not cascade, and a dry run prints the warning.
@@ -1779,19 +1805,17 @@ class LandController:
         # Announce the exact scope once, and reuse it for both the dry run and
         # the confirmation prompt: the two used to print the same sentence
         # whatever was about to happen.
+        # Pages under the threshold; the protected ones are kept
+        # (`model.protected`), and the announcement says how many.
+        below = ((model.Expression.land == land)
+                 & (model.Expression.relevance < (maxrel or 0))
+                 & (model.Expression.fetched_at.is_null(False)))
+        protected = model.protected()
         if maxrel is not None:
-            n = model.Expression.select().where(
-                (model.Expression.land == land)
-                & (model.Expression.relevance < maxrel)
-                & (model.Expression.fetched_at.is_null(False))).count()
-            # The cascade takes the tagged content of those expressions with
-            # them: the announcement counts it, on the same filter.
-            tagged = model.TaggedContent.select().join(model.Expression).where(
-                (model.Expression.land == land)
-                & (model.Expression.relevance < maxrel)
-                & (model.Expression.fetched_at.is_null(False))).count()
-            scope = ('%d crawled expression(s) with relevance < %d in land "%s"'
-                     ' and %d tagged content(s)' % (n, maxrel, args.name, tagged))
+            n = model.Expression.select().where(below & ~protected).count()
+            kept = model.Expression.select().where(below & protected).count()
+            scope = ('%d crawled expression(s) with relevance < %d in land "%s",'
+                     ' %d protected page(s) kept' % (n, maxrel, args.name, kept))
             if prune:
                 scope += " + %d uncrawled orphan(s)" % orphans
         elif prune:
@@ -1800,8 +1824,29 @@ class LandController:
         else:
             total = model.Expression.select().where(
                 model.Expression.land == land).count()
-            scope = ('the ENTIRE land "%s" and all its data (%d expression(s))'
-                     % (args.name, total))
+            # No page is spared here: what researchers made of the land is
+            # counted, when there is any.
+            in_land = model.Expression.land == land
+            made = (
+                model.Expression.select().where(in_land & protected).count(),
+                model.TaggedContent.select().join(model.Expression)
+                .where(in_land).count(),
+                model.ExpressionState.select().join(model.Expression)
+                .where(in_land
+                       & model.ExpressionState.assigned_to.is_null(False))
+                .count(),
+                model.RemovedExpression.select().where(
+                    (model.RemovedExpression.land == land)
+                    & model.RemovedExpression.payload.is_null(False)).count(),
+            )
+            if any(made):
+                scope = ('the ENTIRE land "%s" and all its data (%d expression(s),'
+                         ' of which %d protected, %d tagged content(s), %d assigned'
+                         ' page(s), %d page(s) in the trash)'
+                         % ((args.name, total) + made))
+            else:
+                scope = ('the ENTIRE land "%s" and all its data (%d expression(s))'
+                         % (args.name, total))
 
         if dry:
             if maxrel is not None or not prune:
@@ -1823,10 +1868,7 @@ class LandController:
             print('Aborted')
             return 0
         if maxrel is not None:
-            query = model.Expression.delete().where(
-                (model.Expression.land == land)
-                & (model.Expression.relevance < maxrel)
-                & (model.Expression.fetched_at.is_null(False)))
+            query = model.Expression.delete().where(below & ~protected)
             deleted = query.execute()
             print("%d expression(s) deleted" % deleted)
         elif not prune:

@@ -121,6 +121,7 @@ warn_return_any = true
 # disabling mypy globally.
 module = [
     "peewee.*",
+    "playhouse.*",
     "trafilatura.*",
     "langdetect.*",
     "curl_cffi.*",

@@ -16,10 +16,12 @@ normalization yields the same target URL belongs to one group.
     to the canonical, drop self-loops and pre-existing duplicates,
     backfill the canonical's empty content fields from the duplicate
     (never overwriting), then delete the redundant Expression. CASCADE
-    removes the duplicate's Media and Paragraph rows. A duplicate that
-    carries TaggedContent rows is not merged: tagged excerpts are manual
-    annotations that nothing recomputes, and their offsets point into the
-    duplicate's own readable text. That row keeps its URL, its links and
+    removes the duplicate's Media and Paragraph rows; its search
+    provenance is carried to the canonical first. A protected duplicate
+    (`model.protected`: coded, corrected, to review or assigned) is not
+    merged: tagged excerpts are manual annotations that nothing recomputes,
+    their offsets point into the duplicate's own readable text, and a mark
+    or an assignment names that page. That row keeps its URL, its links and
     its excerpts, stays out of the mapping and is counted in
     `annotated_kept`, again on each later run. It leaves the plan before
     `--limit` slices it, so the limit bears on merges that can run.
@@ -207,6 +209,10 @@ def _rename_one(expr: model.Expression, new_url: str, reset_status: bool) -> Non
 _BACKFILL_FIELDS = ('html', 'readable', 'title', 'description', 'keywords',
                     'lang', 'published_at', 'fetched_at', 'http_status',
                     'fetch_method', 'readable_at', 'approved_at', 'seorank')
+# The text of a page and what is derived from it: a protected canonical page
+# (`model.protected`) keeps them as they are, empty ones included.
+_TEXT_FIELDS = frozenset({'html', 'readable', 'title', 'description',
+                          'keywords', 'lang', 'readable_at', 'approved_at'})
 
 
 def _is_empty(value) -> bool:
@@ -225,11 +231,15 @@ def _backfill_if_empty(canonical: model.Expression,
     depth takes the minimum (the page is reachable at the shallowest depth
     observed). Returns the number of fields filled. Only the columns filled
     here are written: a non-empty field of the canonical is left as another
-    writer may have set it since the row was loaded.
+    writer may have set it since the row was loaded. A protected canonical
+    page keeps its text fields (`_TEXT_FIELDS`), empty or not: filling them
+    would rewrite what a researcher works on.
     """
     filled = 0
     written: List[str] = []
     skip = {'fetched_at', 'http_status'} if reset_status else set()
+    if model.is_protected(canonical.id):
+        skip |= _TEXT_FIELDS
     for field in _BACKFILL_FIELDS:
         if field in skip:
             continue
@@ -320,9 +330,10 @@ def _merge_one(duplicate: model.Expression,
     """Remap links from duplicate → canonical, backfill the canonical's
     empty fields from the duplicate, then delete the duplicate.
 
-    Returns None, having written nothing, when the duplicate carries a
-    tagged excerpt. The plan leaves such a duplicate out; this is the guard
-    against an excerpt written since the plan was made, not a second plan.
+    Returns None, having written nothing, when the duplicate is protected
+    (`model.protected`: coded, corrected, to review or assigned). The
+    plan leaves such a duplicate out; this is the guard against a mark
+    written since the plan was made, not a second plan.
     The count opens the caller's transaction: from its first read on, SQLite
     refuses either this merge or the other writer.
 
@@ -330,7 +341,7 @@ def _merge_one(duplicate: model.Expression,
     own failures."""
     # What the delete below takes by CASCADE, counted before any write.
     doomed = _cascade_counts(duplicate.id)
-    if doomed['tagged_lost']:
+    if model.is_protected(duplicate.id):
         return None
 
     Link = model.ExpressionLink
@@ -382,6 +393,18 @@ def _merge_one(duplicate: model.Expression,
 
     backfilled = _backfill_if_empty(canonical, duplicate, reset_status)
 
+    # Provenance (migration 018): the queries that brought the duplicate
+    # brought the canonical page, at the smallest depth and the earliest
+    # date of the two. The duplicate's own rows then go by CASCADE.
+    model.DB.execute_sql(
+        "INSERT INTO expressionquery (expression_id, searchquery_id, depth,"
+        " found_at) SELECT ?, searchquery_id, depth, found_at"
+        " FROM expressionquery WHERE expression_id = ? AND true"
+        " ON CONFLICT (expression_id, searchquery_id) DO UPDATE SET"
+        " depth = min(depth, excluded.depth),"
+        " found_at = min(found_at, excluded.found_at)",
+        (canonical.id, duplicate.id))
+
     duplicate.delete_instance()  # CASCADE on Media/Paragraph
 
     return {
@@ -409,8 +432,9 @@ def normalize_land(land: model.Land,
     backfills nothing: `remapped_*`, `dropped_*` and `backfilled` stay at 0
     and mean "not simulated", not "none".
 
-    `annotated_kept` counts the duplicates left unmerged because they carry
-    tagged excerpts, in a simulation as in a real run. They leave the plan
+    `annotated_kept` counts the duplicates left unmerged because they are
+    protected (`model.protected`: coded, corrected, to review or
+    assigned), in a simulation as in a real run. They leave the plan
     before `limit` applies: `limit` caps groups that can be merged, and
     `annotated_kept` covers the whole land on every run. They are not sent
     to `mapping_sink`. A real run counts again at the head of each merge
@@ -431,8 +455,9 @@ def normalize_land(land: model.Land,
     # modes and before `limit` slices it: the budget goes to merges that can
     # run, and reruns converge.
     doomed = {row[0]: _cascade_counts(row[0]) for row in to_merge}
-    annotated = [row for row in to_merge if doomed[row[0]]['tagged_lost']]
-    to_merge = [row for row in to_merge if not doomed[row[0]]['tagged_lost']]
+    protected = {row[0] for row in to_merge if model.is_protected(row[0])}
+    annotated = [row for row in to_merge if row[0] in protected]
+    to_merge = [row for row in to_merge if row[0] not in protected]
     kept_note = (f', {len(annotated)} annotated duplicates kept'
                  if annotated else '')
     print(f'  {len(to_rename)} URLs to rename, {len(to_merge)} duplicates to merge'

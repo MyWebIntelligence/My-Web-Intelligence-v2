@@ -943,11 +943,13 @@ class TestLandDeleteMaxrelGuard:
         assert capsys.readouterr().out.splitlines() == ["Aborted"]
         assert model.Land.get_or_none(model.Land.name == name) is not None
 
-    def test_maxrel_scope_counts_the_tagged_content(self, fresh_db,
+    def test_maxrel_keeps_a_coded_page_and_counts_it(self, fresh_db,
                                                      monkeypatch, capsys):
-        """`--maxrel` deletes expressions, and the cascade takes the tagged
-        content they carry: the announcement counted the expressions only.
-        The excerpt of the page kept by the threshold is not counted."""
+        """Since migration 018, `--maxrel` spares a coded page (decision Q4
+        of phase C): the page under the threshold that carries an excerpt
+        stays, and the announcement counts it as kept. It used to be deleted
+        with its excerpt, by the cascade. The page kept by the threshold is
+        not counted."""
         controller = fresh_db["controller"]
         model = fresh_db["model"]
         core = fresh_db["core"]
@@ -964,8 +966,8 @@ class TestLandDeleteMaxrelGuard:
         seen = []
         monkeypatch.setattr(core, "confirm",
                             lambda msg: seen.append(msg) or False, raising=True)
-        scope = ('1 crawled expression(s) with relevance < 1 in land "%s" and '
-                 '1 tagged content(s)' % name)
+        scope = ('0 crawled expression(s) with relevance < 1 in land "%s", '
+                 '1 protected page(s) kept' % name)
 
         dry = controller.LandController.delete(
             core.Namespace(name=name, maxrel=1, dry_run="TRUE"))

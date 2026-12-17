@@ -13,6 +13,7 @@ from .controller import (
     SearchController,
 )
 from .core import UsageError
+from .fulltext import reindex as fulltext_reindex
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -471,7 +472,8 @@ def dispatch(args):
         'db': {
             'setup': DbController.setup,
             'migrate': DbController.migrate,
-            'fix_archive_domains': DbController.fix_archive_domains
+            'fix_archive_domains': DbController.fix_archive_domains,
+            'reindex': fulltext_reindex,
         },
         'domain': {
             'crawl': DomainController.crawl

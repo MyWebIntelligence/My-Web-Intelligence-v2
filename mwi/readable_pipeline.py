@@ -249,10 +249,13 @@ class MercuryReadablePipeline:
             column this WHERE clause filters on, so a LIMIT/OFFSET walk would
             skip rows exactly like A02 did on the crawl.
         """
+        # A protected page (coded, corrected, to review, assigned) keeps
+        # its text: no merge policy may write over it.
         query = model.Expression.select(model.Expression.id).where(
             (model.Expression.land == land) &
             (model.Expression.fetched_at.is_null(False)) &
-            (model.Expression.readable_at.is_null(True))
+            (model.Expression.readable_at.is_null(True)) &
+            ~model.protected()
         )
 
         # Filtre par profondeur si spécifié
@@ -377,9 +380,12 @@ class MercuryReadablePipeline:
             update = self._prepare_expression_update(expression, mercury_result)
 
             # Application des mises à jour (même si aucune modification pour timestamp)
-            await self._apply_updates(expression, update, dictionary)
+            written = await self._apply_updates(expression, update, dictionary)
 
-            if (
+            if not written:
+                self.stats['skipped'] += 1
+                print(f"⏩ Skipped URL (protected since the selection): {expression.url}")
+            elif (
                     not update.field_updates
                     and not update.media_additions
                     and not update.link_additions):
@@ -981,7 +987,7 @@ class MercuryReadablePipeline:
     async def _apply_updates(self,
                              expression: model.Expression,
                              update: ExpressionUpdate,
-                             dictionary) -> None:
+                             dictionary) -> bool:
         """Applique les mises à jour à la base de données.
 
         Apply all updates to the expression in the database.
@@ -992,7 +998,8 @@ class MercuryReadablePipeline:
             dictionary: Land dictionary for recalculating relevance.
 
         Returns:
-            None. Updates expression and related database records in place.
+            bool: False when the page became protected after its selection
+            and nothing was written (`_persist_updates`), True otherwise.
 
         Notes:
             - Updates all changed fields on the expression
@@ -1062,13 +1069,17 @@ class MercuryReadablePipeline:
         # (gate LLM incluse) est terminée à ce point : rien de réseau ne reste
         # à cheval sur la transaction.
         with model.DB.atomic():
-            self._persist_updates(expression, update, verdict_columns)
+            return self._persist_updates(expression, update, verdict_columns)
 
     def _persist_updates(self,
                          expression: model.Expression,
                          update: ExpressionUpdate,
-                         verdict_columns: Optional[List[Any]] = None) -> None:
+                         verdict_columns: Optional[List[Any]] = None) -> bool:
         """Apply the prepared updates. Called inside a transaction (A03bis).
+
+        Returns False, and writes nothing, when the page became protected
+        (`model.protected`) after the run selected it: a run selects its
+        pages at the start and may last hours. True otherwise.
 
         The expression is saved on the columns `_apply_updates` assigned and
         no other: the fields of the update, `readable_at`, `relevance` with
@@ -1077,6 +1088,8 @@ class MercuryReadablePipeline:
         loaded before the extraction and may have been written by another
         since.
         """
+        if model.is_protected(expression.id):
+            return False
         # Sauvegarde de l'expression
         written = list(update.field_updates) + ['readable_at']
         if 'readable' in update.field_updates:
@@ -1116,6 +1129,7 @@ class MercuryReadablePipeline:
 
         # Ajout des nouveaux liens
         self._update_expression_links(expression, update.link_additions)
+        return True
 
     def _update_expression_links(self,
                                  expression: model.Expression,

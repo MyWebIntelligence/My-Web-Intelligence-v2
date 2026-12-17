@@ -1,7 +1,8 @@
 """Schema level: table names the engine declares, migrations that agree.
 
-Fourteen models make the schema. Six declared their table name; the other
-eight took it from Peewee's naming convention, among them `taggedcontent`,
+Fourteen models made the schema before migration 018, which adds seven.
+Six of the fourteen declared their table name; the other eight took it
+from Peewee's naming convention, among them `taggedcontent`,
 `searchquery` and `searchresultlog`, which `mwi/export.py` and the API read in
 raw SQL. A name that a library option decides is not a contract.
 
@@ -48,6 +49,14 @@ EXPECTED_TABLES = {
     'TaggedContent': 'taggedcontent',
     'SearchQuery': 'searchquery',
     'SearchResultLog': 'searchresultlog',
+    # Migration 018
+    'ExpressionState': 'expressionstate',
+    'LandState': 'landstate',
+    'ExpressionText': 'expressiontext',
+    'ExpressionQuery': 'expressionquery',
+    'Journal': 'journal',
+    'RemovedExpression': 'removedexpression',
+    'RemovedLink': 'removedlink',
 }
 
 
@@ -737,6 +746,12 @@ def _lag_behind(model, level):
     model.DB.execute_sql(
         "DELETE FROM schema_migrations WHERE substr(version, 1, 3) > ?",
         (level,))
+    return _after(level)
+
+
+def _after(level):
+    """The migration versions numbered after `level`, in order: what a
+    history cut at `level` has pending, whatever the last migration is."""
     return [version for version in _numbered_migrations()
             if version[:3] > level]
 
@@ -875,7 +890,8 @@ class TestLevelCheck:
         assert ret == 0, out
         lines = out.splitlines()
         assert len(lines) == 1, out
-        assert "1 migration(s) pending, first %s" % pending[0] in lines[0]
+        assert ("%d migration(s) pending, first %s"
+                % (len(pending), pending[0])) in lines[0]
         assert "db migrate" in lines[0]
 
     def test_a_level_that_cannot_be_read_is_refused(self, fresh_db,
@@ -1037,7 +1053,7 @@ class TestRefusalLeavesTheFileAlone:
         assert _file_state(path) == before
         assert m.DB.is_closed()
         assert ret == 0, out
-        assert "3 migration(s) pending" in out
+        assert "%d migration(s) pending" % len(_after('014')) in out
 
     @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
                         reason="root writes in a folder it may not write")
@@ -1073,7 +1089,8 @@ class TestRefusalLeavesTheFileAlone:
 
         out = capsys.readouterr().out
         assert ret == 0, out
-        assert "1 migration(s) pending, first %s" % MIGRATION_017 in out
+        assert ("%d migration(s) pending, first %s"
+                % (len(_after('016')), MIGRATION_017)) in out
         assert sorted(os.listdir(str(folder))) == listing
         assert _file_state(copy) == before
 
@@ -1157,7 +1174,7 @@ class TestRefusalLeavesTheFileAlone:
         assert Path(copy + '-wal').read_bytes() == frames
         assert m.DB.is_closed()
         assert ret == 0, out
-        assert "3 migration(s) pending" in out
+        assert "%d migration(s) pending" % len(_after('014')) in out
 
     def test_an_empty_file_is_not_opened_whatever_lies_next_to_it(
             self, rebound, tmp_path, capsys):
@@ -1212,7 +1229,8 @@ class TestRefusalLeavesTheFileAlone:
 
         out = capsys.readouterr().out
         assert ret == 0, out
-        assert "1 migration(s) pending, first %s" % MIGRATION_017 in out
+        assert ("%d migration(s) pending, first %s"
+                % (len(_after('016')), MIGRATION_017)) in out
         assert str(odd) in out
         assert sorted(os.listdir(str(folder))) == ["mwi.db"]
 
@@ -1243,7 +1261,7 @@ class TestRefusalLeavesTheFileAlone:
         assert sorted(os.listdir(os.path.dirname(path))) == folder
         assert m.DB.is_closed()
         assert ret == 0, out
-        assert "3 migration(s) pending" in out
+        assert "%d migration(s) pending" % len(_after('014')) in out
 
     def test_an_empty_file_stays_empty(self, rebound, tmp_path):
         m = rebound["model"]

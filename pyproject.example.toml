@@ -188,6 +188,7 @@ warn_return_any = true
 # désactiver mypy globalement. Ajuster la liste au besoin.
 module = [
     "peewee.*",
+    "playhouse.*",
     "trafilatura.*",
     "langdetect.*",
     "curl_cffi.*",

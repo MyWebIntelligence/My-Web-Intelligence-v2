@@ -1650,8 +1650,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
     # Track how many expressions we attempted to crawl to enforce --limit
     total_attempted = 0
 
-    def _base_filter():
-        """Build the WHERE filter for expression selection.
+    def _selection():
+        """The WHERE filter of the request, before protection.
 
         Priority: retry_status > http > fetched_at IS NULL.
         """
@@ -1663,6 +1663,22 @@ async def crawl_land(land: model.Land, limit: int = 0,
                     model.Expression.fetched_at.is_null(True))
         return (model.Expression.land == land,
                 model.Expression.http_status == http)
+
+    def _base_filter():
+        """The selection, protected pages left out: a crawl rewrites
+        `readable`, and a coded, corrected, reviewed or assigned page keeps
+        the text it has (`model.protected`)."""
+        return _selection() + (
+            ~model.protected(),)
+
+    skipped = model.Expression.select().where(
+        *_selection(), model.protected())
+    if depth is not None:
+        skipped = skipped.where(model.Expression.depth == depth)
+    skipped_count = skipped.count()
+    if skipped_count:
+        print(f"{skipped_count} protected page(s) skipped "
+              "(coded, corrected, to review or assigned)")
 
     lock_token = _CRAWL_LOCK_SINK.set(lock_sink)
     try:
@@ -1898,6 +1914,23 @@ _CRAWL_CONTENT_COLUMNS = [model.Expression.readable, model.Expression.title,
 _VERDICT_COLUMNS = [model.Expression.validllm, model.Expression.validmodel]
 
 
+def _save_crawled(expression: model.Expression, written: list) -> None:
+    """Save a crawled page with its text, unless it became protected.
+
+    The crawl selects its pages before the fetch, the LLM gate and the
+    archive fallback: a page coded, corrected, marked or assigned through
+    the API meanwhile keeps its text (`model.protected`), checked again in
+    the transaction of the save. Its fetch columns are still written.
+    """
+    with model.DB.atomic():
+        if model.is_protected(expression.id):
+            print(f"Page #{expression.id} protected since the selection,"
+                  " its text is kept")
+            expression.save(only=written)
+        else:
+            expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
+
+
 def record_verdict(expression: model.Expression, verdict: Optional[bool]) -> list:
     """Store the answer of the LLM gate on the row, as `land llm validate` does.
 
@@ -2061,7 +2094,7 @@ async def crawl_expression_with_media_analysis(
                                 dom_html=info.dom_html if info else None,
                                 kind=link.kind, kind_rule=link.kind_rule,
                                 origin=link.origin)
-        expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
+        _save_crawled(expression, written)
         return 1
     else:
         if fetch_result.html is not None:
@@ -2339,6 +2372,7 @@ async def consolidate_land(
                                          .scalar())
                     expr.relevance = 0 if rejected_by_gate(expr) else lexical_rel
                     expr.save(only=written)
+                    model.relevance_computed(expr.id, expr.readable)
                     for row in rows:
                         try:
                             model.ExpressionLink.create(**row)
@@ -2502,7 +2536,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                                 dom_html=info.dom_html if info else None,
                                 kind=link.kind, kind_rule=link.kind_rule,
                                 origin=link.origin)
-        expression.save(only=written + _CRAWL_CONTENT_COLUMNS)
+        _save_crawled(expression, written)
         return 1
     else:
         print(
@@ -2637,10 +2671,20 @@ def add_expression(land: model.Land, url: str,
         - Creates or retrieves the associated Domain object.
         - Returns existing expression if URL already exists in the land.
         - Returns False for non-crawlable URLs (PDFs, images, etc.).
+        - Returns False for an address of `removedexpression` in this land
+          (removed, or purged and kept as an exclusion), checked after
+          normalization. Only a restoration lifts it.
     """
     from mwi.url_normalizer import normalize_url
     raw_url = url
     url = normalize_url(url)
+    # An address removed from this land stays out of it, whichever route
+    # brings it back (search, import, link, normalization): the trash and
+    # exclusion register of migration 018 holds it in its stored form.
+    if model.RemovedExpression.select().where(
+            (model.RemovedExpression.land == land)
+            & (model.RemovedExpression.url == url)).exists():
+        return False
     if is_crawlable(url):
         domain_name = get_domain_name(url)
         domain = model.Domain.get_or_create(name=domain_name)[0]
@@ -3356,6 +3400,7 @@ def land_relevance(land: model.Land):
                 continue
             expression.relevance = score
             expression.save(only=written)
+            model.relevance_computed(expression.id, expression.readable)
             updated += 1
         print(f"Relevance: {updated} expressions updated, {errors} kept on a scoring error")
 
@@ -3751,7 +3796,8 @@ def prune_orphan_expressions(land: model.Land, *, dry_run: bool = False,
                     .where((model.Expression.land == land)
                            & model.Expression.fetched_at.is_null(True)
                            & (model.Expression.depth > 0)
-                           & model.Expression.id.not_in(inbound_ok)))
+                           & model.Expression.id.not_in(inbound_ok)
+                           & ~model.protected()))
         return len(rows), [(str(r.url), r.depth) for r in rows[:20]]
 
     inbound = model.ExpressionLink.select(model.ExpressionLink.target_id)
@@ -3760,7 +3806,8 @@ def prune_orphan_expressions(land: model.Land, *, dry_run: bool = False,
                           .where((model.Expression.land == land)
                                  & model.Expression.fetched_at.is_null(True)
                                  & (model.Expression.depth > 0)
-                                 & model.Expression.id.not_in(inbound)))]
+                                 & model.Expression.id.not_in(inbound)
+                                 & ~model.protected()))]
     deleted = 0
     with model.DB.atomic():
         for start in range(0, len(ids), chunk):

@@ -17,8 +17,12 @@ from peewee import (
     CompositeKey,
     BooleanField,
     FloatField,
-    OperationalError
+    BlobField,
+    OperationalError,
+    SQL,
+    fn,
 )
+from playhouse.sqlite_ext import AutoIncrementField
 
 # The single pragma set. `mwi/cli.py` carried its own copy for the `--db`
 # switch, so every change had to be made in two files or the two paths
@@ -779,6 +783,8 @@ class Tag(BaseModel):
             Lower values appear first.
         color (CharField): Hex color code for the tag (e.g., '#FF0022').
             Maximum 7 characters including the '#' prefix.
+        definition (TextField): What the tag codes, written by the API for
+            the coding guide. NULL when none was given (migration 018).
 
     Notes:
         Tags can form a tree structure through the parent relationship.
@@ -791,6 +797,9 @@ class Tag(BaseModel):
     name = TextField()
     sorting = IntegerField()
     color = CharField(max_length=7)
+    # Migration 018. Declared last: ALTER TABLE puts an added column at the
+    # end, and a new base must have the column order of a migrated one.
+    definition = TextField(null=True)
 
     class Meta:
         """Meta configuration for Tag model.
@@ -823,12 +832,34 @@ class TaggedContent(BaseModel):
         Backref 'contents' on tag allows accessing all content for a tag.
         Backref 'tagged_contents' on expression allows finding all tagged portions.
         The text field provides a denormalized copy for quick access.
+
+        Columns of migration 018, written by the API (dates in UTC):
+        `created_*` and `updated_*` give the date, the stable account id
+        (`*_by`, NULL for an API key without one) and the name shown at the
+        time (`*_by_name`). `revision` is the optimistic version of the
+        excerpt, raised by its writer. `text_revision` is the
+        `expressiontext.revision` of the page when the excerpt was made.
+        `anchor` is 'exact', 'realigned' or 'unlocated'; NULL means an
+        excerpt from before 018, never checked.
     """
     tag = ForeignKeyField(Tag, backref='contents', on_delete='CASCADE')
     expression = ForeignKeyField(Expression, backref='tagged_contents', on_delete='CASCADE')
     text = TextField()
     from_char = IntegerField()
     to_char = IntegerField()
+    # Migration 018, written by the API. Rows from before 018 keep NULL:
+    # they are neither dated nor attributed after the fact.
+    created_at = DateTimeField(null=True)
+    created_by = TextField(null=True)
+    created_by_name = TextField(null=True)
+    updated_at = DateTimeField(null=True)
+    updated_by = TextField(null=True)
+    updated_by_name = TextField(null=True)
+    # The DEFAULT is written in the DDL, not left to Python: ALTER TABLE
+    # needs it for a NOT NULL column, and both paths must agree.
+    revision = IntegerField(default=1, constraints=[SQL('DEFAULT 1')])
+    text_revision = IntegerField(null=True)
+    anchor = TextField(null=True)
 
     class Meta:
         """Meta configuration for TaggedContent model.
@@ -858,6 +889,16 @@ class SearchQuery(BaseModel):
         created_at (DateTimeField): Timestamp when the query started.
         completed_at (DateTimeField): Timestamp when the router returned.
         usage_report (TextField): JSON-serialized per-provider usage report.
+        crawl_depth (IntegerField): Depth the crawl of this query aims at.
+        crawled_at (DateTimeField): End of the last crawl of this query;
+            NULL when it was never crawled, even if pages it shares with
+            another query were read.
+        date_from, date_to (DateTimeField): Date window of the dated
+            route (`land urlist`); NULL for no window, or unknown before 018.
+            One row per window.
+        providers_requested (TextField): Providers asked for, joined by
+            '+' as in `searchresultlog.providers`; the providers that
+            answered stay in `usage_report`.
     """
 
     land = ForeignKeyField(Land, backref='search_queries', on_delete='CASCADE')
@@ -869,6 +910,12 @@ class SearchQuery(BaseModel):
     created_at = DateTimeField(default=datetime.datetime.now)
     completed_at = DateTimeField(null=True)
     usage_report = TextField(null=True)
+    # Migration 018, written by the engine only.
+    crawl_depth = IntegerField(null=True)
+    crawled_at = DateTimeField(null=True)
+    date_from = DateTimeField(null=True)
+    date_to = DateTimeField(null=True)
+    providers_requested = TextField(null=True)
 
     class Meta:
         """Meta configuration for SearchQuery model.
@@ -924,11 +971,368 @@ class SearchResultLog(BaseModel):
         )
 
 
+# ---------------------------------------------------------------------------
+# Migration 018: phase C state, provenance, history and trash.
+#
+# Dates of these tables are UTC, stored in Peewee's text form. Columns marked
+# "API" are written by the API in plain SQL; the others by the engine only.
+# A human act is traced by three columns: `*_at`, `*_by` (stable account id,
+# opaque, NULL for an API key without one) and `*_by_name` (name shown at
+# the time of the act).
+# ---------------------------------------------------------------------------
+
+
+class ExpressionState(BaseModel):
+    """Review mark and assignment of a page, one row per page touched (API).
+
+    No row means: not to review, not assigned. "Coded" and "to code" are
+    not stored: they follow from `taggedcontent`. `revision` is the version
+    that batches and concurrent assignments check before they write.
+    """
+    expression = ForeignKeyField(Expression, primary_key=True,
+                                 backref='state_rows', on_delete='CASCADE')
+    to_review = IntegerField(default=0, constraints=[SQL('DEFAULT 0')])
+    review_reason = TextField(null=True)
+    review_at = DateTimeField(null=True)
+    review_by = TextField(null=True)
+    review_by_name = TextField(null=True)
+    # Account ids live outside the database: no foreign key is possible.
+    assigned_to = TextField(null=True)
+    assigned_to_name = TextField(null=True)
+    assigned_at = DateTimeField(null=True)
+    assigned_by = TextField(null=True)
+    assigned_by_name = TextField(null=True)
+    revision = IntegerField(default=1, constraints=[SQL('DEFAULT 1')])
+
+    class Meta:
+        table_name = 'expressionstate'
+
+
+class LandState(BaseModel):
+    """State of a land: 'active', 'paused' or 'archived' (API).
+
+    No row means 'active' with tag grid revision 0, read by COALESCE.
+    `tags_revision` is kept by the `tag_revision_*` triggers only, for any
+    writer of `tag`.
+    """
+    land = ForeignKeyField(Land, primary_key=True, backref='state_rows',
+                           on_delete='CASCADE')
+    state = TextField(default='active', constraints=[SQL("DEFAULT 'active'")])
+    state_at = DateTimeField(null=True)
+    state_by = TextField(null=True)
+    state_by_name = TextField(null=True)
+    state_revision = IntegerField(default=1, constraints=[SQL('DEFAULT 1')])
+    tags_revision = IntegerField(default=0, constraints=[SQL('DEFAULT 0')])
+
+    class Meta:
+        table_name = 'landstate'
+
+
+class ExpressionText(BaseModel):
+    """Revision and manual correction of the text of a page.
+
+    `revision` is raised by the `expression_text_revision` trigger at each
+    change of `expression.readable`, whoever writes it; no row means
+    revision 0. `corrected_at` not NULL marks a manual correction (API),
+    which protects the page (see `protected_expressions`).
+    `relevance_stale` is set to 1 by the API after a correction and back to
+    0 by the engine when it computes the relevance of the page again.
+    """
+    expression = ForeignKeyField(Expression, primary_key=True,
+                                 backref='text_rows', on_delete='CASCADE')
+    revision = IntegerField(default=0, constraints=[SQL('DEFAULT 0')])
+    corrected_at = DateTimeField(null=True)
+    corrected_by = TextField(null=True)
+    corrected_by_name = TextField(null=True)
+    relevance_stale = IntegerField(default=0, constraints=[SQL('DEFAULT 0')])
+
+    class Meta:
+        table_name = 'expressiontext'
+
+
+class ExpressionQuery(BaseModel):
+    """Provenance: which search query brought a page, at what depth (engine).
+
+    Many to many: a page shared by two queries counts in both and once in
+    the land. A page with no row is "out of query". `depth` is the smallest
+    depth from the query, 0 for a direct result; it is not
+    `expression.depth`, the processing depth. `found_at` is the first time
+    the page was tied to the query.
+    """
+    expression = ForeignKeyField(Expression, backref='query_rows',
+                                 on_delete='CASCADE')
+    searchquery = ForeignKeyField(SearchQuery, backref='expression_rows',
+                                  on_delete='CASCADE')
+    depth = IntegerField()
+    found_at = DateTimeField()
+
+    class Meta:
+        table_name = 'expressionquery'
+        primary_key = CompositeKey('expression', 'searchquery')
+
+
+class Journal(BaseModel):
+    """Scientific history of the corpus, written in the transaction of the
+    act it records, never for a refusal.
+
+    No foreign key: the history outlives removals, purges and blocked
+    accounts. AUTOINCREMENT: an id is never used twice, since the API
+    points to it. `action` is a closed vocabulary held by the code
+    (`code.create`, `text.correct`, `state.review`, `remove`, `migrate`...);
+    `entity_label` keeps the name shown, because a tag id can be reused;
+    `detail` is JSON.
+    """
+    id = AutoIncrementField()
+    at = DateTimeField()
+    actor_id = TextField(null=True)
+    actor_name = TextField()
+    origin = TextField()
+    action = TextField()
+    entity = TextField()
+    entity_id = IntegerField(null=True)
+    entity_label = TextField(null=True)
+    land_id = IntegerField(null=True)
+    detail = TextField(null=True)
+    correlation_id = TextField(null=True)
+
+    class Meta:
+        table_name = 'journal'
+
+
+class RemovedExpression(BaseModel):
+    """Trash and exclusion register of the pages removed from a land
+    (engine: `land remove`, `land restore`, `land purge`).
+
+    `payload` is the archive of the page and its dependent rows, by column
+    name, raw bytes kept; it goes NULL at the purge, and the row stays as
+    the exclusion of `url` from the land. A restoration deletes the row.
+    `schema_level` is the last version of `schema_migrations` when the
+    page was archived. `expires_at` is the removal date plus the retention.
+    """
+    id = AutoIncrementField()
+    land = ForeignKeyField(Land, backref='removed_expressions',
+                           on_delete='CASCADE')
+    url = TextField()
+    original_id = IntegerField()
+    title = TextField(null=True)
+    removed_at = DateTimeField()
+    removed_by = TextField(null=True)
+    removed_by_name = TextField(null=True)
+    expires_at = DateTimeField()
+    schema_level = TextField()
+    payload = BlobField(null=True)
+    purged_at = DateTimeField(null=True)
+
+    class Meta:
+        table_name = 'removedexpression'
+
+
+class RemovedLink(BaseModel):
+    """A link of a removed page, waiting for its other end (engine).
+
+    `kind` is 'expressionlink' or 'paragraph_similarity'; the ends are held
+    by address, since a restored page may get another id. The link is put
+    back when both ends are present; the purge of a page drops its waiting
+    links.
+    """
+    land = ForeignKeyField(Land, backref='removed_links', on_delete='CASCADE')
+    kind = TextField()
+    source_url = TextField()
+    target_url = TextField()
+    payload = BlobField()
+
+    class Meta:
+        table_name = 'removedlink'
+
+
+SCHEMA_018_MODELS = (ExpressionState, LandState, ExpressionText,
+                     ExpressionQuery, Journal, RemovedExpression, RemovedLink)
+
+# Indexes, full text and triggers of 018, by name, outside `Meta.indexes`:
+# Peewee names its indexes itself, and a migration must give the very names
+# that `db setup` gives. Every statement is idempotent.
+SCHEMA_018_STATEMENTS = (
+    # Counts, facets and paging of the list of a land (C0b: count p95
+    # 144 ms -> 1.1 ms on 10 000 pages, once ANALYZE has run).
+    'CREATE INDEX IF NOT EXISTS "expression_list" ON "expression"'
+    ' ("land_id", "http_status", "relevance", "depth", "domain_id")',
+    # Cover index of the full text query, which starts from FTS5.
+    'CREATE INDEX IF NOT EXISTS "expression_cover" ON "expression"'
+    ' ("id", "land_id", "relevance", "depth")',
+    'CREATE INDEX IF NOT EXISTS "expressionstate_assigned_to"'
+    ' ON "expressionstate" ("assigned_to")',
+    'CREATE INDEX IF NOT EXISTS "expressionquery_query_depth"'
+    ' ON "expressionquery" ("searchquery_id", "depth")',
+    'CREATE INDEX IF NOT EXISTS "journal_land" ON "journal" ("land_id", "id")',
+    'CREATE INDEX IF NOT EXISTS "journal_entity"'
+    ' ON "journal" ("entity", "entity_id")',
+    'CREATE INDEX IF NOT EXISTS "removedexpression_address"'
+    ' ON "removedexpression" ("land_id", "url")',
+    'CREATE INDEX IF NOT EXISTS "removedlink_source"'
+    ' ON "removedlink" ("land_id", "source_url")',
+    'CREATE INDEX IF NOT EXISTS "removedlink_target"'
+    ' ON "removedlink" ("land_id", "target_url")',
+    # Title, standfirst (`description`) and text. External content: the
+    # text is not stored twice, and 'rebuild' reads it back from
+    # `expression`. unicode61 with remove_diacritics 2: whole words, accents
+    # ignored; truncation is asked for by `word*`.
+    'CREATE VIRTUAL TABLE IF NOT EXISTS "expression_fts" USING fts5('
+    'title, description, readable, content=\'expression\','
+    ' content_rowid=\'id\', tokenize=\'unicode61 remove_diacritics 2\')',
+    # A trigger belongs to the file: it fires for every writer, with or
+    # without `foreign_keys`.
+    'CREATE TRIGGER IF NOT EXISTS "expression_fts_ai" AFTER INSERT ON'
+    ' "expression" BEGIN INSERT INTO expression_fts(rowid, title,'
+    ' description, readable) VALUES (new.id, new.title, new.description,'
+    ' new.readable); END',
+    'CREATE TRIGGER IF NOT EXISTS "expression_fts_ad" AFTER DELETE ON'
+    ' "expression" BEGIN INSERT INTO expression_fts(expression_fts, rowid,'
+    ' title, description, readable) VALUES (\'delete\', old.id, old.title,'
+    ' old.description, old.readable); END',
+    # Peewee save() rewrites every column: WHEN keeps the index for real
+    # changes.
+    'CREATE TRIGGER IF NOT EXISTS "expression_fts_au" AFTER UPDATE OF title,'
+    ' description, readable ON "expression" WHEN old.title IS NOT new.title'
+    ' OR old.description IS NOT new.description OR old.readable IS NOT'
+    ' new.readable BEGIN INSERT INTO expression_fts(expression_fts, rowid,'
+    ' title, description, readable) VALUES (\'delete\', old.id, old.title,'
+    ' old.description, old.readable); INSERT INTO expression_fts(rowid,'
+    ' title, description, readable) VALUES (new.id, new.title,'
+    ' new.description, new.readable); END',
+    'CREATE TRIGGER IF NOT EXISTS "expression_text_revision" AFTER UPDATE OF'
+    ' readable ON "expression" WHEN old.readable IS NOT new.readable BEGIN'
+    ' INSERT INTO expressiontext(expression_id, revision) VALUES (new.id, 1)'
+    ' ON CONFLICT(expression_id) DO UPDATE SET revision = revision + 1; END',
+    # The EXISTS guard lets a land be deleted: its cascade on `tag` fires
+    # the delete trigger once the land row is gone.
+    'CREATE TRIGGER IF NOT EXISTS "tag_revision_ai" AFTER INSERT ON "tag"'
+    ' BEGIN INSERT INTO landstate(land_id, tags_revision) SELECT new.land_id,'
+    ' 1 WHERE EXISTS (SELECT 1 FROM land WHERE id = new.land_id)'
+    ' ON CONFLICT(land_id) DO UPDATE SET tags_revision = tags_revision + 1;'
+    ' END',
+    'CREATE TRIGGER IF NOT EXISTS "tag_revision_au" AFTER UPDATE ON "tag"'
+    ' BEGIN INSERT INTO landstate(land_id, tags_revision) SELECT new.land_id,'
+    ' 1 WHERE EXISTS (SELECT 1 FROM land WHERE id = new.land_id)'
+    ' ON CONFLICT(land_id) DO UPDATE SET tags_revision = tags_revision + 1;'
+    ' END',
+    'CREATE TRIGGER IF NOT EXISTS "tag_revision_ad" AFTER DELETE ON "tag"'
+    ' BEGIN INSERT INTO landstate(land_id, tags_revision) SELECT old.land_id,'
+    ' 1 WHERE EXISTS (SELECT 1 FROM land WHERE id = old.land_id)'
+    ' ON CONFLICT(land_id) DO UPDATE SET tags_revision = tags_revision + 1;'
+    ' END',
+)
+
+
+def ensure_schema_018(db=None) -> None:
+    """Create the indexes, the full text table and the triggers of 018.
+
+    The single place they are written: migration 018 calls it once its
+    columns and tables exist, and `db setup` after `create_tables`, so a
+    new base and a migrated one have the same schema. Idempotent. Needs
+    the tables of `SCHEMA_018_MODELS` and SQLite built with FTS5.
+    """
+    db = DB if db is None else db
+    with db.atomic():
+        for statement in SCHEMA_018_STATEMENTS:
+            db.execute_sql(statement)
+
+
+def protected():
+    """The predicate of a protected page, on `Expression.id`.
+
+    A page is protected when a researcher made something of it: it is
+    coded (a `taggedcontent` row), corrected (`expressiontext.corrected_at`
+    set), marked to review or assigned (`expressionstate`). No treatment of
+    the engine rewrites its text or deletes it: the crawl, `land readable`,
+    `land normalize`, `land delete --maxrel` and `--prune-orphans` leave it
+    out. Deleting a whole land is the one exception, announced with counts.
+
+    Three correlated EXISTS, each answered by the primary key or the index
+    of its table: a page costs three lookups, where a NOT IN over the union
+    would gather the protected pages of the whole base at every call.
+
+    Returns:
+        A Peewee expression for `Expression` queries, SELECT and DELETE
+        alike; `~protected()` keeps the pages that are not protected.
+    """
+    page = Expression.id
+    return (
+        fn.EXISTS(TaggedContent.select(SQL('1')).where(
+            TaggedContent.expression == page))
+        | fn.EXISTS(ExpressionText.select(SQL('1')).where(
+            (ExpressionText.expression == page)
+            & ExpressionText.corrected_at.is_null(False)))
+        | fn.EXISTS(ExpressionState.select(SQL('1')).where(
+            (ExpressionState.expression == page)
+            & ((ExpressionState.to_review == 1)
+               | ExpressionState.assigned_to.is_null(False)))))
+
+
+def protected_ids():
+    """Ids of the protected pages (`protected`), as a select of `id`."""
+    return Expression.select(Expression.id).where(protected())
+
+
+def is_protected(expression_id: int) -> bool:
+    """Tell whether the page `expression_id` is protected (`protected`)."""
+    return Expression.select(Expression.id).where(
+        (Expression.id == expression_id) & protected()).exists()
+
+
+def relevance_computed(expression_id: int, scored_text) -> None:
+    """Record that the relevance of a page was just computed again.
+
+    A correction sets `expressiontext.relevance_stale` to 1; the treatments
+    that score protected pages (`land consolidate`, `land_relevance`) set it
+    back to 0 after they write the score. The crawl and `land readable`
+    never score a corrected page, which is protected.
+
+    Args:
+        expression_id: The page scored.
+        scored_text: The `readable` the score was computed on. The flag is
+            reset only while the page still holds that text: a correction
+            written between the load and the save keeps it at 1.
+    """
+    DB.execute_sql(
+        "UPDATE expressiontext SET relevance_stale = 0"
+        " WHERE expression_id = ? AND relevance_stale <> 0"
+        " AND EXISTS (SELECT 1 FROM expression"
+        " WHERE id = ? AND readable IS ?)",
+        (expression_id, expression_id, scored_text))
+
+
+# Tables of 018 with a foreign key, for `orphan_rows`.
+SCHEMA_018_KEYED = ('expressionstate', 'landstate', 'expressiontext',
+                    'expressionquery', 'removedexpression', 'removedlink')
+
+
+def orphan_rows() -> dict:
+    """Count the key violations left in the tables of 018.
+
+    A writer that opens the file without `foreign_keys` (mwiR, an older
+    tool) deletes a page or a land without its cascades: its 018 rows stay,
+    pointing at an id that a later insert may reuse. Read by
+    `PRAGMA foreign_key_check`.
+
+    Returns:
+        dict: {table: number of violations}, for the tables that have any.
+        Empty on a sound file.
+    """
+    found = {}
+    for table in SCHEMA_018_KEYED:
+        count = len(DB.execute_sql(
+            "PRAGMA foreign_key_check('%s')" % table).fetchall())
+        if count:
+            found[table] = count
+    return found
+
+
 def missing_cascades() -> list:
     """List the keys to `expression` that the database file does not cascade.
 
     The model declares ON DELETE CASCADE from `expressionlink`, `media`,
-    `paragraph` and `taggedcontent` to `expression`, and three commands
+    `paragraph`, `taggedcontent`, and from the 018 tables `expressionstate`,
+    `expressiontext` and `expressionquery` to `expression`, and three commands
     delete expressions counting on it (`land normalize`, `land delete
     --maxrel` and `--prune-orphans`). The declaration only holds for a table
     this model created: a table imported from an older system, or rebuilt by
@@ -941,7 +1345,8 @@ def missing_cascades() -> list:
         of the model. Empty on a database built by `db setup`.
     """
     missing = []
-    for model_class in (ExpressionLink, Media, Paragraph, TaggedContent):
+    for model_class in (ExpressionLink, Media, Paragraph, TaggedContent,
+                        ExpressionState, ExpressionText, ExpressionQuery):
         table = model_class._meta.table_name
         # Rows are (id, seq, table, from, to, on_update, on_delete, match).
         cascading = {
