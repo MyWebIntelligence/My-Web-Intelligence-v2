@@ -604,12 +604,17 @@ Supprimer un land entier, ou seulement les expressions situées sous un seuil de
 
   ```text
   the ENTIRE land "MyResearchTopic" and all its data (1843 expression(s)) will be deleted, type 'Y' to proceed :
-  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" and 3 tagged content(s) will be deleted, type 'Y' to proceed :
+  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic", 3 protected page(s) kept will be deleted, type 'Y' to proceed :
   ```
 
-  Avec `--maxrel`, les extraits tagués comptés sont ceux que portent ces
-  pages : la cascade les supprime avec elles. `--dry-run` imprime la même
-  annonce. Toute autre réponse que `Y` imprime `Aborted`, ne supprime rien et
+  Avec `--maxrel`, les pages protégées sont conservées et comptées : une
+  page codée (elle porte un extrait tagué), corrigée, marquée à revoir ou
+  attribuée n'est jamais supprimée par le seuil (depuis la migration 018 ;
+  elle partait auparavant avec ses extraits). La suppression du land entier
+  n'épargne rien ; son annonce ajoute `of which N protected, N tagged
+  content(s), N assigned page(s), N page(s) in the trash` quand l'un de ces
+  comptes n'est pas nul. `--prune-orphans` épargne un orphelin protégé.
+  `--dry-run` imprime la même annonce. Toute autre réponse que `Y` imprime `Aborted`, ne supprime rien et
   sort en code `1`. `--force` supprime sans poser la question et ne lit rien
   sur stdin : sous `--force`, l'annonce est imprimée, sans la question,
   suivie de `(--force)`. Lancez d'abord la même commande avec `--dry-run`
@@ -632,7 +637,7 @@ Supprimer un land entier, ou seulement les expressions situées sous un seuil de
 | Option         | Type | Requis | Défaut | Description                                         |
 |----------------|------|--------|--------|-----------------------------------------------------|
 | --name         | str  | Oui    |        | Nom du land à supprimer                             |
-| --maxrel       | int  | Non    |        | Ne supprime que les expressions crawlées dont `relevance < maxrel`. Doit être **>= 1** ; une valeur inférieure ou nue est refusée. Omettez-la pour supprimer le land entier. |
+| --maxrel       | int  | Non    |        | Ne supprime que les expressions crawlées dont `relevance < maxrel`. Doit être **>= 1** ; une valeur inférieure ou nue est refusée. Les pages protégées (codées, corrigées, à revoir, attribuées) sont conservées. Omettez-la pour supprimer le land entier. |
 | --prune-orphans| flag | Non    | False  | Après la suppression par --maxrel, supprime aussi les expressions non crawlées restées sans lien entrant (depth>0, fetched_at IS NULL). Sans --maxrel, n'élague que les URLs non crawlées actuellement orphelines (ne supprime jamais le land entier). |
 | --dry-run      | flag | Non    | False  | Aperçu seulement : indique combien d'expressions/orphelins seraient supprimés, sans rien supprimer |
 | --force        | flag | Non    | False  | Supprime sans la confirmation `Y` (stdin n'est pas lu). `--dry-run` prévisualise toujours |
@@ -1379,7 +1384,9 @@ appartiennent à un même groupe) :
   touchée — lancez `land consolidate` ensuite pour la recalculer) à partir du
   doublon, sans jamais écraser un champ non vide, puis DELETE de l'Expression
   redondante (la CASCADE supprime ses Media et Paragraph).
-- **Un doublon qui porte des extraits tagués n'est pas fusionné.** Les
+- **Un doublon protégé n'est pas fusionné.** Un doublon est protégé quand
+  il porte des extraits tagués, a été corrigé, est marqué à revoir ou est
+  attribué (depuis la migration 018 ; avant elle, les extraits seuls). Les
   extraits tagués (`TaggedContent`) sont des annotations manuelles : rien ne
   peut les recalculer, et leurs positions visent le texte lisible du doublon
   lui-même. Ce doublon garde son URL, ses liens et ses extraits, et reste hors
@@ -1520,6 +1527,9 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_59` | Contrat de sortie : marqueurs de progression, compte d'export et lignes de résultat que lit MyWebAPI, lignes de résumé |
 | `test_60` | Empaquetage, sans Docker : le contexte de build, l'image et les fichiers qui la construisent ou la lancent |
 | `test_61` | Scripts de maintenance : ce que supprime `prune_malformed_links.py` et dans quel fichier, la sauvegarde de `sqlite_recover.sh`, les arguments de `crawl_robuste.sh` |
+| `test_62` | Schéma 018 : une base migrée depuis 017 et une base neuve concordent, rejeu et reprise, déclencheurs du plein texte et des révisions, cascades, écrivains sans clés étrangères, exclusion des adresses retirées, copie de sauvegarde |
+| `test_63` | Pages protégées : un prédicat unique, respecté par le crawl, `land readable`, `land normalize`, `land delete --maxrel` et `--prune-orphans` ; pertinence marquée à jour |
+| `test_64` | `db reindex` : un index décalé ou absent est reconstruit avec ses déclencheurs, rejeu sans effet, un contrôle échoué sort en `0` |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1669,7 +1679,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
-- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Le rafraîchissement des statistiques qui clôt chaque commande n'attend pas le verrou : il imprime aussitôt `PRAGMA optimize skipped (database is locked)`, et la commande suivante les rafraîchit. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, si bien que les extraits tagués de ces pages perdent leur ancrage. Sauvegarder la base avant, et ne pas l'employer sur un land qui porte des extraits tagués. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est le même cas, sans ce remède : la page garde son texte, sans ces médias.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Le rafraîchissement des statistiques qui clôt chaque commande n'attend pas le verrou : il imprime aussitôt `PRAGMA optimize skipped (database is locked)`, et la commande suivante les rafraîchit. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, sauf sur les pages protégées (codées, corrigées, à revoir ou attribuées), qu'elle saute depuis la migration 018. Sauvegarder la base avant. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est le même cas, sans ce remède : la page garde son texte, sans ces médias.
 
 ## Bonnes pratiques — performance
 
@@ -1843,7 +1853,7 @@ Lorsque vous récupérez une version plus récente de MyWI, amenez votre base ex
 uv run python mywi.py db migrate
 ```
 
-Cette commande est idempotente : elle applique les migrations que l'historique de `data/mwi.db` (ou de l'emplacement indiqué par `MYWI_DATA_DIR`) ne porte pas encore, puis ajoute quelques colonnes si elles manquent toujours. Lancez-la après chaque mise à jour ou avant de partager une base. `db setup` inscrit toutes les migrations comme appliquées : une base qu'il vient de créer n'a rien à migrer.
+Cette commande est idempotente : elle applique les migrations que l'historique de `data/mwi.db` (ou de l'emplacement indiqué par `MYWI_DATA_DIR`) ne porte pas encore, puis ajoute quelques colonnes si elles manquent toujours. Lancez-la après chaque mise à jour ou avant de partager une base. `db setup` inscrit toutes les migrations comme appliquées : une base qu'il vient de créer n'a rien à migrer. Quand un outil qui ouvre le fichier sans clés étrangères (mwiR, le shell sqlite3) a supprimé des pages ou des lands, les lignes de la migration 018 qui les visaient restent : `db migrate` les compte dans un avertissement, `[migrate] Warning: rows of migration 018 point at a deleted page, land or query (...)`, et réussit quand même.
 
 Toute autre commande contrôle ce niveau avant d'ouvrir la base (sauf `db setup`, `db migrate` et `search check`). Sur une base en retard, elle imprime une ligne et sort en code `1` sans s'exécuter :
 
@@ -1875,6 +1885,16 @@ uv run python mywi.py db fix_archive_domains
 ```
 
 La commande est non destructive — elle se contente de mettre à jour la clé étrangère `expression.domain` et de créer les lignes `Domain` manquantes. Utilisez d'abord `--dry-run` pour examiner ce qui changerait (rien n'est écrit, et aucune ligne `Domain` n'est créée). Lancez-la après un `db migrate` si vous soupçonnez qu'archive.org est surreprésenté dans vos statistiques de domaines.
+
+## Reconstruire l'index plein texte
+
+L'index plein texte des pages (`expression_fts`, migration 018) suit `expression` par ses déclencheurs. Une copie qui l'a perdu, ou un écrivain qui a contourné les déclencheurs, le laisse absent ou décalé : MyWebAPI répond alors à ses recherches par 503 `search_unavailable`. Pour le reconstruire :
+
+```bash
+uv run python mywi.py db reindex
+```
+
+Le verbe recrée la table et ses déclencheurs s'ils manquent, reconstruit l'index à partir du titre, du chapeau et du texte de chaque page, le contrôle contre les pages et affiche leur nombre ; il sort en `0` si le contrôle échoue. Le rejouer ne change rien. Il lit toutes les pages : environ une minute pour 100 000 pages, comme la migration.
 
 ## Récupération SQLite
 

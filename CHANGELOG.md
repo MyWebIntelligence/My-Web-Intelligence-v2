@@ -5,6 +5,79 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Migration 018 — phase C schema (action required)
+
+- **Run `db migrate` once, after a backup.** Migration 018 is additive: no
+  column is dropped, renamed or retyped, and no existing table is rebuilt.
+  It adds nine columns to `taggedcontent` (author, dates, revision, text
+  revision, anchor), `tag.definition`, five columns to `searchquery`
+  (crawl depth and date, date window, providers asked for), seven tables
+  (`expressionstate`, `landstate`, `expressiontext`, `expressionquery`,
+  `journal`, `removedexpression`, `removedlink`), two indexes on
+  `expression`, a full text table `expression_fts` (title, standfirst and
+  text; whole words, accents ignored, `word*` for truncation) and the
+  triggers that keep it and two revision counters up to date for every
+  writer. It rebuilds the full text index from the existing pages and runs
+  `ANALYZE`: about a minute for 100 000 pages. Search results already tied
+  to a page by the search log become its provenance, at depth 0; nothing
+  else is inferred. `db setup` builds the same schema.
+- **`db reindex` rebuilds the full text index.** It recreates
+  `expression_fts` and its triggers when they are missing, rebuilds the
+  index from the pages, checks it against them (`integrity-check`) and
+  prints the count; exit `0` when the check fails. MyWebAPI names it when
+  its search finds the index absent or unreadable.
+- **SQLite with FTS5 is required.** Check an interpreter with
+  `python -c "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"`:
+  no output means FTS5 is there. The suite ran with SQLite 3.47.1; the
+  image (`python:3.11-slim-bookworm`) was not checked.
+- **No way back but the backup.** Code of an earlier version runs on a
+  migrated base with a warning about the unknown version, and without the
+  protections below. To go back, restore the backup made before the
+  migration; what was written since is lost.
+- **Tools that write the file without foreign keys** (mwiR, the sqlite3
+  shell) leave the 018 rows of the pages or lands they delete. `db migrate`
+  then prints `[migrate] Warning: rows of migration 018 point at a deleted
+  page, land or query (<table> <n>, ...)` and still succeeds. After 018,
+  write through the engine or the API only. The migration itself leaves
+  out the search log rows whose page or query is gone, and says how many:
+  `provenance: N log row(s) skipped, their page or query no longer exists`.
+- **Writers of `expression` must use UPDATE**, never `INSERT OR REPLACE`:
+  the replace deletes the row without the trigger that keeps the full text
+  index in step, and the index is then damaged.
+
+### BREAKING — protected pages (migration 018)
+
+A page is protected when it is coded (it carries a tagged excerpt),
+corrected, marked to review or assigned. One predicate,
+`model.protected()`, decides it, and no treatment rewrites or deletes
+such a page any more. It is read again when a page is written: a page
+protected after a crawl or `land readable` selected it keeps its text:
+
+- **`land delete --maxrel` keeps protected pages.** They used to be
+  deleted with their excerpts by the cascade. The announcement changes:
+  `N crawled expression(s) with relevance < M in land "L", K protected
+  page(s) kept` (it counted `and K tagged content(s)` deleted).
+- **`land crawl` skips protected pages**, with `--http` and
+  `--retry-status` too, and prints `N protected page(s) skipped (coded,
+  corrected, to review or assigned)` when there are any. A crawl with
+  `--http=200` no longer replaces the text of a coded page.
+- **`land readable` no longer selects a protected page**, and counts as
+  skipped a page protected since its selection.
+- **`land consolidate` and the relevance recount** mark the relevance of a
+  corrected page fresh only if the text they scored is still the page's.
+- **`land normalize` keeps every protected duplicate**, no longer only a
+  duplicate with excerpts; the line `Merges skipped (annotated duplicate)`
+  counts them all. A merged duplicate hands its search provenance to the
+  canonical page (smallest depth, earliest date). A protected canonical
+  page is not filled with the duplicate's text.
+- **`land delete --prune-orphans` spares a protected orphan.**
+- **Deleting a whole land** still deletes everything; its announcement adds
+  `of which N protected, N tagged content(s), N assigned page(s), N page(s)
+  in the trash` when one of those counts is not zero.
+- **An address removed from a land is not added to it again** by search,
+  import, link or normalization (`removedexpression`, filled by the
+  removal verbs to come).
+
 ### Action required — Docker installations
 
 - **The SearXNG instance no longer starts without its key.**

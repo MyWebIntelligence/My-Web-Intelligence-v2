@@ -598,11 +598,17 @@ Delete an entire land or only expressions below a relevance threshold.
 
   ```text
   the ENTIRE land "MyResearchTopic" and all its data (1843 expression(s)) will be deleted, type 'Y' to proceed :
-  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic" and 3 tagged content(s) will be deleted, type 'Y' to proceed :
+  12 crawled expression(s) with relevance < 1 in land "MyResearchTopic", 3 protected page(s) kept will be deleted, type 'Y' to proceed :
   ```
 
-  With `--maxrel`, the tagged content counted is the one those pages carry:
-  the cascade deletes it with them. `--dry-run` prints the same announcement.
+  With `--maxrel`, protected pages are kept and counted: a page that is
+  coded (it carries a tagged excerpt), corrected, marked to review or
+  assigned is never deleted by the threshold (since migration 018; it used
+  to go with its excerpts). Deleting the whole land spares nothing; its
+  announcement adds `of which N protected, N tagged content(s), N assigned
+  page(s), N page(s) in the trash` when one of those counts is not zero.
+  `--prune-orphans` spares a protected orphan. `--dry-run` prints the same
+  announcement.
   Any answer other than `Y` prints `Aborted`, deletes nothing and exits `1`.
   `--force` deletes without the question and reads nothing on stdin: under
   `--force` the announcement is printed, without the question, followed by
@@ -625,7 +631,7 @@ Delete an entire land or only expressions below a relevance threshold.
 | Option         | Type | Required | Default | Description                                         |
 |----------------|------|----------|---------|-----------------------------------------------------|
 | --name         | str  | Yes      |         | Name of the land to delete                          |
-| --maxrel       | int  | No       |         | Only delete crawled expressions with `relevance < maxrel`. Must be **>= 1**; a lower or bare value is refused. Omit it to delete the whole land. |
+| --maxrel       | int  | No       |         | Only delete crawled expressions with `relevance < maxrel`. Must be **>= 1**; a lower or bare value is refused. Protected pages (coded, corrected, to review, assigned) are kept. Omit it to delete the whole land. |
 | --prune-orphans| flag | No       | False   | After the --maxrel deletion, also delete uncrawled expressions left with no incoming link (depth>0, fetched_at IS NULL). With --maxrel absent, prunes only currently-orphaned uncrawled URLs (never deletes the whole land). |
 | --dry-run      | flag | No       | False   | Preview only: report how many expressions/orphans would be deleted, without deleting anything |
 | --force        | flag | No       | False   | Delete without the `Y` confirmation (stdin is not read). `--dry-run` still previews |
@@ -1357,7 +1363,9 @@ group (every variant converging on the same target belongs to one group):
   afterwards to recompute it) from the duplicate without ever overwriting
   a non-empty field, then DELETE the redundant Expression (CASCADE removes
   its Media and Paragraph).
-- **A duplicate that carries tagged snippets is not merged.** Tagged
+- **A protected duplicate is not merged.** A duplicate is protected when
+  it carries tagged snippets, was corrected, is marked to review or is
+  assigned (since migration 018; before it, tagged snippets only). Tagged
   snippets (`TaggedContent`) are manual annotations: nothing can recompute
   them, and their offsets point into the duplicate's own readable text.
   Such a duplicate keeps its URL, its links and its snippets, and is left
@@ -1494,6 +1502,9 @@ worth copying here.
 | `test_59` | Output contract: progress markers, export count and result lines that MyWebAPI reads, summary lines |
 | `test_60` | Packaging, without Docker: the build context, the image and the files that build or start it |
 | `test_61` | Maintenance scripts: what `prune_malformed_links.py` deletes and from which file, the backup of `sqlite_recover.sh`, the arguments of `crawl_robuste.sh` |
+| `test_62` | Schema 018: a base migrated from 017 and a new one agree, replay and resume, full text and revision triggers, cascades, writers without foreign keys, exclusion of removed addresses, backup copy |
+| `test_63` | Protected pages: one predicate, kept by the crawl, `land readable`, `land normalize`, `land delete --maxrel` and `--prune-orphans`; relevance marked fresh |
+| `test_64` | `db reindex`: an index out of step or absent is rebuilt with its triggers, replay without effect, a failed check exits `0` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
@@ -1643,7 +1654,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, so the tagged excerpts of those pages lose their anchoring. Back up the database first, and do not use it on a land that carries tagged excerpts. A lock met while the dynamic media of a page are extracted is the same case, without that remedy: the page keeps its text and misses those media.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, except on protected pages (coded, corrected, to review or assigned), which it skips since migration 018. Back up the database first. A lock met while the dynamic media of a page are extracted is the same case, without that remedy: the page keeps its text and misses those media.
 
 ## Best Practices — Performance
 
@@ -1817,7 +1828,7 @@ When pulling a newer version of MyWI, bring your existing database to the schema
 uv run python mywi.py db migrate
 ```
 
-This command is idempotent: it applies the migrations that the history of `data/mwi.db` (or of the location specified via `MYWI_DATA_DIR`) does not record yet, then adds a few columns if they are still missing. Run it after every upgrade or before sharing a database. `db setup` records every migration as applied, so a database it has just created has nothing to migrate.
+This command is idempotent: it applies the migrations that the history of `data/mwi.db` (or of the location specified via `MYWI_DATA_DIR`) does not record yet, then adds a few columns if they are still missing. Run it after every upgrade or before sharing a database. `db setup` records every migration as applied, so a database it has just created has nothing to migrate. When a tool that opens the file without foreign keys (mwiR, the sqlite3 shell) deleted pages or lands, the rows of migration 018 that pointed at them remain: `db migrate` counts them in a warning, `[migrate] Warning: rows of migration 018 point at a deleted page, land or query (...)`, and still succeeds.
 
 Every other command checks that level before it opens the database (`db setup`, `db migrate` and `search check` excepted). On a database that is behind, it prints one line and exits `1` without running:
 
@@ -1849,6 +1860,16 @@ uv run python mywi.py db fix_archive_domains
 ```
 
 The command is non-destructive — it only updates the `expression.domain` foreign key and creates the missing `Domain` rows. Use `--dry-run` first to inspect what would change (nothing is written, and no `Domain` row is created). Run it after a `db migrate` if you suspect that archive.org is over-represented in your domain stats.
+
+## Rebuild the full text index
+
+The full text index of the pages (`expression_fts`, migration 018) follows `expression` through its triggers. A copy that lost it, or a writer that went round the triggers, leaves it absent or out of step: MyWebAPI then answers its searches with 503 `search_unavailable`. Rebuild it:
+
+```bash
+uv run python mywi.py db reindex
+```
+
+The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration.
 
 ## SQLite Recovery
 
