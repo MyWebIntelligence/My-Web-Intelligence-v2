@@ -265,6 +265,89 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   archive.org from the extraction either.
 - Tests: `tests/test_70_text_pipelines.py::TestWaybackSetting`.
 
+### Added — `land crawl --llm`: a collection without the paid judge
+
+- **The defect.** The crawl called the OpenRouter gate on every page fetched
+  as soon as the settings enabled it, without any option per run: a
+  collection was a paid run, up to `openrouter_max_calls_per_run` calls.
+- **The change.** `land crawl` reads `--llm`: `false` never calls the gate
+  for this run, whatever the settings (line `OpenRouter gate: off for this
+  run (--llm=false)`); absent or `true`, the settings decide, as before.
+  The default of `--llm` is now absent (it was `false`): `land readable`
+  and `land consolidate` read absent as `false`, unchanged.
+- Tests: `tests/test_71_enrichments.py::TestCrawlLlmFlag`.
+
+### Changed — `--issuecrawl` takes a value
+
+- `--issuecrawl` (or `--issuecrawl=TRUE`) forces the controversy-analysis
+  prompt, as before; `--issuecrawl=FALSE` now forces the standard prompt,
+  even when `openrouter_issue_mode` is on; absent, the setting decides. Any
+  other value is a usage error (exit 2). For `land crawl`, `land readable`,
+  `land consolidate` and `land llm validate`; the summary of `land llm
+  validate` prints `issuecrawl=True` only for the controversy prompt forced.
+- Tests: `tests/test_71_enrichments.py::TestIssueCrawlValue`.
+
+### Changed — `land llm validate` under an explicit budget
+
+- **Stop at the run cap.** At the first page `openrouter_max_calls_per_run`
+  refuses, the run stops with one line (`OpenRouter budget reached for this
+  run (openrouter_max_calls_per_run=N): K page(s) left without a call`)
+  instead of one line per page left. `--limit` stays the budget of the run:
+  the pages sent, one call each, without retry.
+- **One line added after the summary**, which does not change:
+  `[llm validate] calls=<n> yes=<o> no=<x> unreadable=<u> errors=<e>
+  budget_skipped=<b> prompt_tokens=<p> completion_tokens=<c>` (tokens as
+  the service reported them for this run).
+- **Exit code.** `1` when every page sent got no verdict (a failed call or
+  an unreadable answer); nothing to validate stays a success.
+- **`--dry-run` is refused** before any call (`--dry-run is not supported
+  by this verb`, exit 1), whatever its value but `FALSE` (`--dry-run=yes`
+  included): it used to be ignored, and the run was real.
+- Tests: `tests/test_71_enrichments.py::TestLlmValidate`,
+  `tests/test_59_output_contract.py::TestAddedLines`.
+
+### Changed — `land seorank` stops on a refused key or a service down
+
+- A `401`, `402` or `403` is no longer retried. After 5 pages in a row
+  without data, the run stops with `[seorank] stopped after 5 consecutive
+  failures`, before the statistics, which do not change.
+- **Exit code.** `1` when every page processed failed; nothing selected
+  stays a success. `--dry-run` is refused (`--dry-run is not supported by
+  this verb`, exit 1), whatever its value but `FALSE`.
+- `seorank_max_retries` and `seorank_retry_backoff` are in
+  `settings-example.py`, with the defaults the code already applied.
+- Tests: `tests/test_71_enrichments.py::TestSeorank`.
+
+### Fixed — the SEO Rank key no longer reaches the output
+
+- **The defect.** The key travels in the path of the address called; a
+  network error or a timeout printed the exception, whose text holds that
+  address, and the key with it.
+- **The fix.** The messages print the type of the exception and the page;
+  the key is replaced by `***` wherever it could appear (the page address,
+  the preview of an undecodable body).
+- Tests: `tests/test_71_enrichments.py::TestSeorankKey`.
+
+### Added — the address of OpenRouter is a setting
+
+- `openrouter_base_url` (`MWI_OPENROUTER_BASE_URL`, default
+  `https://openrouter.ai/api/v1`), read by every call of the gate, the
+  synchronous and the asynchronous one; `settings show` prints it. Absent
+  or empty, the address used until now.
+- Tests: `tests/test_71_enrichments.py::TestOpenRouterBaseUrl`.
+
+### Fixed — the test suite cannot reach a paid service
+
+- A guard of `tests/conftest.py` refuses every `requests` call to a host
+  outside the loopback (`localhost`, `127.0.0.0/8`, `::1`) and fails the
+  test that tried, even when the code under test swallowed the error; the
+  tests marked for a real service are exempt. It found
+  `tests/legacy/test_cli_commands.py::test_land_llm_validate_cli`, which
+  reached openrouter.ai (its fake was set on a name the verb does not call)
+  and checked nothing: it now replaces the transport and checks the
+  verdicts.
+- Tests: `tests/test_71_enrichments.py::TestNetworkGuard`.
+
 ### Added — trash of a land: `land remove`, `land restore`, `land purge`
 
 - **`land remove --name L --ids 3,8 --expect FINGERPRINT`** archives pages

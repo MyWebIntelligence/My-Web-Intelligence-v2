@@ -759,7 +759,8 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --query-id     | int    | Non    |                  | Ne crawler que les pages de cette requête de recherche du land (voir ci-dessous) ; pas avec `--depth` |
 | --max-depth    | int    | Non    | dernière profondeur, sinon 1 | Avec `--query-id` : profondeur visée depuis la requête, de `0` (ses seuls résultats) à `3` |
 | --fullhtml     | str    | Non    | (défaut du land) | Surcharger la politique de stockage HTML du land (`TRUE`/`FALSE`) pour ce crawl |
-| --issuecrawl   | flag   | Non    | désactivé        | Forcer la gate OpenRouter en mode analyse de controverse pour cette exécution (voir ci-dessous) ; en son absence, la gate applique la valeur par défaut du réglage `openrouter_issue_mode` |
+| --issuecrawl   | str    | Non    | (réglage)        | `TRUE` (ou seul) : invite d'analyse de controverse pour cette exécution (voir ci-dessous) ; `FALSE` : l'invite standard, même si `openrouter_issue_mode` est activé ; absent : le réglage `openrouter_issue_mode` |
+| --llm          | str    | Non    | (réglages)       | Gate OpenRouter de cette exécution : `false` ne l'appelle jamais ; absent ou `true`, elle est appelée quand les réglages l'activent (voir ci-dessous) |
 
 **Exemples :**
 ```bash
@@ -771,6 +772,7 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --depth=1 --limit=5
 uv run python mywi.py land crawl --name="AsthmaResearch" --fullhtml=TRUE   # archiver le HTML brut
 uv run python mywi.py land crawl --name="AsthmaResearch" --retry-status=403,429   # rattrapage par la cascade
 uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # gate en mode analyse de controverse
+uv run python mywi.py land crawl --name="AsthmaResearch" --llm=false      # aucun appel LLM payant
 uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-depth=2   # une requête de recherche
 ```
 
@@ -824,9 +826,19 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-dep
 > le crawl les compte après son bilan :
 > `[crawl] 2 link(s) to removed addresses`.
 
+> **Gate LLM d'un crawl (`--llm`)** — le crawl appelle la gate OpenRouter sur
+> chaque page récupérée dès que les réglages l'activent (`openrouter_enabled`,
+> une clé et un modèle), un appel payant par page. `--llm=false` la coupe pour
+> cette exécution, quels que soient les réglages (le crawl imprime
+> `OpenRouter gate: off for this run (--llm=false)`) ; sans l'option, ou avec
+> `--llm=true`, les réglages décident, comme avant. `land readable` et
+> `land consolidate` lisent un `--llm` absent comme `false`.
+
 > **Mode analyse de controverse (`--issuecrawl`)** — quand la gate OpenRouter
-> est activée, `--issuecrawl` la force en *mode issue* pour cette exécution, en
-> remplaçant la valeur par défaut du réglage `openrouter_issue_mode`. En mode
+> est activée, `--issuecrawl` (ou `--issuecrawl=TRUE`) la force en *mode issue*
+> pour cette exécution, en remplaçant la valeur par défaut du réglage
+> `openrouter_issue_mode` ; `--issuecrawl=FALSE` force l'invite standard. Toute
+> autre valeur est refusée (code de sortie 2). En mode
 > issue, la gate ne conserve que les pages éditoriales / de prise de position
 > qui engagent l'enjeu du projet (une position, un argument, une opinion, une
 > analyse ou une information substantielle) et rejette les pages
@@ -938,7 +950,7 @@ uv run python mywi.py land readable --name="MyResearchTopic" [--limit=NUMBER] [-
 | --depth  | int    | Non    |         | Profondeur de crawl maximale à traiter (ex. 2 = URLs de départ + 2 niveaux) |
 | --merge  | str    | Non    | smart_merge | Stratégie de fusion du contenu (voir ci-dessous) : `smart_merge`, `mercury_priority` ou `preserve_existing` ; toute autre valeur est refusée avant tout travail (code de sortie `1`) |
 | --llm    | bool   | Non    | false   | Activer la vérification de pertinence OpenRouter (`true` pour l'activer) |
-| --issuecrawl | flag | Non  | désactivé | Forcer la gate OpenRouter en mode analyse de controverse pour cette exécution (remplace la valeur par défaut du réglage `openrouter_issue_mode`) |
+| --issuecrawl | str | Non   | (réglage) | `TRUE` (ou seul) force l'invite d'analyse de controverse pour cette exécution, `FALSE` l'invite standard ; absent : le réglage `openrouter_issue_mode` |
 
 **Stratégies de fusion :**
 
@@ -1054,7 +1066,10 @@ uv run python mywi.py land seorank --name="MyResearchTopic" [--limit=NUMBER] [--
 - `--minrel` (entier) vaut `1` par défaut ; mettez `0` pour inclure les pages de pertinence `0`.
 - `--limit` s'applique après le filtrage ; fixez-le pour garder une exécution courte pendant les tests.
 - Chaque appel réussi stocke la réponse JSON telle quelle dans la colonne `expression.seorank` (champ texte).
-- Les erreurs et les réponses HTTP autres que 200 sont journalisées, et la commande passe à l'URL suivante.
+- Les erreurs et les réponses HTTP autres que 200 sont journalisées, et la commande passe à l'URL suivante. Un `401`, `402` ou `403` (clé ou compte refusé) n'est pas retenté ; les autres statuts, les délais dépassés et les erreurs réseau sont tentés jusqu'à `seorank_max_retries` fois (3 par défaut).
+- Après 5 URL de suite sans données, l'exécution s'arrête, avec `[seorank] stopped after 5 consecutive failures` avant les statistiques : le service est hors d'état ou refuse la clé.
+- La clé d'API voyage dans le chemin de l'adresse appelée : aucun message n'imprime cette adresse ni le texte d'une erreur réseau, seulement le type de l'erreur et la page, la clé remplacée par `***` partout où elle pourrait figurer.
+- `--limit` est le budget de l'exécution : chaque page coûte une à trois requêtes. Code de sortie `1` quand toutes les pages traitées ont échoué (rien de sélectionné est un succès). `--dry-run` est refusé, quelle que soit sa valeur hors `FALSE` (code de sortie `1`, rien n'est envoyé).
 
 **Exemple :**
 ```bash
@@ -1437,7 +1452,7 @@ uv run python mywi.py land consolidate --name=LAND_NAME [--limit=LIMIT] [--depth
   pertinence périmée (`expressiontext.relevance_stale = 1`) : leur indicateur
   revient à 0.
 - `--llm` (facultatif, défaut `false`) : si `true`, relance la gate de pertinence OpenRouter par expression (même idiome que `land readable --llm=true`), rafraîchit `validllm`/`validmodel`, puis applique la règle de verdict ci-dessus. Si OpenRouter n'est pas configuré, le flag est ignoré avec un avertissement et la consolidation continue sans LLM (en respectant toujours les verdicts stockés). Utilisez `--limit`/`--depth`/`--minrel` pour borner les appels au LLM.
-- `--issuecrawl` (facultatif) : avec `--llm=true`, force la gate en mode « analyse de controverse » pour cette exécution (prend le pas sur la valeur par défaut du réglage `openrouter_issue_mode`).
+- `--issuecrawl` (facultatif) : avec `--llm=true`, `TRUE` (ou seul) force la gate en mode « analyse de controverse » pour cette exécution, `FALSE` l'invite standard (les deux prennent le pas sur la valeur par défaut du réglage `openrouter_issue_mode`).
 
 **Exemple :**
 ```bash
@@ -2229,7 +2244,8 @@ Venturini/Latour). Même sémantique de verdict oui/non ; un `non` force toujour
 (variable d'environnement `MWI_OPENROUTER_ISSUE_MODE`), ou pour un run donné avec
 le flag `--issuecrawl` sur `land crawl`, `land readable`,
 `land consolidate --llm=true` et `land llm validate` (le flag remplace la valeur
-par défaut du réglage pour ce run).
+par défaut du réglage pour ce run : `TRUE` ou seul pour le mode issue, `FALSE`
+pour l'invite standard).
 
 Variables configurables par l'environnement :
 - `MWI_OPENROUTER_ENABLED` (défaut `false`)
@@ -2238,6 +2254,7 @@ Variables configurables par l'environnement :
 - `MWI_OPENROUTER_TIMEOUT` (défaut `15` secondes)
 - `MWI_OPENROUTER_MAX_CHARS` (défaut `12000`)
 - `MWI_OPENROUTER_MAX_CALLS` (défaut `500`)
+- `MWI_OPENROUTER_BASE_URL` (défaut `https://openrouter.ai/api/v1`) — adresse de l'API, lue par chaque appel à la gate ; à changer seulement pour un service compatible ou un double de test local
 - `MWI_OPENROUTER_ISSUE_MODE` (défaut `false`) — mode analyse de controverse global, pour chaque appel à la gate (`openrouter_issue_mode` dans `settings.py`)
 
 Remarque : désactivé ou non configuré, le système se comporte exactement comme avant.
@@ -2247,7 +2264,7 @@ Valide la pertinence en masse via OpenRouter et enregistre le verdict en base (`
 
 Commande :
 ```bash
-uv run python mywi.py land llm validate --name=LAND [--limit N] [--force] [--issuecrawl]
+uv run python mywi.py land llm validate --name=LAND [--limit N] [--force] [--issuecrawl[=TRUE|FALSE]]
 ```
 
 Prérequis :
@@ -2255,15 +2272,22 @@ Prérequis :
 - Si votre base est ancienne : `uv run python mywi.py db migrate` (applique les migrations en attente).
 
 Option `--issuecrawl` :
-- Force la gate en mode analyse de controverse pour ce run (remplace la valeur par défaut du réglage `openrouter_issue_mode`). Voir [Gate de pertinence OpenRouter](#optionnel--gate-de-pertinence-openrouter-filtre-ia-ouinon).
+- `TRUE` (ou seul) force la gate en mode analyse de controverse pour ce run, `FALSE` l'invite standard (les deux remplacent la valeur par défaut du réglage `openrouter_issue_mode`). Voir [Gate de pertinence OpenRouter](#optionnel--gate-de-pertinence-openrouter-filtre-ia-ouinon).
 
 Comportement :
 - Pour chaque expression sans verdict, appelle le LLM pour obtenir une réponse oui/non.
 - Enregistre `validllm` = `"oui"|"non"` (en français) et `validmodel` = slug du modèle.
   - Filtrage : ne traite que les expressions sans verdict « oui/non » dont `readable` n'est pas NULL et a une longueur ≥ `openrouter_readable_min_chars`.
   - Une page dont la langue détectée est hors des langues du land n'est pas envoyée et ne compte pas dans `--limit` ; la ligne de résumé la compte à part (`hors langue`).
-  - Respecte `openrouter_readable_min_chars`, `openrouter_readable_max_chars` et `openrouter_max_calls_per_run`.
+  - Respecte `openrouter_readable_min_chars` et `openrouter_readable_max_chars`.
+  - `--limit` est le budget du run : le nombre de pages envoyées, un appel chacune, sans nouvelle tentative (absent ou `0` : aucune limite). Le plafond par run `openrouter_max_calls_per_run` le borne aussi : à la première page que le plafond refuse, le run s'arrête sur une ligne, `OpenRouter budget reached for this run (openrouter_max_calls_per_run=N): K page(s) left without a call` (`K` compte les pages restantes dans `--limit`, sans leur appliquer le garde de langue).
   - Si le verdict est `"non"`, la `relevance` de l'expression est fixée à `0`.
+  - Après la ligne de résumé, une ligne répartit les pages envoyées et les jetons rapportés par le service :
+    ```
+    [llm validate] calls=40 yes=31 no=7 unreadable=1 errors=1 budget_skipped=0 prompt_tokens=96112 completion_tokens=40
+    ```
+    `unreadable` : une réponse ni oui ni non ; `errors` : un appel en échec (délai dépassé, `429`, `5xx`), rien n'est écrit, la page revient au run suivant.
+  - Code de sortie `1` quand aucune page envoyée n'a reçu de verdict (rien à valider est un succès). `--dry-run` est refusé avant tout appel, quelle que soit sa valeur hors `FALSE` (code de sortie `1`).
 
 Option `--force` :
 - Inclut aussi dans la sélection les expressions ayant déjà un verdict `"non"` (n'inclut pas les `"oui"`).
@@ -2272,10 +2296,11 @@ Option `--force` :
 
 La commande `land seorank` enrichit chaque expression avec la charge utile brute de l'API SEO Rank. Configurez ces clés dans `settings.py` (ou via des variables d'environnement) :
 
-- `seorank_api_base_url` : point d'accès de base (par défaut `https://seo-rank.my-addr.com/api2/moz+sr+fb`).
+- `seorank_api_base_url` : point d'accès de base (`MWI_SEORANK_API_BASE_URL` ; `settings-example.py` fournit `https://seo-rank.my-addr.com/api2/sr+fb` ; absent ou vide, `https://seo-rank.my-addr.com/api2/moz+sr+fb`).
 - `seorank_api_key` : clé API requise (`MWI_SEORANK_API_KEY` remplace la valeur par défaut).
-- `seorank_timeout` : délai d'expiration des requêtes, en secondes.
+- `seorank_timeout` : délai d'expiration des requêtes, en secondes (15 dans l'exemple ; 30 en son absence).
 - `seorank_request_delay` : pause entre les appels, pour rester poli envers le fournisseur.
+- `seorank_max_retries` (3) et `seorank_retry_backoff` (2.0) : tentatives par page et multiplicateur de l'attente après un délai dépassé ou une erreur réseau ; un `401`, `402` ou `403` n'est jamais retenté, et un run s'arrête après 5 pages de suite sans données.
 
 Par défaut, la commande ne cible que les expressions avec `http_status = 200` et `relevance ≥ 1` ; passez `--http=all` ou `--minrel=0` pour élargir la sélection.
 
