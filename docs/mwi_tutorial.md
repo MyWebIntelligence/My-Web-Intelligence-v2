@@ -240,6 +240,9 @@ Le dictionnaire est le **vocabulaire de pertinence** du projet. À chaque page c
 relevance = 10 × (occurrences des lemmes dans le titre) + 1 × (occurrences dans le texte)
 ```
 
+Chaque lemme distinct compte une fois : un terme enregistré dans plusieurs langues du Land, ou
+sous deux casses (« climat », « Climat »), ne double pas ses occurrences.
+
 La pertinence est forcée à **0** si la langue détectée de la page ne correspond pas à celle du Land
 (`en` ici), ou si la gate LLM (§8) répond « non ». Ce score servira de filtre de qualification tout
 au long du pipeline (`--minrel`).

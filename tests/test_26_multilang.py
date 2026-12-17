@@ -143,6 +143,54 @@ class TestExpressionRelevance:
         score = core.expression_relevance(dictionary, expr)
         assert score >= 10  # title hit alone is worth 10
 
+    # Each distinct lemma counts once (decision W14, 2026-12-17). A page
+    # titled "Le climat change" whose text holds "climat" three times
+    # scores 10 + 3 = 13, whatever the number of dictionary words that
+    # share the lemma "climat".
+
+    @staticmethod
+    def _climate_page(env, name, lang, terms):
+        m, core = env["model"], env["core"]
+        land = m.Land.create(name=name, description="t", lang=lang)
+        env["controller"].LandController.addterm(
+            core.Namespace(land=name, terms=terms))
+        domain = m.Domain.create(name="%s.example" % name.replace("_", "-"))
+        expr = m.Expression.create(
+            land=land, domain=domain, depth=0, lang="fr",
+            url="https://%s/page" % domain.name,
+            title="Le climat change",
+            readable="Le climat. Le climat. Le climat.",
+            fetched_at=datetime.now())
+        return land, expr
+
+    def test_a_lemma_shared_by_two_languages_counts_once(self, fresh_db):
+        m, core = fresh_db["model"], fresh_db["core"]
+        land, expr = self._climate_page(fresh_db, "w14_langs", "fr,en", "climat")
+        dictionary = core.get_land_dictionary(land)
+        assert [w.lemma for w in dictionary] == ["climat", "climat"]
+
+        assert core.expression_relevance(dictionary, expr) == 13
+        core.land_relevance(land)
+        assert m.Expression.get_by_id(expr.id).relevance == 13
+
+    def test_two_cases_of_one_term_count_once(self, fresh_db):
+        core = fresh_db["core"]
+        land, expr = self._climate_page(fresh_db, "w14_case", "fr", "climat,Climat")
+        dictionary = core.get_land_dictionary(land)
+        assert sorted(w.term for w in dictionary) == ["Climat", "climat"]
+
+        assert core.expression_relevance(dictionary, expr) == 13
+
+    def test_distinct_lemmas_still_each_count(self, fresh_db):
+        core = fresh_db["core"]
+        land, expr = self._climate_page(fresh_db, "w14_two", "fr,en",
+                                        "climat,pollution")
+        expr.title = "climat et pollution"
+        expr.readable = "La pollution."
+        dictionary = core.get_land_dictionary(land)
+
+        assert core.expression_relevance(dictionary, expr) == 10 + 10 + 1
+
     def test_resolve_text_lang_variants(self, test_env):
         core = test_env["core"]
         expr = SimpleNamespace(land=SimpleNamespace(lang="fr,en"), lang="en-US")

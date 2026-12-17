@@ -2007,7 +2007,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 
 ### Implementation Notes
 
-- **Relevance Score**: Weighted sum of lemma hits in title/content.
+- **Relevance Score**: Weighted sum of lemma hits in title/content; each distinct lemma counts once, however many languages or cases of a term share it.
 - **Async Batching**: Polite concurrency for crawling.
 - **Media Extraction**: images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, any case), video and audio URLs are recorded in `Media`; measuring them (dimensions, EXIF, hashes, colors) is a separate step, `land medianalyse`.
 - **Export**: Multiple formats, dynamic SQL, GEXF with attributes.

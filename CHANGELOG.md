@@ -133,6 +133,27 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   the page being written.
 - Tests: `tests/test_67_land_feed.py::test_land_relevance_survives_a_commit_between_two_pages`.
 
+### Changed — relevance counts each distinct lemma once (scores change)
+
+- `core.expression_relevance` summed the hits of every dictionary word.
+  `land addterm` and `land relemm` store a term once per land language, and
+  two cases of one term ("climat", "Climat") are two words: when they share
+  a lemma, each hit of that lemma counted twice or more. A page titled
+  "Le climat change", with "climat" three times in its text, scored 13 in a
+  `fr` land and 26 in a `fr,en` land with the same term. Each distinct
+  lemma now counts once: 13 in both.
+- **Scores change** at the next computation of a land where two dictionary
+  words share a lemma: every multilingual land, and any land holding two
+  cases of one term. A score already stored stays as it is until
+  `land addterm`, `land relemm`, `land consolidate`, `land readable` or
+  `land crawl` recomputes it. A `--minrel` threshold chosen on the old
+  scores may need lowering; run `land relemm` on a land before producing
+  figures from its scores.
+- Tests: `tests/test_26_multilang.py::TestExpressionRelevance`
+  (`test_a_lemma_shared_by_two_languages_counts_once`,
+  `test_two_cases_of_one_term_count_once`,
+  `test_distinct_lemmas_still_each_count`).
+
 ### BREAKING — protected pages (migration 018)
 
 A page is protected when it is coded (it carries a tagged excerpt),

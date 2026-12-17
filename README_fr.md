@@ -2034,7 +2034,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 
 ### Notes d'implémentation
 
-- **Score de pertinence** : somme pondérée des occurrences de lemmes dans le titre / le contenu.
+- **Score de pertinence** : somme pondérée des occurrences de lemmes dans le titre / le contenu ; chaque lemme distinct compte une fois, quel que soit le nombre de langues ou de casses d'un terme qui le partagent.
 - **Lots asynchrones** : concurrence polie pour le crawl.
 - **Extraction des médias** : les URL d'images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, quelle que soit la casse), de vidéos et de sons sont enregistrées dans `Media` ; leur mesure (dimensions, EXIF, empreintes, couleurs) est une étape distincte, `land medianalyse`.
 - **Export** : formats multiples, SQL dynamique, GEXF avec attributs.

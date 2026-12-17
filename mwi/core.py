@@ -3472,13 +3472,15 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
           `_resolve_text_lang` (expression language if accepted by the land,
           otherwise the land's primary language). Sprint-multilang.
         - The text is matched against ALL dictionary lemmas (multilingual
-          union, see Word.lang).
+          union, see Word.lang). Each distinct lemma counts once: a term
+          stored once per land language, or two cases of one term, share
+          a lemma and must not double its hits (decision W14, 2026-12-17).
         - Matches whole words only (word boundaries).
         - Returns 0 if title or readable content is missing.
         - Falls back to the unicode tokenizer if NLTK or the language's punkt
           model is unavailable.
     """
-    lemmas = [w.lemma for w in dictionary]
+    lemmas = sorted({str(w.lemma) for w in dictionary})
     text_lang = _resolve_text_lang(expression)
     punkt_lang = _PUNKT_LANGS.get(text_lang)
 
