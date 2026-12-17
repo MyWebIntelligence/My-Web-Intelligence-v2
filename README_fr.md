@@ -1530,6 +1530,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_62` | Schéma 018 : une base migrée depuis 017 et une base neuve concordent, rejeu et reprise, déclencheurs du plein texte et des révisions, cascades, écrivains sans clés étrangères, exclusion des adresses retirées, copie de sauvegarde |
 | `test_63` | Pages protégées : un prédicat unique, respecté par le crawl, `land readable`, `land normalize`, `land delete --maxrel` et `--prune-orphans` ; pertinence marquée à jour |
 | `test_64` | `db reindex` : un index décalé ou absent est reconstruit avec ses déclencheurs, rejeu sans effet, un contrôle échoué sort en `0` |
+| `test_65` | Corbeille : retrait entier ou nul sur l'empreinte de l'aperçu, restauration avec renumérotation et liens en attente, échéance, refus qui gardent l'archive, purge et exclusion |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1895,6 +1896,18 @@ uv run python mywi.py db reindex
 ```
 
 Le verbe recrée la table et ses déclencheurs s'ils manquent, reconstruit l'index à partir du titre, du chapeau et du texte de chaque page, le contrôle contre les pages et affiche leur nombre ; il sort en `0` si le contrôle échoue. Le rejouer ne change rien. Il lit toutes les pages : environ une minute pour 100 000 pages, comme la migration.
+
+## Retirer, restaurer et purger des pages
+
+La migration 018 donne une corbeille à chaque corpus. Un retrait archive les pages avec ce qui en dépend, puis les supprime ; leur adresse ne revient ni par la collecte, ni par une recherche, ni par un import, ni par un lien. D'abord l'aperçu (MyWebAPI le fait par `POST /lands/{name}/remove/preview`), puis le retrait sur l'empreinte de l'aperçu :
+
+```bash
+uv run python mywi.py land remove --name MyLand --ids 3,8 --expect 0123456789abcdef
+uv run python mywi.py land restore --name MyLand --ids 7
+uv run python mywi.py land purge --name MyLand
+```
+
+Un retrait se fait en entier ou pas du tout ; il est refusé si une page a changé depuis l'aperçu, ou si la base n'a pas les cascades de la migration 018. Une restauration reprend les entrées une à une et rend extraits, paragraphes, médias, état, provenance et liens ; une entrée est refusée, son archive gardée, après la rétention (`trash_retention_days`, 30 jours), si son adresse est revenue, ou si une étiquette de ses extraits a disparu ou changé de nom. `land purge` vide les archives échues (avec `--ids`, celles qui sont nommées, aussitôt) ; l'adresse reste exclue.
 
 ## Récupération SQLite
 

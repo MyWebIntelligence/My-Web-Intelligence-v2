@@ -1505,6 +1505,7 @@ worth copying here.
 | `test_62` | Schema 018: a base migrated from 017 and a new one agree, replay and resume, full text and revision triggers, cascades, writers without foreign keys, exclusion of removed addresses, backup copy |
 | `test_63` | Protected pages: one predicate, kept by the crawl, `land readable`, `land normalize`, `land delete --maxrel` and `--prune-orphans`; relevance marked fresh |
 | `test_64` | `db reindex`: an index out of step or absent is rebuilt with its triggers, replay without effect, a failed check exits `0` |
+| `test_65` | Trash: removal all or nothing on the preview fingerprint, restoration with renumbering and waiting links, expiry, refusals that keep the archive, purge and exclusion |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
@@ -1870,6 +1871,18 @@ uv run python mywi.py db reindex
 ```
 
 The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration.
+
+## Remove, restore and purge pages
+
+Migration 018 gives every land a trash. A removal archives the pages with what depends on them, then deletes them; their address cannot come back by a crawl, a search, an import or a link. Preview first (MyWebAPI does it with `POST /lands/{name}/remove/preview`), then remove on the fingerprint of the preview:
+
+```bash
+uv run python mywi.py land remove --name MyLand --ids 3,8 --expect 0123456789abcdef
+uv run python mywi.py land restore --name MyLand --ids 7
+uv run python mywi.py land purge --name MyLand
+```
+
+A removal is all or nothing; it is refused when a page changed since the preview, or when the base lacks the cascades of migration 018. A restoration takes trash entries one by one and gives back excerpts, paragraphs, media, state, provenance and links; an entry is refused, its archive kept, after the retention (`trash_retention_days`, 30 days), when its address is back, or when a tag of its excerpts is gone or renamed. `land purge` empties the expired archives (with `--ids`, the named ones now); the address stays excluded.
 
 ## SQLite Recovery
 

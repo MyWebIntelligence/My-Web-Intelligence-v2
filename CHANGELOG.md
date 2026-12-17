@@ -45,6 +45,30 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   the replace deletes the row without the trigger that keeps the full text
   index in step, and the index is then damaged.
 
+### Added — trash of a land: `land remove`, `land restore`, `land purge`
+
+- **`land remove --name L --ids 3,8 --expect FINGERPRINT`** archives pages
+  with every row that depends on them (excerpts with a snapshot of their
+  tag, paragraphs and embeddings, media, state, text record, provenance;
+  search logs lose their key), then deletes them, all or nothing. Links to
+  pages still present wait in `removedlink`, by address. The fingerprint
+  (one line `id|url|excerpts|paragraphs|media|links` per page, SHA-256,
+  16 hex characters) is the one of the preview: a page changed since then
+  refuses the whole removal. A base without the cascades, or with a key to
+  a page outside the archive, is refused before anything is written.
+- **`land restore --name L --ids 7`** puts trash entries back, each on its
+  own: numbers taken meanwhile are renumbered and their references
+  rewritten, undecodable text comes back byte for byte, and every waiting
+  link whose two ends are present is put back. An entry is refused, its
+  archive kept, when it expired, when its address is in the land again,
+  when a tag of its excerpts is gone or renamed, or when a column it holds
+  no longer exists. Exit `0` when no entry came back.
+- **`land purge --name L [--ids 7]`** empties the expired archives, or the
+  named ones at once. The row stays and keeps the address out of the land.
+- Retention: `trash_retention_days` (30, `MWI_TRASH_RETENTION_DAYS`); dates
+  in UTC. `--by` and `--by-name` name who acted, in the trash and in the
+  `journal` (origin `cli`, never the text).
+
 ### BREAKING — protected pages (migration 018)
 
 A page is protected when it is coded (it carries a tagged excerpt),
