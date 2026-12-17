@@ -459,6 +459,11 @@ uv run python mywi.py land addterm --land="MyResearchTopic" --terms="keyword1, k
 | --land   | str  | Oui    |        | Nom du land auquel ajouter les termes              |
 | --terms  | str  | Oui    |        | Liste de termes/mots-clés séparés par des virgules |
 
+Chaque morceau perd ses espaces de bord et un morceau vide est écarté :
+`"climat, "` n'ajoute que `climat`. Un terme de plusieurs mots reste entier.
+Sans aucun terme (`--terms=" , "`), la commande imprime
+`No term given — nothing to do`, sort en `0` et ne recalcule rien.
+
 ---
 
 ### 4. Ajouter des URLs à un land
@@ -480,6 +485,28 @@ Ajouter des URLs à un land, directement ou depuis un fichier.
 | --land   | str  | Oui    |        | Nom du land auquel ajouter les URLs                  |
 | --urls   | str  | Non    |        | Liste d'URLs à ajouter, séparées par des virgules    |
 | --path   | str  | Non    |        | Chemin d'un fichier contenant les URLs (une par ligne) |
+
+`--urls` découpe sur la virgule : une URL qui contient une virgule est
+coupée en deux. Donnez-la dans un fichier avec `--path`, une URL par ligne,
+où elle reste entière. Chaque URL donnée non vide reçoit une ligne, puis
+viennent deux lignes de bilan :
+
+```text
+Added URL: https://example.com/page1 to land MyResearchTopic
+Already in land: https://anothersite.org/article
+Refused URL: https://example.com/report.pdf (not crawlable)
+Refused URL: https://example.com/old (removed from this land)
+1 URLs created in land MyResearchTopic
+1 URLs already in land MyResearchTopic, 2 refused
+```
+
+`Added URL` n'est imprimé que pour une création. `Already in land` désigne
+une adresse que le land contient déjà après normalisation, avant l'appel ou
+donnée deux fois dans le même appel. Une URL refusée n'est pas crawlable
+(hors http(s), extension binaire) ou a été retirée de ce land (corbeille ou
+registre d'exclusion). La commande échoue (sortie `1`) quand des URL sont
+données et que toutes sont refusées ; un passage dont toutes les URL sont
+déjà dans le land réussit.
 
 ---
 
@@ -1532,6 +1559,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_64` | `db reindex` : un index décalé ou absent est reconstruit avec ses déclencheurs, rejeu sans effet, un contrôle échoué sort en `0` |
 | `test_65` | Corbeille : retrait entier ou nul sur l'empreinte de l'aperçu, restauration avec renumérotation et liens en attente, échéance, refus qui gardent l'archive, purge et exclusion |
 | `test_66` | `settings show` : une ligne JSON, une clé posée dans l'environnement jamais imprimée, booléens et nombres en chaînes, une adresse sans ses identifiants, un attribut manquant listé absent, l'environnement lu d'abord là où le moteur le lit d'abord, ni contrôle de niveau ni base ouverte |
+| `test_67` | Alimentation d'un land : `split_arg` écarte les morceaux vides, `land addterm` sans terme ne recalcule rien, lignes et compteurs de `land addurl` pour les URL créées, présentes et refusées, une URL à virgule gardée entière par `--path`, `land_relevance` par pages d'identifiants malgré le commit d'une autre connexion |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

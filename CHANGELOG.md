@@ -89,6 +89,50 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   and makes no network call. Exit `0`.
 - `mywi.py --help` lists `settings` among the objects.
 
+### Fixed — split_arg, addterm without terms
+
+- **The defect.** `core.split_arg` filtered the empty pieces before it
+  stripped them: `--terms="climate, "` added a term `""` whose empty lemma
+  matched every word boundary, and inflated every relevance of the land at
+  the next recomputation; `"a, ,b"` did the same. `land addterm` with no
+  term at all (`--terms=""`) still recomputed the relevance of the whole
+  land.
+- **The fix.** Each piece is stripped, then the blank ones are dropped
+  (`"climate, "` gives `climate`). `land addterm` without any term left
+  prints `No term given — nothing to do`, recomputes nothing and exits `0`.
+  An empty term already in a dictionary stays there: remove it by hand
+  before the next recomputation.
+- Tests: `tests/test_67_land_feed.py`.
+
+### Changed — addurl reports created, present and refused URLs
+
+- `land addurl` printed `Added URL: <url> to land <L>` and counted in
+  `N URLs created in land <L>` an address the land already held. Each
+  non-blank URL given now gets one line: `Added URL: <url> to land <L>` for
+  a creation only, `Already in land: <url>` for an address the land holds
+  after normalization (before the call, or given twice in it), `Refused
+  URL: <url> (removed from this land)` or `Refused URL: <url> (not
+  crawlable)`. `N URLs created in land <L>` counts the creations only and
+  is followed by `M URLs already in land <L>, K refused`.
+- The exit code does not change: `1` when URLs are given and every one is
+  refused, `0` otherwise, a run of URLs all already in the land included.
+- A URL holding a comma is cut by `--urls`; give it in a file with
+  `--path`, one URL per line, where it stays whole (README, `land addurl`).
+- Tests: `tests/test_67_land_feed.py`.
+
+### Changed — land_relevance reads by pages of ids
+
+- `core.land_relevance` (`land addterm`, `land relemm`) iterated one SELECT
+  of the land's readable pages while it wrote their scores. On a land of
+  several pages, a commit from another connection during the pass made the
+  next write fail at once with `database is locked`, the busy timeout
+  aside. It now reads pages of 500 ids (`id > last_id ORDER BY id`, each
+  page read in full before its first write), as `land consolidate` does.
+  The printed lines do not change. The announced count is read before the
+  pass: a page given a text meanwhile is scored only if its id is above
+  the page being written.
+- Tests: `tests/test_67_land_feed.py::test_land_relevance_survives_a_commit_between_two_pages`.
+
 ### BREAKING — protected pages (migration 018)
 
 A page is protected when it is coded (it carries a tagged excerpt),

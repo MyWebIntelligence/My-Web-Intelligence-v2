@@ -455,6 +455,11 @@ uv run python mywi.py land addterm --land="MyResearchTopic" --terms="keyword1, k
 | --land   | str  | Yes      |         | Name of the land to add terms to            |
 | --terms  | str  | Yes      |         | Comma-separated list of terms/keywords      |
 
+Each piece is stripped of its surrounding spaces and a blank piece is
+dropped: `"climate, "` adds `climate` alone. A term of several words stays
+whole. With no term left (`--terms=" , "`), the command prints
+`No term given — nothing to do`, exits `0` and recomputes nothing.
+
 ---
 
 ### 4. Add URLs to a Land
@@ -476,6 +481,26 @@ Add URLs to a land, either directly or from a file.
 | --land   | str  | Yes      |         | Name of the land to add URLs to             |
 | --urls   | str  | No       |         | Comma-separated list of URLs to add         |
 | --path   | str  | No       |         | Path to a file containing URLs (one per line) |
+
+`--urls` splits on the comma: a URL that holds a comma is cut in two. Give
+such a URL in a file with `--path`, one URL per line, where it stays whole.
+Each non-blank URL given gets one line, then two summary lines:
+
+```text
+Added URL: https://example.com/page1 to land MyResearchTopic
+Already in land: https://anothersite.org/article
+Refused URL: https://example.com/report.pdf (not crawlable)
+Refused URL: https://example.com/old (removed from this land)
+1 URLs created in land MyResearchTopic
+1 URLs already in land MyResearchTopic, 2 refused
+```
+
+`Added URL` is printed for a creation only. `Already in land` is an address
+the land already holds after normalization, before the call or given twice
+in it. A refused URL is not crawlable (not http(s), binary extension) or
+was removed from this land (trash or exclusion register). The command fails
+(exit `1`) when URLs are given and every one is refused; a run whose URLs
+are all already in the land succeeds.
 
 ---
 
@@ -1507,6 +1532,7 @@ worth copying here.
 | `test_64` | `db reindex`: an index out of step or absent is rebuilt with its triggers, replay without effect, a failed check exits `0` |
 | `test_65` | Trash: removal all or nothing on the preview fingerprint, restoration with renumbering and waiting links, expiry, refusals that keep the archive, purge and exclusion |
 | `test_66` | `settings show`: one JSON line, a key set in the environment never printed, booleans and numbers as strings, an address without its credentials, a missing attribute listed absent, the environment read first where the engine reads it first, no level check and no database opened |
+| `test_67` | Feeding a land: `split_arg` drops blank pieces, `land addterm` without a term recomputes nothing, `land addurl` lines and counts for created, present and refused URLs, a URL with a comma kept whole by `--path`, `land_relevance` by pages of ids through a commit of another connection |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 
