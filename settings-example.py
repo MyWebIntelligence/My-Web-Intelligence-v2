@@ -414,6 +414,11 @@ nli_show_throughput = True
 similarity_backend = _env("MWI_SIMILARITY_BACKEND", "faiss")
 similarity_top_k = int(_env("MWI_SIMILARITY_TOP_K", "50"))
 
+# Trash of a land (`land remove|restore|purge`, migration 018): days a removed
+# page can be restored. From then on the restoration is refused and `land purge`
+# empties the archive; the address stays excluded from the land.
+trash_retention_days = int(_env("MWI_TRASH_RETENTION_DAYS", "30"))
+
 # NLI Classification Thresholds
 nli_entailment_threshold = float(_env("MWI_NLI_ENTAILMENT_THRESHOLD", "0.8"))
 nli_contradiction_threshold = float(_env("MWI_NLI_CONTRADICTION_THRESHOLD", "0.8"))

@@ -14,6 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
+from . import trash
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -344,6 +345,28 @@ def command_input():
                         nargs='?',
                         const='TRUE',
                         default=None)
+    # Trash (land remove|restore|purge)
+    parser.add_argument('--ids',
+                        type=str,
+                        help='Comma-separated numbers: pages for land remove, '
+                             'trash entries for land restore and land purge.',
+                        default=None)
+    parser.add_argument('--expect',
+                        type=str,
+                        help='For land remove: fingerprint of the preview; the '
+                             'removal is refused when the pages changed since.',
+                        default=None)
+    parser.add_argument('--by',
+                        type=str,
+                        help='For land remove|restore|purge: opaque id of the '
+                             'account acting, written to the trash and journal.',
+                        default=None)
+    parser.add_argument('--by-name',
+                        type=str,
+                        dest='by_name',
+                        help='For land remove|restore|purge: name of the '
+                             'account acting (journal, citation).',
+                        default=None)
     parser.add_argument('--db',
                         type=str,
                         help='Override the SQLite database path. Accepts any filename '
@@ -496,6 +519,10 @@ def dispatch(args):
             'preview_deletion': LandController.preview_deletion,
             'reanalyze': LandController.reanalyze,
             'seorank':  LandController.seorank,
+            # Trash of migration 018: archive, put back, empty.
+            'remove':   trash.remove,
+            'restore':  trash.restore,
+            'purge':    trash.purge,
             # Nested commands for LLM features
             'llm': {
                 'validate': LandController.llm_validate,
