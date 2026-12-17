@@ -69,6 +69,26 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   in UTC. `--by` and `--by-name` name who acted, in the trash and in the
   `journal` (origin `cli`, never the text).
 
+### Added — settings show
+
+- **`settings show`** prints one JSON line,
+  `{"values": {...}, "secrets": {...}, "absent": [...]}`, for a fixed list
+  of settings named by their environment variable (`mwi/settings_view.py`,
+  `NAMES`): the value `settings.py` read for a non-secret (`true`/`false`,
+  a number as text, an address without its `user:password@`), only whether
+  an API key is set, never the key nor any part of it, and the names whose
+  attribute `settings.py` does not define. The names the search providers
+  and `land urlist` read in the environment before `settings.py`
+  (`SEARXNG_BASE_URL`, `BRAVE_API_KEY`, `SERPER_API_KEY`, `SERPAPI_API_KEY`,
+  `TAVILY_API_KEY`, `MWI_SERPAPI_API_KEY`; `ENV_FIRST`) are read in the same
+  order, so a key set in the environment is reported as present even when
+  `settings.py` does not define it. MyWebAPI runs it with the
+  environment a job would receive, to tell whether a setting reaches the
+  engine.
+- Like `search check`, it skips the schema level check, opens no database
+  and makes no network call. Exit `0`.
+- `mywi.py --help` lists `settings` among the objects.
+
 ### BREAKING — protected pages (migration 018)
 
 A page is protected when it is coded (it carries a tagged excerpt),
