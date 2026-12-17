@@ -90,6 +90,67 @@ def pytest_runtest_setup(item):
 # Base Fixtures
 # =============================================================================
 
+# Markers of the tests that may reach a real service (they run only when the
+# key they name is in the environment of the run).
+REAL_NETWORK_MARKERS = ('integration', 'seorank', 'openrouter', 'serpapi')
+
+
+class ExternalNetworkBlocked(RuntimeError):
+    """A test sent a `requests` call to a host outside the loopback."""
+
+
+def _loopback_host(host):
+    """Tell whether `host` is localhost, an address of 127.0.0.0/8 or ::1."""
+    import ipaddress
+    if not host:
+        return False
+    if host.lower() == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host.strip('[]')).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def no_external_requests(request, monkeypatch):
+    """Refuse every `requests` call to a host outside the loopback (C4f, Q18).
+
+    `requests.get`, `requests.post` and every session go through
+    `Session.send`: the guard sits there, so a test that replaces
+    `requests.get` with a fake still reaches its fake. A refused call raises
+    `ExternalNetworkBlocked`, and the test fails at teardown even when the
+    code under test swallowed the exception (the OpenRouter gate prints and
+    returns None): a test that would have paid a service cannot pass.
+    Tests carrying a marker of REAL_NETWORK_MARKERS are exempt. The refused
+    calls are kept in `request.node.blocked_requests` ("METHOD host").
+    """
+    if any(request.node.get_closest_marker(name) for name in REAL_NETWORK_MARKERS):
+        yield
+        return
+    import requests
+    from urllib.parse import urlsplit
+
+    blocked: list = []
+    request.node.blocked_requests = blocked
+    real_send = requests.Session.send
+    test_id = request.node.nodeid
+
+    def guarded_send(self, prepared, **kwargs):
+        host = urlsplit(prepared.url).hostname
+        if not _loopback_host(host):
+            blocked.append(f'{prepared.method} {host}')
+            raise ExternalNetworkBlocked(
+                f'{test_id}: requests call to the external host {host!r} refused')
+        return real_send(self, prepared, **kwargs)
+
+    monkeypatch.setattr(requests.Session, 'send', guarded_send)
+    yield
+    if blocked:
+        pytest.fail(f'{test_id} tried to reach external host(s): {", ".join(blocked)}',
+                    pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def network_safe_settings(monkeypatch):
     """Force network-safe flags regardless of the user's local settings.py.

@@ -73,6 +73,23 @@ def _nothing_succeeded(done: int, failed: int) -> bool:
     return done == 0 and failed > 0
 
 
+def _dry_run_asked(args: core.Namespace) -> bool:
+    """Tell whether `--dry-run` carries any value but FALSE (C4f, Q11).
+
+    A paid verb refuses every such value rather than run for real:
+    `core.get_dryrun` reads only TRUE as a simulation, so `--dry-run=yes`
+    would otherwise spend the quota the user meant to preview.
+    """
+    for name in ('dryrun', 'dry_run'):
+        raw = getattr(args, name, None)
+        if raw is None or raw is False:
+            continue
+        if isinstance(raw, str):
+            return raw.strip().upper() != 'FALSE'
+        return bool(raw)
+    return False
+
+
 def _cascades_missing() -> bool:
     """Tell, in one printed line, whether a delete of expressions can count
     on the cascades of the database file.
@@ -915,8 +932,10 @@ class LandController:
                 and 'force' (force refresh of existing data).
 
         Returns:
-            int: 1 if operation completed successfully, 0 if API key missing
-                or land not found.
+            int: 1 if operation completed successfully, nothing selected
+                included; 0 if --dry-run is given (refused before any
+                request), API key missing, land not found, or if no page
+                processed got data.
 
         Notes:
             Requires settings.seorank_api_key or MWI_SEORANK_API_KEY environment
@@ -924,6 +943,10 @@ class LandController:
             the actual API calls and database updates.
         """
         core.check_args(args, 'name')
+        if _dry_run_asked(args):
+            # Nothing to simulate yet: refused rather than run for real.
+            print('--dry-run is not supported by this verb')
+            return 0
 
         api_key = getattr(settings, 'seorank_api_key', '')
         if not api_key:
@@ -975,7 +998,7 @@ class LandController:
             f"updated={updated}, limit={limit_display}, depth={depth_display}, "
             f"http={http_display}, minrel={min_relevance}, force={force_refresh}"
         )
-        return 1
+        return 0 if _nothing_succeeded(updated, processed - updated) else 1
 
     @staticmethod
     def consolidate(args: core.Namespace):
@@ -1030,9 +1053,9 @@ class LandController:
         # respects stored verdicts (validllm='non' => relevance 0).
         llm_option = core.get_arg_option('llm', args, set_type=str, default='false')
         llm_revalidate = str(llm_option).strip().lower() in ('true', '1', 'yes', 'on')
-        # --issuecrawl: force the stricter "controversy analysis" prompt.
+        # --issuecrawl: True/False force the prompt of the gate for this run.
         # None => the gate falls back to settings.openrouter_issue_mode.
-        issue_mode = True if getattr(args, 'issuecrawl', False) else None
+        issue_mode = core.get_issue_mode(args)
         if llm_revalidate and not (
             getattr(settings, 'openrouter_enabled', False)
             and settings.openrouter_api_key and settings.openrouter_model
@@ -2075,7 +2098,9 @@ class LandController:
                 of one search query of the land, down to 'max_depth' (0 to
                 core.MAX_QUERY_DEPTH; default the `crawl_depth` stored for the
                 query, else 1); 'depth' is refused with it, 'max_depth'
-                without it.
+                without it. 'llm' sets the OpenRouter gate of the run:
+                absent, it is called as the settings say; 'false', never;
+                'true', as the settings say (C4f, Q4).
 
         Returns:
             int: 1 if crawl completed successfully, nothing left to fetch
@@ -2153,9 +2178,16 @@ class LandController:
         # policy will apply, including --fullhtml=FALSE override scenarios.
         print(f'Full HTML storage: {"ON" if store_html else "OFF"} (source: {source})')
 
-        # --issuecrawl: stricter "controversy analysis" prompt for the LLM gate
-        # (None => settings.openrouter_issue_mode).
-        issue_mode = True if getattr(args, 'issuecrawl', False) else None
+        # --issuecrawl: True/False force the prompt of the LLM gate for this
+        # run (None => settings.openrouter_issue_mode).
+        issue_mode = core.get_issue_mode(args)
+        # --llm (C4f, Q4): absent keeps the gate as the settings say; false
+        # turns it off for this run, true allows it under the same settings.
+        llm_option = core.get_arg_option('llm', args, set_type=str, default=None)
+        llm_gate = None if llm_option is None else (
+            llm_option.strip().lower() in ('true', '1', 'yes', 'on'))
+        if llm_gate is False:
+            print('OpenRouter gate: off for this run (--llm=false)')
 
         loop = _get_event_loop()
         lock_errors: List[Any] = []
@@ -2164,7 +2196,7 @@ class LandController:
             land, fetch_limit, http_status, depth,
             store_html=store_html, retry_status=retry_status, issue_mode=issue_mode,
             lock_sink=lock_errors.append, query=query, max_depth=max_depth,
-            report=report))
+            report=report, llm=llm_gate))
         print("%d expressions processed (%d errors)" % results)
         if report.get('links_to_removed'):
             print('[crawl] %d link(s) to removed addresses' % report['links_to_removed'])
@@ -2236,9 +2268,9 @@ class LandController:
         if sys.platform == 'win32':
             asyncio.set_event_loop(asyncio.ProactorEventLoop())
 
-        # --issuecrawl: stricter "controversy analysis" prompt for the LLM gate
-        # (None => settings.openrouter_issue_mode).
-        issue_mode = True if getattr(args, 'issuecrawl', False) else None
+        # --issuecrawl: True/False force the prompt of the LLM gate for this
+        # run (None => settings.openrouter_issue_mode).
+        issue_mode = core.get_issue_mode(args)
 
         loop = _get_event_loop()
         lock_errors: List[Any] = []
@@ -2355,8 +2387,10 @@ class LandController:
                 expressions previously marked as non-relevant).
 
         Returns:
-            int: 1 if validation completed successfully, 0 if OpenRouter not
-                enabled, configuration missing, or land not found.
+            int: 1 if validation completed successfully, nothing to validate
+                included; 0 if --dry-run is given (refused before any call),
+                OpenRouter not enabled, configuration missing, land not
+                found, or if every page sent got no verdict.
 
         Notes:
             Requires settings.openrouter_enabled=True, settings.openrouter_api_key,
@@ -2367,8 +2401,19 @@ class LandController:
             language gate rejects (`core.rejected_by_language`) is not sent,
             as in the crawl and `land readable --llm=true`; the summary counts
             it apart (`hors langue`), and `limit` does not count it.
+            The run stops at the first page the run cap
+            (`openrouter_max_calls_per_run`) refuses. After the summary, one
+            line splits the pages sent and their tokens (C4f, Q6):
+            `[llm validate] calls=… yes=… no=… unreadable=… errors=…
+            budget_skipped=… prompt_tokens=… completion_tokens=…`, where
+            `budget_skipped` counts the pages left by the cap (within
+            `limit`, the language gate not applied to them).
         """
         core.check_args(args, 'name')
+        if _dry_run_asked(args):
+            # Nothing to simulate yet: refused rather than run for real.
+            print('--dry-run is not supported by this verb')
+            return 0
 
         # Configuration OpenRouter
         if not getattr(settings, 'openrouter_enabled', False):
@@ -2386,9 +2431,9 @@ class LandController:
 
         limit = core.get_arg_option('limit', args, set_type=int, default=0)
         force = bool(getattr(args, 'force', False))
-        # --issuecrawl: force the stricter "controversy analysis" prompt.
+        # --issuecrawl: True/False force the prompt of the gate for this run.
         # None => the gate falls back to settings.openrouter_issue_mode.
-        issue_mode = True if getattr(args, 'issuecrawl', False) else None
+        issue_mode = core.get_issue_mode(args)
 
         # Expressions à valider: sans verdict ('oui'/'non') ET avec
         # readable non NULL et suffisamment long
@@ -2419,7 +2464,10 @@ class LandController:
         total = 0
         updated = 0
         foreign = 0
-        for expr in q:
+        counts = {'yes': 0, 'no': 0, 'unreadable': 0, 'errors': 0, 'budget_skipped': 0}
+        tokens_before = dict(llm.usage_totals)
+        pages = list(q)
+        for position, expr in enumerate(pages):
             # --limit counts the pages sent, not the pages selected: a page
             # the gate skips keeps no verdict and would hold its place at the
             # head of every later run.
@@ -2430,14 +2478,28 @@ class LandController:
             if core.rejected_by_language(expr):
                 foreign += 1
                 continue
+            if llm.budget_reached():
+                # Every later page would be refused too: stop, one line.
+                left = len(pages) - position
+                if limit and limit > 0:
+                    left = min(left, limit - total)
+                counts['budget_skipped'] = left
+                print(f'OpenRouter budget reached for this run '
+                      f'(openrouter_max_calls_per_run='
+                      f'{settings.openrouter_max_calls_per_run}): '
+                      f'{left} page(s) left without a call')
+                break
             total += 1
+            llm.last_no_verdict = None
             verdict = llm.is_relevant_via_openrouter(land, expr, issue_mode=issue_mode)
             if verdict is True:
+                counts['yes'] += 1
                 expr.validllm = 'oui'
                 expr.validmodel = settings.openrouter_model
                 expr.save(only=[model.Expression.validllm, model.Expression.validmodel])
                 updated += 1
             elif verdict is False:
+                counts['no'] += 1
                 expr.validllm = 'non'
                 expr.validmodel = settings.openrouter_model
                 # Fixer la pertinence à 0 en cas de NON
@@ -2448,14 +2510,24 @@ class LandController:
                         model.Expression.validmodel,
                         model.Expression.relevance])
                 updated += 1
+            elif llm.last_no_verdict == 'unreadable':
+                counts['unreadable'] += 1
             else:
-                # verdict None: ne pas toucher
-                pass
+                # No verdict and no known cause (a failed call, or a gate
+                # that skipped the page): an error, nothing written.
+                counts['errors'] += 1
 
         print(f'Validation LLM terminée: examinées={total}, mises à jour={updated}, '
               f'hors langue={foreign}, modèle={settings.openrouter_model}, force={force}, '
-              f'issuecrawl={bool(getattr(args, "issuecrawl", False))}')
-        return 1
+              f'issuecrawl={issue_mode is True}')
+        prompt_tokens = llm.usage_totals['prompt_tokens'] - tokens_before['prompt_tokens']
+        completion_tokens = (llm.usage_totals['completion_tokens']
+                             - tokens_before['completion_tokens'])
+        print(f"[llm validate] calls={total} yes={counts['yes']} no={counts['no']} "
+              f"unreadable={counts['unreadable']} errors={counts['errors']} "
+              f"budget_skipped={counts['budget_skipped']} prompt_tokens={prompt_tokens} "
+              f"completion_tokens={completion_tokens}")
+        return 0 if _nothing_succeeded(updated, total - updated) else 1
 
 
 class EmbeddingController:

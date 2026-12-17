@@ -222,11 +222,16 @@ def command_input():
                              'preserve_existing',
                         default='smart_merge',
                         nargs='?')
+    # Absent (None) is not false for `land crawl`: its gate then follows the
+    # settings, as before C4f; `land readable` and `land consolidate` read
+    # absent as false.
     parser.add_argument('--llm',
                         type=str,
-                        help='Toggle OpenRouter validation during readable pipeline (true|false, '
-                             'default=false)',
-                        default='false')
+                        help='OpenRouter gate for this run (true|false): land readable and '
+                             'land consolidate call it only with true (absent=false); '
+                             'land crawl calls it as the settings say when absent, never '
+                             'with false',
+                        default=None)
     parser.add_argument('--query',
                         type=str,
                         help='Search query to fetch URLs from SerpAPI',
@@ -298,13 +303,18 @@ def command_input():
                              'skip confirmation (embedding reset, land delete, '
                              'land reanalyze --suppress); land delete --dry-run '
                              'still previews, the other two read no --dry-run')
+    # Same shape as --dry-run: a bare flag must not swallow the next flag.
     parser.add_argument('--issuecrawl',
-                        action='store_true',
+                        type=str,
                         help='LLM gate: stricter "controversy analysis" prompt — keep only '
                              'editorial/position-taking pages on the project issue; drop '
                              'index/navigation and generic company-presentation pages. '
-                             'Overrides settings.openrouter_issue_mode for this run '
-                             '(land crawl | readable | consolidate | llm validate)')
+                             'TRUE (or bare) for this prompt, FALSE for the standard one, '
+                             'absent: settings.openrouter_issue_mode '
+                             '(land crawl | readable | consolidate | llm validate)',
+                        nargs='?',
+                        const='true',
+                        default=None)
     # Media maintenance verbs (land media_stats / preview_deletion / reanalyze)
     parser.add_argument('--near',
                         type=int,
@@ -342,7 +352,8 @@ def command_input():
                         dest='dry_run',
                         help='Preview without writing; accepted by land delete, '
                              'land normalize, heuristic update and '
-                             'db fix_archive_domains. TRUE (or bare) to '
+                             'db fix_archive_domains, refused by land llm validate '
+                             'and land seorank. TRUE (or bare) to '
                              'preview, FALSE/absent to apply.',
                         nargs='?',
                         const='TRUE',

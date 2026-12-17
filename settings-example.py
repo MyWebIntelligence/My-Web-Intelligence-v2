@@ -328,6 +328,9 @@ openrouter_readable_max_chars = int(_env("MWI_OPENROUTER_MAX_CHARS", "12000"))
 # Per-run safety cap on LLM gate calls. Set to 0 (or MWI_OPENROUTER_MAX_CALLS=0)
 # for no limit — e.g. a full `land llm validate` over a large land in one run.
 openrouter_max_calls_per_run = int(_env("MWI_OPENROUTER_MAX_CALLS", "500"))
+# Address of the OpenRouter API (chat completions are posted under it). Change
+# it only to point the gate at a compatible service or a local test double.
+openrouter_base_url = _env("MWI_OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 
 
 # SEO Rank enrichment (land seorank)
@@ -337,6 +340,11 @@ seorank_api_base_url = _env(
 seorank_api_key = os.getenv("MWI_SEORANK_API_KEY", "")
 seorank_timeout = 15  # seconds
 seorank_request_delay = 1.0  # polite sleep between API calls
+# Tries per page (a 401, 402 or 403 is never retried) and the backoff
+# multiplier of the wait after a timeout or a network error. A run stops after
+# 5 pages in a row without data.
+seorank_max_retries = 3
+seorank_retry_backoff = 2.0
 
 # SerpAPI enrichment (land urlist)
 serpapi_api_key = os.getenv("MWI_SERPAPI_API_KEY", "")

@@ -11,6 +11,16 @@ import settings
 
 _call_count = 0
 
+# Address of OpenRouter when `settings.openrouter_base_url` is absent or empty.
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+
+# Why the last call of the gate gave no verdict: 'unreadable' (an answer that
+# is neither yes nor no), 'error' (the call failed) or 'skipped' (the gate is
+# off or the run cap is reached); None after a verdict. `land llm validate`
+# reads it to split its summary (C4f, Q6); like `_call_count`, set on the
+# event loop only.
+last_no_verdict: Optional[str] = None
+
 # Tokens billed per process, read from each OpenRouter response: the measured
 # basis for costing a mass run. Locked because link_coding calls from threads.
 usage_totals = {"prompt_tokens": 0, "completion_tokens": 0}
@@ -183,8 +193,9 @@ def ask_openrouter_chat(prompt: str, model: Optional[str] = None,
     # sur le run recode-links). None = pas de plafond (comportement historique).
     if max_tokens:
         body["max_tokens"] = int(max_tokens)
+    base_url = getattr(settings, "openrouter_base_url", "") or DEFAULT_BASE_URL
     resp = requests.post(
-        "https://openrouter.ai/api/v1/chat/completions",
+        f"{base_url.rstrip('/')}/chat/completions",
         headers=headers,
         data=json.dumps(body),
         timeout=timeout or settings.openrouter_timeout,
@@ -244,8 +255,25 @@ def is_relevant_via_openrouter(land: model.Land, expression: model.Expression,
         content = ask_openrouter_yesno(prompt)
     except Exception as e:
         print(f"OpenRouter gate error for {expression.url}: {e}")
+        _no_verdict('error')
         return None
     return _gate_verdict(content, expression)
+
+
+def _no_verdict(reason: Optional[str]) -> None:
+    """Record why the last call of the gate gave no verdict."""
+    global last_no_verdict
+    last_no_verdict = reason
+
+
+def budget_reached() -> bool:
+    """Whether the run cap (`openrouter_max_calls_per_run`) is spent.
+
+    0 (or any non-positive value) means "no limit", matching the codebase
+    convention for budget knobs (e.g. --limit, fullhtml_max_size_kb).
+    """
+    max_calls = settings.openrouter_max_calls_per_run
+    return max_calls > 0 and _call_count >= max_calls
 
 
 def _gate_prompt(land: model.Land, expression: model.Expression,
@@ -259,17 +287,15 @@ def _gate_prompt(land: model.Land, expression: model.Expression,
     """
     global _call_count
 
+    _no_verdict('skipped')
     # Preconditions
     if not getattr(settings, "openrouter_enabled", False):
         return None
     if not settings.openrouter_api_key or not settings.openrouter_model:
         print("OpenRouter disabled: missing API key or model")
         return None
-    # Per-run safety cap on LLM calls. 0 (or any non-positive value) means
-    # "no limit", matching the codebase convention for budget knobs
-    # (e.g. --limit, fullhtml_max_size_kb). A positive value bounds the run.
-    max_calls = settings.openrouter_max_calls_per_run
-    if max_calls > 0 and _call_count >= max_calls:
+    # Per-run safety cap on LLM calls; a positive value bounds the run.
+    if budget_reached():
         print("OpenRouter budget reached for this run; skipping gate")
         return None
 
@@ -286,6 +312,7 @@ def _gate_prompt(land: model.Land, expression: model.Expression,
     prompt = build_relevance_prompt(land, expression, readable_text,
                                     issue_mode=issue_mode)
     _call_count += 1
+    _no_verdict(None)
     return prompt
 
 
@@ -300,6 +327,7 @@ def _gate_verdict(content: str,
         print(f"OpenRouter gate verdict=OUI for {expression.url}")
         return True
     print(f"OpenRouter gate verdict=INCONNU for {expression.url}: '{content[:50]}...'")
+    _no_verdict('unreadable')
     return None
 
 
@@ -328,5 +356,6 @@ async def is_relevant_via_openrouter_async(
         content = await asyncio.to_thread(ask_openrouter_yesno, prompt)
     except Exception as e:
         print(f"OpenRouter gate error for {expression.url}: {e}")
+        _no_verdict('error')
         return None
     return _gate_verdict(content, expression)

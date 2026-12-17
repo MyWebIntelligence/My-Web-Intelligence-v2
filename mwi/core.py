@@ -505,6 +505,29 @@ def get_dryrun(args: Namespace) -> bool:
     return bool(raw)
 
 
+def get_issue_mode(args: Namespace) -> Optional[bool]:
+    """Read `--issuecrawl`: the prompt of the OpenRouter gate for this run.
+
+    True for the "controversy analysis" prompt (bare flag or TRUE), False
+    for the standard one (FALSE), None to let the gate read
+    `settings.openrouter_issue_mode` (flag absent). A bool False is read as
+    absent: it is the `store_true` default that callers written before C4f
+    pass in a Namespace.
+
+    Raises:
+        UsageError: For any other value, before any work.
+    """
+    raw = getattr(args, 'issuecrawl', None)
+    if raw is None or raw is False:
+        return None
+    if raw is True:
+        return True
+    value = str(raw).strip().upper()
+    if value in ('TRUE', 'FALSE'):
+        return value == 'TRUE'
+    raise UsageError('--issuecrawl takes TRUE or FALSE, not %r' % raw)
+
+
 def get_arg_option(name: str, args: Namespace, set_type, default):
     """Retrieve and type-cast an optional argument value with a default fallback.
 
@@ -670,6 +693,20 @@ def prefer_earlier_datetime(
     return candidate if candidate < current_value else current_value
 
 
+# Statuses of SEO Rank that refuse the key or the account (401, 402, 403):
+# another try costs a request and changes nothing, so none is made.
+SEORANK_NO_RETRY_STATUSES = (401, 402, 403)
+# A run of `land seorank` stops after this many pages in a row without data:
+# the service is down or refuses the key, and each page would cost up to
+# `seorank_max_retries` requests and timeouts.
+SEORANK_MAX_CONSECUTIVE_FAILURES = 5
+
+
+def _mask_key(text: str, api_key: str) -> str:
+    """`text` with every occurrence of `api_key` replaced by `***`."""
+    return text.replace(api_key, '***') if api_key else text
+
+
 def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
     """Call the SEO Rank API for a single URL with retry logic and return the JSON payload.
 
@@ -688,13 +725,19 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
     Notes:
         - Automatically unwraps archive.org URLs to get the original URL for ranking.
         - Uses URL-safe encoding for the URL parameter.
-        - Default base URL is 'https://seo-rank.my-addr.com/api2/moz+sr+fb'.
-        - Configurable via settings.seorank_api_base_url.
-        - Timeout is configurable via settings.seorank_timeout (default 30s).
+        - Base URL: settings.seorank_api_base_url (`settings-example.py`
+          ships 'https://seo-rank.my-addr.com/api2/sr+fb'); when the setting
+          is absent or empty, 'https://seo-rank.my-addr.com/api2/moz+sr+fb'.
+        - Timeout: settings.seorank_timeout (15 s in `settings-example.py`,
+          30 s when the setting is absent).
         - Implements retry with exponential backoff (configurable via settings).
         - Max retries: settings.seorank_max_retries (default 3).
         - Backoff multiplier: settings.seorank_retry_backoff (default 2.0).
-        - Prints detailed error messages including retry attempts.
+        - A status of SEORANK_NO_RETRY_STATUSES (401, 402, 403) is not retried.
+        - The key is in the path of the address called: no message prints
+          that address nor the text of an exception that may hold it, only
+          the type of the exception and the page, the key masked (`***`)
+          wherever it could appear (C4f, Q5).
     """
     base_url = getattr(settings, 'seorank_api_base_url', '').strip()
     if not base_url:
@@ -710,18 +753,23 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
     # API expects the raw URL path; keep common URL separators unescaped
     safe_url = quote(original_url, safe=':/?&=%')
     request_url = f"{base_url.rstrip('/')}/{api_key}/{safe_url}"
+    page = _mask_key(url, api_key)
 
     for attempt in range(1, max_retries + 1):
         try:
             response = requests.get(request_url, timeout=timeout)
 
+            if response.status_code in SEORANK_NO_RETRY_STATUSES:
+                print(f"[seorank] Refused with status {response.status_code} for {page} "
+                      f"(not retried)")
+                return None
             if response.status_code != 200:
                 if attempt < max_retries:
-                    print(f"[seorank] Status {response.status_code} for {url} "
+                    print(f"[seorank] Status {response.status_code} for {page} "
                           f"(attempt {attempt}/{max_retries})")
                 else:
                     print(
-                        f"[seorank] Failed with status {response.status_code} for {url} after "
+                        f"[seorank] Failed with status {response.status_code} for {page} after "
                         f"{max_retries} attempts")
                     return None
             else:
@@ -730,31 +778,33 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
                     return response.json()
                 except ValueError as exc:
                     snippet = response.text[:120].replace('\n', ' ')
-                    print(
+                    print(_mask_key(
                         f"[seorank] JSON decoding failed for {url}: {exc} "
-                        f"(body preview: {snippet})")
+                        f"(body preview: {snippet})", api_key))
                     return None
 
         except requests.Timeout as exc:
             if attempt < max_retries:
                 wait_time = backoff_multiplier ** (attempt - 1)
                 print(
-                    f"[seorank] Timeout for {url} (attempt {attempt}/{max_retries}), retrying in "
+                    f"[seorank] Timeout for {page} (attempt {attempt}/{max_retries}), retrying in "
                     f"{wait_time:.1f}s...")
                 time.sleep(wait_time)
             else:
-                print(f"[seorank] Timeout for {url} after {max_retries} attempts: {exc}")
+                print(f"[seorank] Timeout for {page} after {max_retries} attempts: "
+                      f"{type(exc).__name__}")
                 return None
 
         except requests.RequestException as exc:
             if attempt < max_retries:
                 wait_time = backoff_multiplier ** (attempt - 1)
                 print(
-                    f"[seorank] HTTP error for {url} (attempt {attempt}/{max_retries}): {exc}, "
-                    f"retrying in {wait_time:.1f}s...")
+                    f"[seorank] HTTP error for {page} (attempt {attempt}/{max_retries}): "
+                    f"{type(exc).__name__}, retrying in {wait_time:.1f}s...")
                 time.sleep(wait_time)
             else:
-                print(f"[seorank] HTTP error for {url} after {max_retries} attempts: {exc}")
+                print(f"[seorank] HTTP error for {page} after {max_retries} attempts: "
+                      f"{type(exc).__name__}")
                 return None
 
     return None
@@ -795,6 +845,9 @@ def update_seorank_for_land(
         - Filters by HTTP status (defaults to '200' if not specified).
         - Skips expressions with None relevance if min_relevance > 0.
         - Prints progress updates every 100 URLs with time estimates.
+        - Stops after SEORANK_MAX_CONSECUTIVE_FAILURES pages in a row
+          without data, with `[seorank] stopped after <k> consecutive
+          failures` before the statistics (C4f, Q9).
         - Displays detailed statistics upon completion.
     """
     expressions = model.Expression.select().where(model.Expression.land == land)
@@ -830,6 +883,7 @@ def update_seorank_for_land(
     processed = 0
     updated = 0
     failed = 0
+    consecutive_failures = 0
     sleep_seconds = max(0.0, float(getattr(settings, 'seorank_request_delay', 0)))
 
     start_time = time.time()
@@ -841,8 +895,10 @@ def update_seorank_for_land(
             expression.seorank = json.dumps(payload)
             expression.save(only=[model.Expression.seorank])
             updated += 1
+            consecutive_failures = 0
         else:
             failed += 1
+            consecutive_failures += 1
 
         # Progress update every 100 URLs
         if processed % 100 == 0 or processed == total_count:
@@ -864,6 +920,10 @@ def update_seorank_for_land(
                   f"({processed/total_count*100:.1f}%) | "
                   f"Success: {updated} | Failed: {failed} | Success rate: {success_rate:.1f}% | "
                   f"ETA: {eta_str}")
+
+        if consecutive_failures >= SEORANK_MAX_CONSECUTIVE_FAILURES:
+            print(f"[seorank] stopped after {consecutive_failures} consecutive failures")
+            break
 
         if sleep_seconds:
             time.sleep(sleep_seconds)
@@ -1697,7 +1757,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
                      lock_sink: _LockSink = None,
                      query: Optional[model.SearchQuery] = None,
                      max_depth: Optional[int] = None,
-                     report: Optional[dict] = None) -> tuple:
+                     report: Optional[dict] = None,
+                     llm: Optional[bool] = None) -> tuple:
     """Asynchronously crawl all expressions in a land.
 
     This function orchestrates the crawling process for a land, processing
@@ -1730,6 +1791,9 @@ async def crawl_land(land: model.Land, limit: int = 0,
         report: Optional dict filled at the end of a run that was not
             interrupted: `links_to_removed` (links refused towards a removed
             or excluded address) and, with `query`, `queue_left`.
+        llm: The OpenRouter gate of the run (`land crawl --llm`): None
+            calls it as the settings say, False never calls it, True as
+            None (the settings still decide).
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -1805,6 +1869,10 @@ async def crawl_land(land: model.Land, limit: int = 0,
         print(f"{skipped_count} protected page(s) skipped "
               "(coded, corrected, to review or assigned)")
 
+    # `llm` reaches the worker only when given, like `follow_links`: a run
+    # without --llm calls it exactly as before C4f.
+    gate_options: Dict[str, bool] = {} if llm is None else {'llm': llm}
+
     async def _crawl_batches(session, expressions, marker_depth,
                              worker_options) -> bool:
         """Crawl `expressions` batch by batch; False once --limit is reached."""
@@ -1847,7 +1915,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
             tasks = [
                 crawl_expression_with_media_analysis(
                     expr, dictionary, session, store_html=store_html, issue_mode=issue_mode,
-                    **worker_options)
+                    **gate_options, **worker_options)
                 for expr in current_batch_expressions
             ]
             # return_exceptions=True: a single expression raising
@@ -2203,7 +2271,8 @@ async def crawl_expression_with_media_analysis(
         expression: model.Expression, dictionary,
         session: aiohttp.ClientSession, store_html: bool = False,
         issue_mode: Optional[bool] = None,
-        follow_links: Optional[bool] = None):
+        follow_links: Optional[bool] = None,
+        llm: Optional[bool] = None):
     """Crawl and process an expression with integrated media analysis.
 
     This function fetches an expression's URL, extracts content using Trafilatura,
@@ -2216,6 +2285,8 @@ async def crawl_expression_with_media_analysis(
         follow_links: Whether the links of a relevant page are followed.
             None keeps the rule of the corpus crawl (`expression.depth < 3`);
             a query crawl decides from the depth of the page in the query.
+        llm: False never calls the OpenRouter gate (`land crawl
+            --llm=false`); None or True call it as the settings say.
 
     Returns:
         int: 1 if content was successfully processed, 0 on failure.
@@ -2295,8 +2366,9 @@ async def crawl_expression_with_media_analysis(
                 # requests.post and this is a coroutine running next to
                 # `parallel_connections` siblings.
                 from .llm_openrouter import is_relevant_via_openrouter_async
-                if getattr(settings, 'openrouter_enabled',
-                           False) and settings.openrouter_api_key and settings.openrouter_model:
+                if (llm is not False
+                        and getattr(settings, 'openrouter_enabled', False)
+                        and settings.openrouter_api_key and settings.openrouter_model):
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression, issue_mode=issue_mode)
             except Exception as e:

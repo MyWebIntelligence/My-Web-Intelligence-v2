@@ -34,6 +34,10 @@ engine's own forms, pinned so that a change to them is a decision. So are the
 batch counter of `land readable` (`Processing batch n/total`, READABLE_BATCH),
 for which the service has no marker yet, and the one wording of a land that
 is not found (MISSING_LAND), which the service's double of the engine prints.
+
+The lines added by C4f (`LLM_VALIDATE_COUNTS` after the summary of `land llm
+validate`, `SEORANK_STOPPED` before the statistics of `land seorank`) are
+the engine's forms too: the service's parsers are written from them.
 """
 import re
 from datetime import datetime
@@ -104,6 +108,17 @@ SUMMARY_CONSOLIDATED = re.compile(
     r"^(\d+) expressions consolidated \((\d+) errors, minrel=(\d+)\)$", re.MULTILINE)
 READABLE_BATCH = re.compile(r"^Processing batch (\d+)/(\d+)$", re.MULTILINE)
 MISSING_LAND = 'Land "%s" not found'
+# --- lines added by C4f (Q6, Q9) ---------------------------------------------
+LLM_VALIDATE_SUMMARY = re.compile(
+    r"^Validation LLM terminée: examinées=(\d+), mises à jour=(\d+), "
+    r"hors langue=(\d+), modèle=(\S+), force=(True|False), "
+    r"issuecrawl=(True|False)$", re.MULTILINE)
+LLM_VALIDATE_COUNTS = re.compile(
+    r"^\[llm validate\] calls=(\d+) yes=(\d+) no=(\d+) unreadable=(\d+) "
+    r"errors=(\d+) budget_skipped=(\d+) prompt_tokens=(\d+) "
+    r"completion_tokens=(\d+)$", re.MULTILINE)
+SEORANK_STOPPED = re.compile(
+    r"^\[seorank\] stopped after (\d+) consecutive failures$", re.MULTILINE)
 
 
 def _land(env, name, lang="fr"):
@@ -319,6 +334,56 @@ class TestSummaryLines:
 
         found = SUMMARY_CONSOLIDATED.findall(capsys.readouterr().out)
         assert found == [("4", "2", "0")]
+
+
+class TestAddedLines:
+    """The lines C4f adds after (or before) the unchanged ones."""
+
+    def test_llm_validate_counts_line(self, fresh_db, monkeypatch, capsys):
+        from mwi import llm_openrouter
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        for obj in {id(o): o for o in (controller.settings,
+                                       llm_openrouter.settings)}.values():
+            monkeypatch.setattr(obj, "openrouter_enabled", True, raising=False)
+            monkeypatch.setattr(obj, "openrouter_api_key", "k", raising=False)
+            monkeypatch.setattr(obj, "openrouter_model", "org/model", raising=False)
+            monkeypatch.setattr(obj, "openrouter_max_calls_per_run", 2, raising=False)
+            monkeypatch.setattr(obj, "openrouter_readable_min_chars", 0, raising=False)
+        monkeypatch.setattr(llm_openrouter, "_call_count", 0)
+        answers = iter(["oui", "peut-être"])
+        monkeypatch.setattr(llm_openrouter, "ask_openrouter_yesno",
+                            lambda prompt: next(answers))
+        land = _land(fresh_db, "contract_validate")
+        for i in range(3):
+            _page(m, land, "https://a.example/%d" % i, readable="Un texte.")
+
+        controller.LandController.llm_validate(
+            core.Namespace(name="contract_validate", limit=None, force=False))
+
+        out = capsys.readouterr().out
+        assert LLM_VALIDATE_SUMMARY.findall(out) == [
+            ("2", "1", "0", "org/model", "False", "False")]
+        assert LLM_VALIDATE_COUNTS.findall(out) == [
+            ("2", "1", "0", "1", "0", "1", "0", "0")]
+        assert out.index("Validation LLM") < out.index("[llm validate]")
+
+    def test_seorank_stopped_line(self, fresh_db, monkeypatch, capsys):
+        controller, core, m = (fresh_db["controller"], fresh_db["core"],
+                               fresh_db["model"])
+        land = _land(fresh_db, "contract_seorank_stop")
+        urls = ["https://a.example/%d" % i for i in range(6)]
+        for url in urls:
+            _page(m, land, url, http_status="200", relevance=1)
+        _seorank_ready(fresh_db, monkeypatch, {url: None for url in urls})
+
+        controller.LandController.seorank(core.Namespace(
+            name="contract_seorank_stop", limit=None, depth=None, http=None,
+            minrel=None, force=False))
+
+        out = capsys.readouterr().out
+        assert SEORANK_STOPPED.findall(out) == ["5"]
+        assert out.index("stopped after") < out.index("[seorank] Total processed")
 
 
 # Each scenario runs the real verb and returns {pattern index: groups}.

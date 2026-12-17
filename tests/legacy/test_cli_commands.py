@@ -443,9 +443,13 @@ def test_land_llm_validate_cli(fresh_db, monkeypatch):
     core = fresh_db["core"]
     model = fresh_db["model"]
 
-    controller.settings.openrouter_enabled = True
-    controller.settings.openrouter_api_key = "sk-test"
-    controller.settings.openrouter_model = "openai/gpt-4o-mini"
+    from mwi import llm_openrouter
+
+    # Restored after the test, unlike a direct assignment.
+    monkeypatch.setattr(controller.settings, "openrouter_enabled", True)
+    monkeypatch.setattr(controller.settings, "openrouter_api_key", "sk-test")
+    monkeypatch.setattr(controller.settings, "openrouter_model", "openai/gpt-4o-mini")
+    monkeypatch.setattr(llm_openrouter, "_call_count", 0)
 
     name = rand_name("llm")
     assert controller.LandController.create(core.Namespace(name=name, desc="d", lang=["fr"])) == 1
@@ -458,15 +462,17 @@ def test_land_llm_validate_cli(fresh_db, monkeypatch):
         expression.readable = "x" * max(80, minlen + 1)
         expression.save()
 
-    responses = iter(["oui", "non", "oui"])
-
-    def fake_is_relevant(land_obj, expression):
-        return next(responses, "oui") == "oui"
-
-    monkeypatch.setattr(core, "is_relevant_via_openrouter", fake_is_relevant, raising=False)
+    # The transport is replaced, not the gate: the prompt and the reading of
+    # the answer stay under test. (The fake used to be set on `core`, which
+    # the verb never calls: the test reached openrouter.ai and checked nothing.)
+    answers = iter(["oui", "non", "oui"])
+    monkeypatch.setattr(llm_openrouter, "ask_openrouter_yesno", lambda prompt: next(answers))
 
     result = cli.dispatch(Namespace(object="land", verb="llm", subverb="validate", name=name, limit=10))
     assert result == 1
+    verdicts = [e.validllm for e in model.Expression.select()
+                .where(model.Expression.land == land).order_by(model.Expression.id)]
+    assert verdicts == ["oui", "non", "oui"]
 
 # ---------------------------------------------------------------------------
 # Core helper functions coverage
