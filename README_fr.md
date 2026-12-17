@@ -756,6 +756,8 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --http         | str    | Non    |                  | Re-crawler uniquement les pages qui ont précédemment abouti à cette erreur HTTP (ex. 503) |
 | --retry-status | str    | Non    |                  | Codes à relancer, séparés par des virgules, en ignorant `fetched_at` (ex. `403,429`) |
 | --depth        | int    | Non    |                  | Ne crawler que les URLs restant à crawler à la profondeur indiquée          |
+| --query-id     | int    | Non    |                  | Ne crawler que les pages de cette requête de recherche du land (voir ci-dessous) ; pas avec `--depth` |
+| --max-depth    | int    | Non    | dernière profondeur, sinon 1 | Avec `--query-id` : profondeur visée depuis la requête, de `0` (ses seuls résultats) à `3` |
 | --fullhtml     | str    | Non    | (défaut du land) | Surcharger la politique de stockage HTML du land (`TRUE`/`FALSE`) pour ce crawl |
 | --issuecrawl   | flag   | Non    | désactivé        | Forcer la gate OpenRouter en mode analyse de controverse pour cette exécution (voir ci-dessous) ; en son absence, la gate applique la valeur par défaut du réglage `openrouter_issue_mode` |
 
@@ -769,7 +771,58 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --depth=1 --limit=5
 uv run python mywi.py land crawl --name="AsthmaResearch" --fullhtml=TRUE   # archiver le HTML brut
 uv run python mywi.py land crawl --name="AsthmaResearch" --retry-status=403,429   # rattrapage par la cascade
 uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # gate en mode analyse de controverse
+uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-depth=2   # une requête de recherche
 ```
+
+> **Crawler une requête de recherche (`--query-id`, `--max-depth`)** — les
+> résultats de `search run` et de `land urlist` sont rattachés à leur requête
+> (profondeur 0 dans `expressionquery`). `--query-id=N` ne lit que les pages
+> de cette requête : ses résultats, puis les pages qu'ils citent, niveau par
+> niveau jusqu'à `--max-depth`, en une seule exécution (`--depth` garde son
+> sens de filtre exact sur la profondeur de traitement, et il est refusé avec
+> `--query-id`). Une page rejoint la requête par les liens enregistrés dans le
+> land, quel que soit le crawl qui les a écrits : une page déjà lue par le
+> corpus ou par une autre requête est rattachée sans être relue, et une page
+> commune à deux requêtes compte dans les deux. Les liens d'une page sont
+> suivis tant que sa profondeur depuis la requête est inférieure à
+> `--max-depth` ; une page hors de la requête n'est jamais lue. Une page lue
+> au dernier niveau d'un crawl n'enregistre aucun lien sortant (et une page
+> relue à ce niveau garde ceux qu'elle avait) : quand un crawl plus profond
+> l'atteint au-dessus de son dernier niveau, déjà lue et sans lien, ses liens
+> sont reconstruits depuis son texte enregistré comme le fait
+> `land consolidate`, sans nouvelle lecture, avant le niveau suivant (ligne
+> `[crawl] query id=<n> depth <d>/<D>: <k> page(s) relinked from their stored
+> text`) ; une page de pertinence 0 reste telle quelle, le crawl ne suivant
+> aucun de ses liens. Sans
+> `--max-depth`, la profondeur du dernier crawl de la requête s'applique,
+> sinon 1. Une requête d'un autre land, `--max-depth` sans `--query-id` ou une
+> profondeur hors de 0 à 3 sont refusés avant toute écriture (code de sortie
+> 1). Le crawl imprime une ligne par niveau et la file restante à la fin, puis
+> le bilan habituel (le marqueur de lot porte la profondeur depuis la requête) :
+> ```
+> [crawl] query id=12 depth 0/2: 20 page(s) to fetch
+> [crawl] query id=12 depth 1/2: 143 page(s) to fetch
+> [crawl] query id=12 depth 2/2: 610 page(s) to fetch
+> [crawl] query id=12 queue: 0 page(s) left
+> 770 expressions processed (3 errors)
+> ```
+> `searchquery.crawl_depth` prend la profondeur visée dès le lancement, et
+> `crawled_at` est vidé ; `crawled_at` est posé (en UTC) à la fin seulement
+> si aucune page de la requête ne reste à lire jusqu'à cette profondeur : une
+> exécution coupée par `--limit` ou interrompue le laisse vide, et la suivante
+> lit le reste. Une page lue pour une autre requête ne le pose jamais. Un
+> crawl du land entier rattache ce qu'il trouve à chaque requête déjà
+> crawlée, jusqu'à la profondeur de son dernier crawl ; une requête jamais
+> crawlée garde ses seuls résultats.
+
+> **Pages protégées et adresses retirées** — une page codée, corrigée,
+> marquée à revoir ou attribuée garde son texte : le crawl ne la relit pas,
+> `--http` et `--retry-status` compris. Une page marquée ou attribuée avant sa
+> première collecte n'a pas encore de texte : elle est collectée et garde ses
+> marques. Une page protégée pendant sa collecte garde son texte, ses liens et
+> ses médias. Un lien vers une adresse retirée du land ou exclue est refusé ;
+> le crawl les compte après son bilan :
+> `[crawl] 2 link(s) to removed addresses`.
 
 > **Mode analyse de controverse (`--issuecrawl`)** — quand la gate OpenRouter
 > est activée, `--issuecrawl` la force en *mode issue* pour cette exécution, en
@@ -786,7 +839,9 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # gate
 > (`403`, `406`, `429`, `503`, `520`, `521`, `523`, `526`, `ERR`), MWI bascule
 > automatiquement sur `curl_cffi` (imitation de l'empreinte TLS, activé par
 > défaut), puis, en option, sur Playwright (`crawl_fallback_playwright=True`
-> pour l'activer, ~3-5 s/page), puis sur archive.org. La stratégie qui a
+> pour l'activer, ~3-5 s/page), puis sur archive.org (activé par défaut ;
+> `crawl_fallback_archive_org = False` garde chaque requête d'un crawl sur
+> l'hôte de la page). La stratégie qui a
 > finalement fourni le HTML est enregistrée dans `expression.fetch_method`
 > (visible dans `uv run python mywi.py land list`).
 > Utilisez `--retry-status=403,429` pour rejouer la cascade sur des URLs déjà
@@ -1589,6 +1644,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_66` | `settings show` : une ligne JSON, une clé posée dans l'environnement jamais imprimée, booléens et nombres en chaînes, une adresse sans ses identifiants, un attribut manquant listé absent, l'environnement lu d'abord là où le moteur le lit d'abord, ni contrôle de niveau ni base ouverte |
 | `test_67` | Alimentation d'un land : `split_arg` écarte les morceaux vides, `land addterm` sans terme ne recalcule rien, lignes et compteurs de `land addurl` pour les URL créées, présentes et refusées, une URL à virgule gardée entière par `--path`, `land_relevance` par pages d'identifiants malgré le commit d'une autre connexion |
 | `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par fenêtre de `land urlist` avec ses dates, son usage, ses rangs et sa provenance, une fenêtre abandonnée gardée sans fin, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
+| `test_69` | Crawl d'une requête de recherche : les options et leurs refus, la fermeture de ses résultats par les liens enregistrés (chaîne, cycle, plus court chemin, autre land, page commune), la contre-épreuve (le crawl d'une requête ne lit jamais une page propre à une autre), une page déjà lue rattachée sans nouvelle lecture, une exécution jusqu'à la profondeur visée, une page lue au dernier niveau reliée depuis son texte par un crawl plus profond, ses liens gardés quand elle y est relue, les lignes imprimées, `--limit`, `crawl_depth` et `crawled_at` (interruption, UTC), le crawl du corpus qui prolonge une requête crawlée ; une page protégée pendant sa collecte garde liens et médias, une page marquée avant sa première collecte est collectée ; liens vers des adresses retirées comptés |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 

@@ -745,6 +745,8 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --http         | str    | No       |                | Re-crawl only pages that previously resulted in this HTTP error (e.g., 503) |
 | --retry-status | str    | No       |                | Comma-separated codes to retry, ignoring `fetched_at` (e.g., `403,429`)     |
 | --depth        | int    | No       |                | Only crawl URLs that remain to be crawled at the specified depth            |
+| --query-id     | int    | No       |                | Crawl the pages of this search query of the land only (see below); not with `--depth` |
+| --max-depth    | int    | No       | last depth, else 1 | With `--query-id`: depth aimed at from the query, `0` (its results only) to `3` |
 | --fullhtml     | str    | No       | (land default) | Override the land's HTML-storage policy (`TRUE`/`FALSE`) for this crawl     |
 | --issuecrawl   | flag   | No       | off            | Force the OpenRouter gate into controversy-analysis mode for this run (see below); when absent, the gate uses the `openrouter_issue_mode` setting default |
 
@@ -758,7 +760,55 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --depth=1 --limit=5
 uv run python mywi.py land crawl --name="AsthmaResearch" --fullhtml=TRUE   # archive the raw HTML
 uv run python mywi.py land crawl --name="AsthmaResearch" --retry-status=403,429   # backfill cascade
 uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # controversy-analysis gate
+uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-depth=2   # one search query
 ```
+
+> **Crawl one search query (`--query-id`, `--max-depth`)** — the results of
+> `search run` and `land urlist` are tied to their query (depth 0 in
+> `expressionquery`). `--query-id=N` reads the pages of that query only:
+> its results, then the pages they link to, level by level down to
+> `--max-depth`, in one run (`--depth` keeps its meaning of an exact filter
+> on the processing depth, and is refused with `--query-id`). A page reaches
+> the query through the links stored in the land, whichever crawl stored
+> them: a page the corpus or another query already fetched is tied to the
+> query without being fetched again, and a page shared by two queries counts
+> in both. The links of a page are followed while its depth from the query
+> is below `--max-depth`; a page outside the query is never read. A page
+> read at the last level of a crawl stores no outgoing link (and a page
+> read again there keeps the ones it had): when a deeper crawl reaches it
+> above its last level, already fetched and without links, its links are
+> rebuilt from its stored text as `land consolidate` does, without a fetch,
+> before the next level (line `[crawl] query id=<n> depth <d>/<D>: <k>
+> page(s) relinked from their stored text`); a page of relevance 0 is left
+> as it is, as the crawl follows none of its links. Without
+> `--max-depth`, the depth of the last crawl of the query applies, else 1.
+> A query of another land, `--max-depth` without `--query-id`, or a depth
+> outside 0 to 3 is refused before anything is written (exit code 1). The
+> crawl prints one line per level and the queue left at the end, then the
+> usual summary (the batch marker carries the depth from the query):
+> ```
+> [crawl] query id=12 depth 0/2: 20 page(s) to fetch
+> [crawl] query id=12 depth 1/2: 143 page(s) to fetch
+> [crawl] query id=12 depth 2/2: 610 page(s) to fetch
+> [crawl] query id=12 queue: 0 page(s) left
+> 770 expressions processed (3 errors)
+> ```
+> `searchquery.crawl_depth` takes the depth aimed at as soon as the crawl
+> starts, and `crawled_at` is cleared; `crawled_at` is set (UTC) at the end
+> only when no page of the query is left to fetch down to that depth: a run
+> cut by `--limit` or interrupted leaves it empty, and the next run reads
+> what is left. A page fetched for another query never sets it. A crawl of
+> the whole land ties what it finds to every query already crawled, down to
+> the depth of its last crawl; a query never crawled keeps its results only.
+
+> **Protected pages and removed addresses** — a page coded, corrected,
+> marked to review or assigned keeps its text: the crawl does not read it
+> again, `--http` and `--retry-status` included. A page marked or assigned
+> before its first fetch has no text yet: it is fetched, and keeps its
+> marks. A page protected while it was being fetched keeps its text, its
+> links and its media. A link towards an address removed from the land or
+> excluded is refused; the crawl counts them after its summary:
+> `[crawl] 2 link(s) to removed addresses`.
 
 > **Controversy-analysis mode (`--issuecrawl`)** — when the OpenRouter gate is
 > enabled, `--issuecrawl` forces it into *issue mode* for this run, overriding
@@ -773,7 +823,8 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # cont
 > (`403`, `406`, `429`, `503`, `520`, `521`, `523`, `526`, `ERR`), MWI automatically falls
 > back to `curl_cffi` (TLS impersonation, ON by default), then optionally
 > Playwright (`crawl_fallback_playwright=True` to enable, ~3-5 s/page),
-> then archive.org. The strategy that finally provided the HTML is recorded
+> then archive.org (ON by default; `crawl_fallback_archive_org = False` keeps
+> every request of a crawl on the page's own host). The strategy that finally provided the HTML is recorded
 > in `expression.fetch_method` (visible in `uv run python mywi.py land list`).
 > Use `--retry-status=403,429` to re-run the cascade on previously crawled
 > URLs without resetting their `fetched_at`. Configuration block:
@@ -1560,6 +1611,7 @@ worth copying here.
 | `test_66` | `settings show`: one JSON line, a key set in the environment never printed, booleans and numbers as strings, an address without its credentials, a missing attribute listed absent, the environment read first where the engine reads it first, no level check and no database opened |
 | `test_67` | Feeding a land: `split_arg` drops blank pieces, `land addterm` without a term recomputes nothing, `land addurl` lines and counts for created, present and refused URLs, a URL with a comma kept whole by `--path`, `land_relevance` by pages of ids through a commit of another connection |
 | `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per window of `land urlist` with its dates, usage, ranks and provenance, an abandoned window kept without completion, an URL known under its normalized form skipped; no term added by either route |
+| `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
 

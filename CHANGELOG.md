@@ -96,6 +96,78 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `land normalize` merges those.
 - Tests: `tests/test_68_search_provenance.py::TestUrlistTrace::test_url_known_under_its_normalized_form_is_skipped`.
 
+### Added — crawl one search query to a target depth
+
+- **`land crawl --query-id N [--max-depth D]`** reads the pages of one
+  search query of the land only: its results (`expressionquery.depth = 0`),
+  then the pages reached from them over the links stored in the land, level
+  by level down to `D` (0 to 3), in one run. Without `--max-depth`, the
+  depth of the last crawl of the query applies, else 1. `--depth` keeps its
+  meaning (exact filter on `expression.depth`) and is refused with
+  `--query-id`; `--max-depth` without `--query-id`, a depth outside 0 to 3
+  and a query absent from the land are refused before any write
+  (controller code 0, exit 1).
+- **Provenance by closure.** The pages a query reaches get one
+  `expressionquery` row each, at the smallest depth from the query and the
+  earliest date (`ON CONFLICT … DO UPDATE SET depth = min(…), found_at =
+  min(…)`), computed at launch and after each level; no row is deleted. A
+  page already fetched by the corpus or another query is tied without a new
+  fetch; a page shared by two queries counts in both. The links of a page
+  are followed while its depth from the query is below `D`, whatever its
+  `expression.depth`; a page outside the query is never read. A crawl of the
+  whole land extends, at its end, every query already crawled down to its
+  `crawl_depth`.
+- **Pages read at the last level.** A page read at the last level of a
+  query crawl stores no outgoing link, and one read again there keeps the
+  links it had. A deeper query crawl that reaches it above its last level,
+  already fetched, relevant and without links, rebuilds them from its
+  stored text with `land consolidate` (new `only` argument of
+  `consolidate_land`), without a fetch, before the closure of the next
+  level, and prints `[crawl] query id=<n> depth <d>/<D>: <k> page(s)
+  relinked from their stored text`.
+- **State of a query.** `searchquery.crawl_depth = D` and `crawled_at` NULL
+  at launch; `crawled_at` (naive UTC) at the end only when no page of the
+  query is left to fetch down to `D`.
+- **Lines.** `[crawl] query id=<n> depth <d>/<D>: <k> page(s) to fetch` per
+  level and `[crawl] query id=<n> queue: <r> page(s) left` at the end; the
+  batch marker carries the depth from the query; the summary line and the
+  exit codes are unchanged. Every crawl prints
+  `[crawl] <n> link(s) to removed addresses` after its summary when a link
+  towards an address removed from the land or excluded was refused.
+- Tests: `tests/test_69_query_crawl.py`.
+
+### Fixed — a page protected during its fetch keeps its links and media
+
+- **The defect.** The crawl deleted the outgoing links of a page and wrote
+  the links and media rows of its new text before the save, which checks
+  that the page was not coded, corrected, marked or assigned meanwhile. Such
+  a page kept its text but lost its links, and got those of a text it did
+  not keep.
+- **The fix.** The media rows, the removal of the old links and the new
+  links are written in the transaction of the save, after the check. A lock
+  met on the media rows still costs those rows alone, now reported after the
+  extraction line.
+- Tests: `tests/test_69_query_crawl.py::TestProtection`.
+
+### Fixed — a page marked before its first fetch is fetched
+
+- **The defect.** The crawl left out every protected page, including one
+  marked to review or assigned before it was ever fetched: it had no text to
+  keep and was never collected while the mark stayed.
+- **The fix.** The crawl leaves out the protected pages that hold a text;
+  the others are fetched and keep their marks. The trash, `land readable`
+  and `land normalize` keep the protection as it was.
+- Tests: `tests/test_69_query_crawl.py::TestProtection`.
+
+### Added — the archive.org fallback of the crawl can be turned off
+
+- **`crawl_fallback_archive_org`** (settings, `True` by default: nothing
+  changes). Set to `False`, the fetch cascade no longer asks archive.org
+  for a snapshot of a page that did not answer 200 HTML: every request of a
+  crawl stays on the host of its page, as a closed network or a local test
+  bench requires.
+- Tests: `tests/test_10_fetcher.py::TestDefaultChainArchiveOrgSetting`.
+
 ### Added — trash of a land: `land remove`, `land restore`, `land purge`
 
 - **`land remove --name L --ids 3,8 --expect FINGERPRINT`** archives pages
