@@ -14,7 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
-from . import trash
+from . import settings_view, trash
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -68,7 +68,8 @@ def command_input():
                         metavar='object',
                         type=str,
                         help='Object to interact with '
-                             '[db, domain, land, tag, embedding, heuristic, search]')
+                             '[db, domain, land, tag, embedding, heuristic, search, '
+                             'settings]')
     parser.add_argument('verb',
                         metavar='verb',
                         type=str,
@@ -546,6 +547,9 @@ def dispatch(args):
             'usage': SearchController.usage,
             'check': SearchController.check,
         },
+        'settings': {
+            'show': settings_view.show,
+        },
     }
     controller = controllers.get(args.object)
     if isinstance(controller, dict):
@@ -561,9 +565,10 @@ def dispatch(args):
 
 
 # (object, verb) of the commands that run without the schema level check: the
-# two that bring a database to its level, and `search check`, which reads the
-# settings and never opened the database.
-_NO_LEVEL_CHECK = {('db', 'setup'), ('db', 'migrate'), ('search', 'check')}
+# two that bring a database to its level, and `search check` and `settings
+# show`, which read the settings and never open the database.
+_NO_LEVEL_CHECK = {('db', 'setup'), ('db', 'migrate'), ('search', 'check'),
+                   ('settings', 'show')}
 
 
 def call(func, args):
@@ -593,8 +598,8 @@ def call(func, args):
         providing clear error messages for debugging.
 
         The schema level is checked here, once per command and whatever the
-        entry point. `db setup`, `db migrate` and `search check` are exempt
-        (`_NO_LEVEL_CHECK`).
+        entry point. `db setup`, `db migrate`, `search check` and `settings
+        show` are exempt (`_NO_LEVEL_CHECK`).
     """
     if callable(func):
         # After the validity test above, which needs no database, and before

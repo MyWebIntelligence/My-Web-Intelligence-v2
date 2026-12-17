@@ -568,7 +568,7 @@ class TestRealProcessExitCodes:
         """The help of `object` lists the keys of the dispatch, and no other.
 
         It said `[db, land, request]`: `request` is no object, and five of
-        the seven were missing.
+        the seven were missing. `settings` made them eight (`settings show`).
         """
         proc = subprocess.run([sys.executable, 'mywi.py', '--help'], cwd=REPO_ROOT,
                               capture_output=True, text=True)
@@ -577,7 +577,8 @@ class TestRealProcessExitCodes:
         listed = re.search(r'Object to interact with \[([^\]]*)\]', ' '.join(proc.stdout.split()))
         assert listed, proc.stdout
         assert [name.strip() for name in listed.group(1).split(',')] == [
-            'db', 'domain', 'land', 'tag', 'embedding', 'heuristic', 'search']
+            'db', 'domain', 'land', 'tag', 'embedding', 'heuristic', 'search',
+            'settings']
 
 
 # `mywi.main` run on a substitute `mwi.cli` whose command prints one line and
