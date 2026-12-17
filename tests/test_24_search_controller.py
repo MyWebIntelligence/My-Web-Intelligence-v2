@@ -330,7 +330,7 @@ def test_persist_results_merges_providers_and_rank_across_variants(
     assert log.rank_min == 1
     assert log.title == "Titre"
     assert log.snippet == "Extrait"
-    assert sq.metadata == {'new': 1, 'duplicates': 0}
+    assert sq.metadata == {'new': 1, 'duplicates': 0, 'refused': 0}
 
 
 @pytest.mark.parametrize("second", [

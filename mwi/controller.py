@@ -49,6 +49,15 @@ def _lock_errors_outcome(count: int) -> int:
     return 1
 
 
+def _window_bound(day: Any) -> Any:
+    """A `land urlist` window bound (a date, inclusive) as the midnight
+    datetime stored in `searchquery.date_from` / `date_to`; None stays None."""
+    if day is None:
+        return None
+    import datetime
+    return datetime.datetime.combine(day, datetime.time.min)
+
+
 def _nothing_succeeded(done: int, failed: int) -> bool:
     """Tell whether a command tried units of work and none succeeded.
 
@@ -1572,16 +1581,25 @@ class LandController:
             variable. Date filtering is only supported for Google and DuckDuckGo
             engines. For existing URLs, updates title and published_at if not
             already set. Uses the earlier date when multiple dates are available.
+
+            Each date window (or the single undated query) is traced as one
+            `searchquery` (strategy `urlist`, providers `serpapi:<engine>`,
+            window dates, SerpAPI usage, `completed_at` only when the window
+            ended without error) with a `searchresultlog` and an
+            `expressionquery` row per stored URL, and prints
+            `[urlist] query id=<n>`. An URL already in the land under its
+            normalized form counts as skipped.
         """
+        import datetime
+        import json
+        from .url_normalizer import normalize_url
         core.check_args(args, ('name', 'query'))
 
-        # API key lookup aligned with the search router's SerpAPI adapter
-        # (sprint-multilang, D-4): UPPER first (env, then settings), then the
-        # legacy snake_case settings key and MWI_* env var.
-        api_key = (os.getenv('SERPAPI_API_KEY', '')
-                   or getattr(settings, 'SERPAPI_API_KEY', '')
-                   or getattr(settings, 'serpapi_api_key', '')
-                   or os.getenv('MWI_SERPAPI_API_KEY', ''))
+        # The SerpAPI adapter's own lookup (C4c, X15), so that `search check`
+        # says what this verb finds: UPPER first (env, then settings), then
+        # the legacy snake_case settings key and MWI_* env var.
+        from .search.providers.serpapi import _resolve_api_key
+        api_key = _resolve_api_key(settings)
         if not api_key:
             print('[urlist] SerpAPI key missing — set SERPAPI_API_KEY '
                   '(settings or env) or the legacy settings.serpapi_api_key / '
@@ -1639,13 +1657,25 @@ class LandController:
 
         added = 0
         skipped = 0
+        windows_traced = 0
+        # Provider label of the dated route, in `providers_requested` and in
+        # each `searchresultlog.providers`.
+        route = f'serpapi:{engine}'
 
-        def persist_results(results):
-            """Insert one batch of SERP results; returns (added, skipped) for the batch."""
-            nonlocal added, skipped
+        def persist_window(window_start, window_end, results, outcome):
+            """Insert one window's SERP results, then its trace in one
+            transaction: a `searchquery` (dates of the window, usage of
+            SerpAPI, `completed_at` only when the window ended without
+            error), a `searchresultlog` and an `expressionquery` row (depth
+            0) per stored URL. `outcome` is None for a patched fetch that
+            returned a plain list: its usage is unknown. Returns (added,
+            skipped) for the window."""
+            nonlocal added, skipped, windows_traced
             batch_added = 0
             batch_skipped = 0
-            for item in results:
+            # Stored URL → [best rank, title, expression], in arrival order.
+            pending: Dict[str, list] = {}
+            for arrival, item in enumerate(results, start=1):
                 url = item.get('link')
                 if not url:
                     batch_skipped += 1
@@ -1654,56 +1684,103 @@ class LandController:
                 raw_date = item.get('date') if provider.parses_result_dates else None
                 published_at = core.parse_serp_result_date(raw_date) if raw_date else None
 
-                existing = model.Expression.get_or_none(
-                    (model.Expression.land == land) & (model.Expression.url == url)
-                )
-                title = item.get('title')
-                if existing is not None:
-                    # Update the title if we collected one and the expression is still blank.
-                    # Only the columns set here are written: the row was loaded
-                    # whole, and another writer may have changed the rest.
-                    written = []
-                    if title and not existing.title:
-                        existing.title = title
-                        written.append(model.Expression.title)
-                    if published_at:
-                        earliest = core.prefer_earlier_datetime(existing.published_at, published_at)
-                        if earliest != existing.published_at:
-                            existing.published_at = earliest
-                            written.append(model.Expression.published_at)
-                    if written:
-                        existing.save(only=written)
+                # Existence is read on the stored form, as add_expression
+                # and `land addurl` do (D5): the raw link missed a page
+                # known under its normalized URL and counted it new.
+                known = model.Expression.select().where(
+                    (model.Expression.land == land)
+                    & (model.Expression.url == normalize_url(url))).exists()
+                expression = core.add_expression(land, url)
+                if not expression:
                     batch_skipped += 1
                     continue
-
-                expression = core.add_expression(land, url)
-                if expression:
-                    # Newly created expressions keep the title for downstream exports.
-                    # add_expression may return a stored row, loaded whole, when
-                    # the link is another form of its URL: same scoped write.
-                    written = []
-                    if title and not expression.title:
-                        expression.title = title
-                        written.append(model.Expression.title)
-                    if published_at:
-                        earliest = core.prefer_earlier_datetime(
-                            expression.published_at, published_at)
-                        if earliest != expression.published_at:
-                            expression.published_at = earliest
-                            written.append(model.Expression.published_at)
-                    if written:
-                        expression.save(only=written)
-                    batch_added += 1
-                else:
+                # A known row keeps its title; the earlier date wins. Only
+                # the columns set here are written: the row was loaded
+                # whole, and another writer may have changed the rest.
+                title = item.get('title')
+                written = []
+                if title and not expression.title:
+                    expression.title = title
+                    written.append(model.Expression.title)
+                if published_at:
+                    earliest = core.prefer_earlier_datetime(
+                        expression.published_at, published_at)
+                    if earliest != expression.published_at:
+                        expression.published_at = earliest
+                        written.append(model.Expression.published_at)
+                if written:
+                    expression.save(only=written)
+                if known:
                     batch_skipped += 1
+                else:
+                    batch_added += 1
+
+                # Rank returned by SerpAPI, else the arrival order.
+                position = item.get('position')
+                rank = position if isinstance(position, int) else arrival
+                key = str(expression.url)
+                if key in pending:
+                    pending[key][0] = min(pending[key][0], rank)
+                else:
+                    pending[key] = [rank, title, expression]
+
+            # The trace of the window is written at once; the pages above
+            # were saved one by one, as before, so that a concurrent writer
+            # is never held for the whole window.
+            with model.DB.atomic():
+                now = datetime.datetime.now()
+                # found_at is a column of 018: naive UTC (X14), unlike the
+                # local times of the older columns.
+                found_at = datetime.datetime.now(
+                    datetime.timezone.utc).replace(tzinfo=None)
+                usage_report = None
+                if outcome is not None:
+                    from .search.providers.serpapi import SerpApiProvider
+                    usage_report = json.dumps({'serpapi': {
+                        'name': 'serpapi',
+                        'calls': outcome.calls,
+                        'errors': outcome.errors,
+                        'status': outcome.status,
+                        'monthly_quota': SerpApiProvider.monthly_quota,
+                    }})
+                completed = outcome is None or outcome.completed
+                sq = model.SearchQuery.create(
+                    land=land,
+                    query=args.query,
+                    strategy='urlist',
+                    language=lang,
+                    num_requested=0,
+                    num_collected=len(pending),
+                    created_at=outcome.started_at if outcome else launched_at,
+                    completed_at=now if completed else None,
+                    usage_report=usage_report,
+                    date_from=_window_bound(window_start),
+                    date_to=_window_bound(window_end),
+                    providers_requested=route,
+                )
+                for url, (rank, title, expression) in pending.items():
+                    model.SearchResultLog.create(
+                        search_query=sq,
+                        url=url,
+                        title=title,
+                        providers=route,
+                        rank_min=rank,
+                        expression=expression,
+                    )
+                    model.ExpressionQuery.get_or_create(
+                        expression=expression, searchquery=sq,
+                        defaults={'depth': 0, 'found_at': found_at})
+            windows_traced += 1
+            print(f'[urlist] query id={sq.id}', flush=True)
             added += batch_added
             skipped += batch_skipped
             return batch_added, batch_skipped
 
-        def window_callback(window_start, window_end, results):
+        def window_callback(window_start, window_end, results, outcome):
             # Persist each window as soon as it completes: an interruption
             # (Ctrl-C, crash, quota exhausted) only costs the in-flight window.
-            batch_added, batch_skipped = persist_results(results)
+            batch_added, batch_skipped = persist_window(
+                window_start, window_end, results, outcome)
             if want_progress:
                 if window_start and window_end:
                     label = f'{window_start.isoformat()} → {window_end.isoformat()}'
@@ -1726,6 +1803,7 @@ class LandController:
         else:
             print(f'[urlist] {engine} — lang={lang}, {scope} — querying…', flush=True)
 
+        launched_at = datetime.datetime.now()
         try:
             # Centralised helper handles pagination, date windows and error reporting.
             serp_results = core.fetch_serpapi_url_list(
@@ -1738,7 +1816,7 @@ class LandController:
                 dateend=dateend,
                 timestep=timestep,
                 sleep_seconds=sleep_seconds,
-                window_results_hook=window_callback
+                window_report_hook=window_callback
             )
         except core.SerpApiError as error:
             print(f'[urlist] {error}')
@@ -1752,8 +1830,9 @@ class LandController:
 
         # Real runs return [] — every window was persisted by the hook. A
         # patched fetch_serpapi_url_list returning a plain list (legacy
-        # tests, external callers) is persisted here instead.
-        persist_results(serp_results)
+        # tests, external callers) is persisted here instead, as one query.
+        if not windows_traced:
+            persist_window(None, None, serp_results, None)
 
         print(
             f'[urlist] Added {added} new URLs, skipped {skipped} (existing or invalid) for land '
@@ -2876,7 +2955,15 @@ class SearchController:
             active = [n for n in active if n in provider_filter]
         print(f'[search run] strategy={strategy} providers=[{", ".join(active)}] '
               f'language={language} limit={limit}')
+        # Providers asked for, as asked (lower case, first occurrence kept);
+        # every registered provider when --providers is omitted.
+        requested = provider_filter or list(router.provider_names)
+        providers_requested = '+'.join(
+            dict.fromkeys(name.lower() for name in requested))
 
+        # The query starts now, before the providers answer (D7).
+        import datetime
+        launched_at = datetime.datetime.now()
         # Execute the asynchronous search synchronously from the controller.
         results = asyncio.run(router.search(
             query,
@@ -2895,11 +2982,16 @@ class SearchController:
             num_requested=limit,
             results=results,
             usage_report=usage_report,
+            created_at=launched_at,
+            providers_requested=providers_requested,
         )
+        print(f'[search run] query id={sq.id}')
 
         new_urls, dup_urls = sq.metadata['new'], sq.metadata['duplicates']
         print(f'[search run] {len(results)} URLs from providers — '
               f'{new_urls} new in Land, {dup_urls} already present.')
+        print(f'[search run] {sq.metadata["refused"]} refused '
+              '(removed from this land or not crawlable).')
         print('[search run] usage report:')
         for name, snap in usage_report.items():
             print(f'  - {name:<10} calls={snap["calls"]} errors={snap["errors"]} '
@@ -2908,12 +3000,19 @@ class SearchController:
 
     @staticmethod
     def _persist_results(*, land, query, strategy, language,
-                         num_requested, results, usage_report):
-        """Insert SearchQuery + per-result SearchResultLog + Expression rows.
+                         num_requested, results, usage_report,
+                         created_at=None, providers_requested=None):
+        """Insert SearchQuery + per-result SearchResultLog, Expression and
+        ExpressionQuery rows.
+
+        ``created_at`` is the launch of the query (now when omitted);
+        ``providers_requested`` the plus-joined providers asked for. Each
+        stored result is tied to the query by one ``expressionquery`` row
+        (depth 0), the provenance migration 018 reads.
 
         Returns the SearchQuery instance with an ad-hoc ``metadata`` dict
-        (Python attribute, not persisted) tracking the new vs. duplicate
-        URL counts for the console summary.
+        (Python attribute, not persisted) tracking the new, duplicate and
+        refused URL counts for the console summary.
         """
         import datetime
         import json
@@ -2929,10 +3028,13 @@ class SearchController:
                 num_requested=num_requested,
                 num_collected=0,
                 usage_report=json.dumps(usage_report),
+                created_at=created_at or datetime.datetime.now(),
+                providers_requested=providers_requested,
             )
 
             new_urls = 0
             duplicates = 0
+            refused = 0
             # A08: the router deduped on canonicalize_url, which keeps the
             # query string; add_expression then applies normalize_url, which
             # strips trackers, sorts parameters and unwraps Wayback. Two
@@ -2955,7 +3057,9 @@ class SearchController:
 
                 expression = core.add_expression(land, r.url)
                 if not isinstance(expression, model.Expression):
-                    # URL not crawlable (PDF, image, scheme filter, …).
+                    # URL not crawlable (PDF, image, scheme filter, …) or
+                    # removed from this land.
+                    refused += 1
                     continue
 
                 key = str(expression.url)
@@ -2971,6 +3075,9 @@ class SearchController:
                     new_urls += 1
                 pending[key] = (r, expression)
 
+            # found_at is a column of 018: naive UTC (X14).
+            found_at = datetime.datetime.now(
+                datetime.timezone.utc).replace(tzinfo=None)
             for url, (r, expression) in pending.items():
                 model.SearchResultLog.create(
                     search_query=sq,
@@ -2981,12 +3088,16 @@ class SearchController:
                     rank_min=r.rank,
                     expression=expression,
                 )
+                model.ExpressionQuery.get_or_create(
+                    expression=expression, searchquery=sq,
+                    defaults={'depth': 0, 'found_at': found_at})
 
             sq.num_collected = len(pending)
             sq.completed_at = datetime.datetime.now()
             sq.save()
 
-        sq.metadata = {'new': new_urls, 'duplicates': duplicates}
+        sq.metadata = {'new': new_urls, 'duplicates': duplicates,
+                       'refused': refused}
         return sq
 
     # ------------------------------------------------------------------

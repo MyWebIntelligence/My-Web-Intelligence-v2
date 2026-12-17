@@ -46,7 +46,8 @@ from mwi.fetcher import _ArchiveOrgBreaker, fetch_html, FetchResult  # noqa: E40
 # SerpAPI routing lives in mwi.serpapi_router; re-exported here for backwards-compat
 # (controller and tests still reach core.SerpApiError / core.fetch_serpapi_url_list).
 # Note: the new multi-API search router lives under mwi/search/ (a separate package).
-from mwi.serpapi_router import SearchError, SearchRequest, run_search as _run_search  # noqa: E402
+from mwi.serpapi_router import (  # noqa: E402
+    SearchError, SearchRequest, WindowOutcome, run_search as _run_search)
 
 # Legacy alias preserved so `except core.SerpApiError` keeps working.
 SerpApiError = SearchError
@@ -531,7 +532,9 @@ def fetch_serpapi_url_list(
     timestep: str = 'week',
     sleep_seconds: float = 1.0,
     progress_hook: Optional[Callable[[Optional[date], Optional[date], int], None]] = None,
-    window_results_hook: Optional[Callable[[Optional[date], Optional[date], list], None]] = None
+    window_results_hook: Optional[Callable[[Optional[date], Optional[date], list], None]] = None,
+    window_report_hook: Optional[
+        Callable[[Optional[date], Optional[date], list, WindowOutcome], None]] = None
 ) -> List[Dict[str, Optional[Union[str, int]]]]:
     """Backwards-compatible wrapper around `mwi.serpapi_router.run_search`.
 
@@ -555,6 +558,7 @@ def fetch_serpapi_url_list(
         sleep_seconds=sleep_seconds,
         progress_hook=progress_hook,
         window_results_hook=window_results_hook,
+        window_report_hook=window_report_hook,
     ))
 
 

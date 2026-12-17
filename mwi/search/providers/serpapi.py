@@ -8,13 +8,18 @@ historical ``land urlist`` command. The fallback chain is:
 3. ``settings.SERPAPI_API_KEY`` (UPPER, new).
 4. ``settings.serpapi_api_key`` (snake-case, historical) — for a soft
    transition period.
+5. ``MWI_SERPAPI_API_KEY`` env var (historical, ``land urlist``).
+
+``land urlist`` calls ``_resolve_api_key`` too: one lookup for both verbs,
+so ``search check`` says what ``land urlist`` will find.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import aiohttp
 
@@ -25,22 +30,29 @@ from mwi.search.providers.base import BaseProvider
 _ENDPOINT = "https://serpapi.com/search.json"
 
 
-def _resolve_api_key() -> Optional[str]:
+def _resolve_api_key(settings_module: Any = None) -> Optional[str]:
+    """The SerpAPI key from the sources above, in order; None without one.
+
+    ``settings_module`` replaces the imported ``settings`` (a caller that
+    holds its own reference to it).
+    """
     key = os.getenv("SERPAPI_API_KEY")
     if key:
         return key
     try:
-        import settings
-        upper = getattr(settings, "SERPAPI_API_KEY", None)
+        source = (settings_module if settings_module is not None
+                  else importlib.import_module("settings"))
+        upper = getattr(source, "SERPAPI_API_KEY", None)
         if upper:
             return str(upper)
         # Soft fallback to the historical snake-case key.
-        legacy = getattr(settings, "serpapi_api_key", None)
+        legacy = getattr(source, "serpapi_api_key", None)
         if legacy:
             return str(legacy)
     except ImportError:
         pass
-    return None
+    # Last resort: the historical variable of `land urlist` (C4c, X15).
+    return os.getenv("MWI_SERPAPI_API_KEY") or None
 
 
 class SerpApiProvider(BaseProvider):

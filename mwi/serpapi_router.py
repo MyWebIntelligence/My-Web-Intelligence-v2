@@ -44,6 +44,33 @@ SearchResult = Dict[str, Optional[Union[str, int]]]
 
 
 @dataclass(frozen=True)
+class WindowOutcome:
+    """How one date window (or the single undated query) went.
+
+    ``calls`` counts the pages SerpAPI served, ``errors`` the failure that
+    ended the window (0 or 1), ``status`` uses the values of the multi-API
+    usage report (``ok``, ``error``, ``quota_exceeded``). ``completed`` is
+    False for a window abandoned or stopped by an error. ``started_at`` is
+    taken before the window's first request.
+    """
+
+    started_at: datetime
+    calls: int = 0
+    errors: int = 0
+    status: str = "ok"
+    completed: bool = True
+
+
+def _error_status(message: str) -> str:
+    """Status of a failed window, by the rule of the multi-API SerpAPI
+    adapter (`mwi/search/providers/serpapi.py`)."""
+    lowered = message.lower()
+    if "monthly" in lowered or "limit" in lowered or "quota" in lowered:
+        return "quota_exceeded"
+    return "error"
+
+
+@dataclass(frozen=True)
 class SearchRequest:
     """Immutable description of a search to run.
 
@@ -71,6 +98,13 @@ class SearchRequest:
     # interruption only costs the in-flight window.
     window_results_hook: Optional[
         Callable[[Optional[date], Optional[date], List["SearchResult"]], None]
+    ] = None
+    # Same delivery with the window's outcome (pages served, failure,
+    # status). Also called, with no result, for a first window whose fatal
+    # error `run_search` raises, so the caller can record the attempt.
+    window_report_hook: Optional[
+        Callable[[Optional[date], Optional[date], List["SearchResult"],
+                  WindowOutcome], None]
     ] = None
 
 
@@ -505,15 +539,17 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
     gl = (request.gl or "").strip() or None
     failed_windows: List[str] = []
 
-    def _flush_window(window_start, window_end, window_results):
+    def _flush_window(window_start, window_end, window_results, outcome):
         # Hand the window's results over as soon as it ends — through the
-        # hook when the caller persists incrementally, otherwise into the
+        # hooks when the caller persists incrementally, otherwise into the
         # in-memory aggregate returned at the end.
         nonlocal total_collected
         total_collected += len(window_results)
         if request.window_results_hook:
             request.window_results_hook(window_start, window_end, window_results)
-        else:
+        if request.window_report_hook:
+            request.window_report_hook(window_start, window_end, window_results, outcome)
+        if not (request.window_results_hook or request.window_report_hook):
             aggregated.extend(window_results)
 
     for window_start, window_end in date_windows:
@@ -521,6 +557,8 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
         window_results: List[SearchResult] = []
         use_date_filter = bool(window_start and window_end)
         fatal = False
+        started_at = datetime.now()
+        pages_served = 0
 
         try:
             while True:
@@ -548,8 +586,10 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
                 if "error" in payload:
                     message = str(payload.get("error", "")).strip()
                     if provider.is_empty_window_error(message):
+                        pages_served += 1
                         break
                     raise SearchError(f"SerpAPI error: {message}")
+                pages_served += 1
 
                 organic = payload.get("organic_results") or []
                 if not organic:
@@ -569,7 +609,11 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
                 start_index = next_index
 
                 _jitter_sleep(request.sleep_seconds)
+            outcome = WindowOutcome(started_at=started_at, calls=pages_served)
         except TransientSearchError as error:
+            outcome = WindowOutcome(
+                started_at=started_at, calls=pages_served, errors=1,
+                status=_error_status(str(error)), completed=False)
             # A window lost to network trouble must not sink the whole
             # collection — quota was already spent on the previous windows.
             # Partial results from the failed window are kept too (SerpAPI
@@ -590,7 +634,13 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
             # stop here — but keep everything already collected, it was
             # billed. Only an immediately-failing run (nothing collected at
             # all) still raises, so a misconfigured command fails fast.
+            outcome = WindowOutcome(
+                started_at=started_at, calls=pages_served, errors=1,
+                status=_error_status(str(error)), completed=False)
             if not total_collected and not window_results:
+                # The attempt is still reported, so the caller can trace it.
+                if request.window_report_hook:
+                    request.window_report_hook(window_start, window_end, [], outcome)
                 raise
             label = (
                 f"{window_start.isoformat()} → {window_end.isoformat()}"
@@ -605,7 +655,7 @@ def run_search(request: SearchRequest) -> List[SearchResult]:
             )
             fatal = True
 
-        _flush_window(window_start, window_end, window_results)
+        _flush_window(window_start, window_end, window_results, outcome)
         if request.progress_hook:
             request.progress_hook(window_start, window_end, len(window_results))
         if fatal:
