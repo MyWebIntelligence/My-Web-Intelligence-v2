@@ -32,6 +32,18 @@ normalization yields the same target URL belongs to one group.
     others are merged into it. Without this, all variants would be
     renamed to the same URL without ever being merged (Expression.url is
     a non-unique index).
+  * **Trash** — a canonical URL held by `removedexpression` (removed from
+    the land, or purged and kept as an exclusion) is taken by no page: its
+    rename, or its promotion with the merges into the winner, is refused
+    and counted in `refused_removed`, in a simulation as in a real run,
+    and read again in the transaction of each rename (C4e, Z7). The trash
+    is compared on its normalized addresses: it keeps the raw address of
+    the page removed.
+
+The mapping reports an operation of a real run after it succeeded, never
+before: a rename or a merge that fails or is refused is not in it (C4e,
+Z6). A winner whose promotion failed keeps its variant address: the merges
+into it are skipped. A simulation reports its plan.
 
 Each pair processed in its own `DB.atomic()`, so the script is safely
 interruptible and re-runnable (converges). At production scale (tens of
@@ -43,7 +55,7 @@ idempotent, kept as defense in depth.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import core, model
 from .url_normalizer import normalize_url
@@ -177,6 +189,28 @@ def _resolve_chains(
             continue
         resolved.append((dup_id, dup_url[dup_id], canon_id, canon_url))
     return resolved
+
+
+def _trash_addresses(land: model.Land, after: int = 0) -> Tuple[Set[str], int]:
+    """The normalized addresses of the trash of `land` (`removedexpression`)
+    whose row id is above `after`, and the largest id read (`after` when
+    there is none).
+
+    The trash keeps the raw address of the page removed, often a variant on
+    a land not normalized yet: compared on its normalized form, it refuses
+    the canonical address of that page as well. Ids only grow
+    (AUTOINCREMENT): a second read with `after` takes the rows put in the
+    trash since the first.
+    """
+    trash = model.RemovedExpression
+    addresses: Set[str] = set()
+    last = after
+    for row_id, url in (trash.select(trash.id, trash.url)
+                        .where((trash.land == land) & (trash.id > after))
+                        .tuples()):
+        addresses.add(normalize_url(url))
+        last = max(last, row_id)
+    return addresses, last
 
 
 def _rename_one(expr: model.Expression, new_url: str, reset_status: bool) -> None:
@@ -439,8 +473,24 @@ def normalize_land(land: model.Land,
     `annotated_kept` covers the whole land on every run. They are not sent
     to `mapping_sink`. A real run counts again at the head of each merge
     transaction (`_merge_one`): a duplicate annotated since the plan is kept
-    and counted too, after its row went to the sink. `tagged_lost` therefore
-    stays at 0.
+    and counted too, and its row is not sent to the sink. `tagged_lost`
+    therefore stays at 0.
+
+    `refused_removed` counts the operations refused because their
+    canonical URL is an address of the trash (`_trash_addresses`, on the
+    normalized form of its addresses): a rename, or a promotion and the
+    merges of its group into the winner.
+    They leave the plan before `limit` applies and are not sent to
+    `mapping_sink`. A real run reads the trash again in the transaction of
+    each rename: a rename refused then is counted too, and the merges into
+    that row are left as they are.
+
+    `mapping_sink` receives, in a real run, the operations that succeeded,
+    after their transaction; in a simulation, the plan.
+
+    `skipped` counts the renames and merges that failed or found their row
+    gone, and the merges into a winner whose promotion failed: that row
+    keeps its variant address, so nothing is merged into it.
 
     `lock_errors` counts the writes that failed on a lock held by another
     writer (`model.is_lock_error`). A rename or a merge it stopped is in
@@ -458,6 +508,15 @@ def normalize_land(land: model.Land,
     protected = {row[0] for row in to_merge if model.is_protected(row[0])}
     annotated = [row for row in to_merge if row[0] in protected]
     to_merge = [row for row in to_merge if row[0] not in protected]
+    # A canonical URL of the trash is taken by no page (Z7): its rename,
+    # or its promotion and the merges into the winner, leave the plan here,
+    # in both modes and before `limit`.
+    in_trash, trash_read = _trash_addresses(land)
+    trashed = {row[0] for row in to_rename if row[2] in in_trash}
+    refused = ([(row[1], row[2]) for row in to_rename if row[0] in trashed]
+               + [(row[1], row[3]) for row in to_merge if row[2] in trashed])
+    to_rename = [row for row in to_rename if row[0] not in trashed]
+    to_merge = [row for row in to_merge if row[2] not in trashed]
     kept_note = (f', {len(annotated)} annotated duplicates kept'
                  if annotated else '')
     print(f'  {len(to_rename)} URLs to rename, {len(to_merge)} duplicates to merge'
@@ -493,6 +552,7 @@ def normalize_land(land: model.Land,
         'skipped': 0,
         'lock_errors': 0,
         'annotated_kept': 0,
+        'refused_removed': len(refused),
     }
 
     def _emit(old_id, new_id, old_url, canonical_url):
@@ -513,11 +573,21 @@ def normalize_land(land: model.Land,
             print(f'  KEEP {dup_url}\n      annotated duplicate of '
                   f'{canonical_url}', flush=True)
 
+    if verbose:
+        for old_url, canonical_url in refused:
+            print(f'  REFUSE {old_url}\n      -> {canonical_url} (address in '
+                  f'the trash)', flush=True)
+
+    # Rows whose rename the trash refused during the run, or whose rename
+    # failed: they keep their variant address, and no merge goes into them.
+    refused_rows: Set[int] = set()
+    failed_rows: Set[int] = set()
     for expr_id, old_url, new_url, promoted in to_rename:
         label = 'PROMOTE' if promoted else 'RENAME'
-        # old_id == new_id marks a renaming: the row survives, its URL moved.
-        _emit(expr_id, expr_id, old_url, new_url)
         if dry_run:
+            # old_id == new_id marks a renaming: the row survives, its URL
+            # moved. A simulation reports its plan.
+            _emit(expr_id, expr_id, old_url, new_url)
             totals['renamed'] += 1
             totals['promoted'] += 1 if promoted else 0
             if verbose:
@@ -529,7 +599,14 @@ def normalize_land(land: model.Land,
             continue
         try:
             with model.DB.atomic():
-                _rename_one(expr, new_url, reset_status)
+                removed = new_url in _trash_addresses(land, trash_read)[0]
+                if not removed:
+                    _rename_one(expr, new_url, reset_status)
+            if removed:
+                totals['refused_removed'] += 1
+                refused_rows.add(expr_id)
+                continue
+            _emit(expr_id, expr_id, old_url, new_url)
             totals['renamed'] += 1
             totals['promoted'] += 1 if promoted else 0
             if verbose:
@@ -538,19 +615,29 @@ def normalize_land(land: model.Land,
             print(f'  ! rename failed for id={expr_id}: {exc}', flush=True)
             totals['skipped'] += 1
             _count_lock(exc)
+            # A promoted winner keeps its variant address: no merge into it.
+            failed_rows.add(expr_id)
 
     # Neither reported to the sink nor merged, whatever `limit` is.
     for _dup_id, dup_url, _canon_id, canon_url in annotated:
         _keep(dup_url, canon_url)
 
     for dup_id, dup_url, canon_id, canon_url in to_merge:
-        _emit(dup_id, canon_id, dup_url, canon_url)
         if dry_run:
+            _emit(dup_id, canon_id, dup_url, canon_url)
             totals['merged'] += 1
             for k, count in doomed[dup_id].items():
                 totals[k] += count
             if verbose:
                 print(f'  MERGE {dup_url}\n      -> {canon_url}', flush=True)
+            continue
+        if canon_id in refused_rows:
+            totals['refused_removed'] += 1
+            continue
+        if canon_id in failed_rows:
+            print(f'  ! merge skipped for id={dup_id}: the rename of '
+                  f'id={canon_id} failed', flush=True)
+            totals['skipped'] += 1
             continue
         # Re-fetch by id: sees the state accumulated by previous merges
         # into the same canonical, and skips rows that disappeared.
@@ -567,6 +654,7 @@ def normalize_land(land: model.Land,
                 # Annotated since the plan was made: kept like the others.
                 _keep(dup_url, canon_url)
                 continue
+            _emit(dup_id, canon_id, dup_url, canon_url)
             totals['merged'] += 1
             for k in ('remapped_in', 'dropped_in', 'remapped_out',
                       'dropped_out', 'media_lost', 'paragraphs_lost',

@@ -218,7 +218,7 @@ def command_input():
                         nargs='?')
     parser.add_argument('--merge',
                         type=str,
-                        help='Merge strategy for readable: smart_merge, mercury_priority, '
+                        help='Merge strategy for readable, one of smart_merge, mercury_priority, '
                              'preserve_existing',
                         default='smart_merge',
                         nargs='?')
@@ -364,8 +364,10 @@ def command_input():
     # Trash (land remove|restore|purge)
     parser.add_argument('--ids',
                         type=str,
-                        help='Comma-separated numbers: pages for land remove, '
-                             'trash entries for land restore and land purge.',
+                        help='Comma-separated numbers: pages for land remove '
+                             'and land consolidate (1 to 500, not with '
+                             '--minrel), trash entries for land restore and '
+                             'land purge.',
                         default=None)
     parser.add_argument('--expect',
                         type=str,

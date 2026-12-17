@@ -21,7 +21,8 @@ import aiohttp
 from peewee import IntegrityError
 
 from . import model
-from .core import get_land_dictionary, prefer_earlier_datetime
+from .core import (_keeps_its_text, _protected_text, get_land_dictionary,
+                   prefer_earlier_datetime)
 
 # Wall-clock bound for a single Mercury Parser call, in seconds. Mercury 2.2.1
 # already bounds header fetching (10 s per page, 26 pages max); what is left
@@ -128,7 +129,8 @@ class MercuryReadablePipeline:
                  llm_enabled: bool = False,
                  issue_mode: Optional[bool] = None,
                  timeout: Optional[float] = None,
-                 lock_sink: Optional[Callable[[BaseException], None]] = None):
+                 lock_sink: Optional[Callable[[BaseException], None]] = None,
+                 failure_sink: Optional[Callable[[str], None]] = None):
         """Initialize the Mercury Parser readable pipeline.
 
         Args:
@@ -146,6 +148,9 @@ class MercuryReadablePipeline:
             lock_sink: Optional callable handed every page error that is a
                 lock failure (``model.is_lock_error``), as ``core.crawl_land``
                 does. The page stays counted in ``errors``.
+            failure_sink: Optional callable handed the URL of every page
+                marked read without a text obtained (C4e, Z5). Such a page
+                is counted in ``processed``, not in ``errors``.
 
         Notes:
             Statistics are tracked in self.stats dictionary including processed count,
@@ -164,6 +169,7 @@ class MercuryReadablePipeline:
         self.llm_enabled = llm_enabled
         self.issue_mode = issue_mode
         self.lock_sink = lock_sink
+        self.failure_sink = failure_sink
         self.stats = {
             'processed': 0,
             'updated': 0,
@@ -249,13 +255,15 @@ class MercuryReadablePipeline:
             column this WHERE clause filters on, so a LIMIT/OFFSET walk would
             skip rows exactly like A02 did on the crawl.
         """
-        # A protected page (coded, corrected, to review, assigned) keeps
-        # its text: no merge policy may write over it.
+        # A protected page (coded, corrected, to review, assigned) that
+        # holds a text keeps it: no merge policy may write over it. One
+        # marked or assigned before any text has none to keep: it is
+        # extracted, its marks untouched, the rule of the crawl (C4e, Z8).
         query = model.Expression.select(model.Expression.id).where(
             (model.Expression.land == land) &
             (model.Expression.fetched_at.is_null(False)) &
             (model.Expression.readable_at.is_null(True)) &
-            ~model.protected()
+            ~_protected_text()
         )
 
         # Filtre par profondeur si spécifié
@@ -374,6 +382,8 @@ class MercuryReadablePipeline:
                 # extraction and may have been written by another since.
                 expression.save(only=[model.Expression.readable_at])
                 print(f"🕒 Marked readable attempt (failure) for {expression.url}")
+                if self.failure_sink is not None:
+                    self.failure_sink(str(expression.url))
                 return None
 
             # Préparation de la mise à jour
@@ -394,6 +404,12 @@ class MercuryReadablePipeline:
                 print(f"⏩ Skipped URL (no changes): {expression.url}")
             else:
                 self.stats['updated'] += 1
+            if (written and not expression.readable
+                    and self.failure_sink is not None):
+                # Marked read and still without a text: an extraction that
+                # answered nothing is a failure too (Z5), as `text-status`
+                # of the API counts it.
+                self.failure_sink(str(expression.url))
 
             return update
 
@@ -418,6 +434,9 @@ class MercuryReadablePipeline:
             - Attempts extraction from Wayback snapshot if available
             - Adds metadata to result indicating Wayback source and snapshot details
             - Updates wayback_used counter in statistics when fallback is successful
+            - No Wayback lookup when ``settings.crawl_fallback_archive_org``
+              is False (C4e, Z15): the setting of the crawl covers the
+              extraction too; the failure of Mercury is returned as it is
         """
         primary_result = await self._run_mercury(url)
 
@@ -427,6 +446,13 @@ class MercuryReadablePipeline:
         error_message = primary_result.error
         self.logger.warning(f"Mercury extraction failed for {url}: {error_message}")
         print(f"⚠️ Mercury failed for {url}: {error_message}")
+
+        # The archive.org setting of the crawl covers this lookup too (C4e,
+        # Z15): turned off, no request leaves for a host other than the
+        # page's own.
+        import settings
+        if not getattr(settings, 'crawl_fallback_archive_org', True):
+            return primary_result
 
         snapshot = await self._fetch_wayback_first_snapshot(url)
         if not snapshot:
@@ -536,6 +562,9 @@ class MercuryReadablePipeline:
             - A run exceeding self.timeout is killed, reaped and NOT retried
               (a page that hangs will hang again; Wayback is the useful retry)
             - Parses JSON output and populates all MercuryResult fields
+            - An error answer (exit 0, ``{"error": true, "message": ...}``,
+              what Mercury prints for a 404) is returned as an error with
+              its message, not retried
             - Sets extraction_timestamp to track when extraction occurred
             - Returns result with error field populated if all attempts fail
             - Handles JSON decode errors and subprocess execution failures
@@ -580,6 +609,14 @@ class MercuryReadablePipeline:
 
                 data = json.loads(stdout.decode())
                 result.raw_response = data
+
+                # mercury-parser answers a page it cannot read (a 404, a
+                # refused status) with exit code 0 and {"error": true,
+                # "message": ...}: a failure, not a page without a text.
+                # Not retried: the same page gives the same answer (C4e, Z5).
+                if isinstance(data, dict) and data.get('error'):
+                    result.error = str(data.get('message') or 'Mercury error')
+                    break
 
                 result.title = data.get('title')
                 result.content = data.get('content')
@@ -1077,9 +1114,11 @@ class MercuryReadablePipeline:
                          verdict_columns: Optional[List[Any]] = None) -> bool:
         """Apply the prepared updates. Called inside a transaction (A03bis).
 
-        Returns False, and writes nothing, when the page became protected
-        (`model.protected`) after the run selected it: a run selects its
-        pages at the start and may last hours. True otherwise.
+        Returns False, and writes nothing, when the page is protected and
+        holds a text (`core._keeps_its_text`, read here, in the transaction):
+        a run selects its pages at the start and may last hours, and a page
+        coded or corrected meanwhile keeps its text. A page protected with
+        no text is written, its marks untouched (C4e, Z8). True otherwise.
 
         The expression is saved on the columns `_apply_updates` assigned and
         no other: the fields of the update, `readable_at`, `relevance` with
@@ -1088,7 +1127,7 @@ class MercuryReadablePipeline:
         loaded before the extraction and may have been written by another
         since.
         """
-        if model.is_protected(expression.id):
+        if _keeps_its_text(expression.id):
             return False
         # Sauvegarde de l'expression
         written = list(update.field_updates) + ['readable_at']
@@ -1363,7 +1402,8 @@ async def run_readable_pipeline(land: model.Land,
                                 merge_strategy: str = 'smart_merge',
                                 llm_enabled: bool = False,
                                 issue_mode: Optional[bool] = None,
-                                lock_sink: Optional[Callable[[BaseException], None]] = None
+                                lock_sink: Optional[Callable[[BaseException], None]] = None,
+                                failure_sink: Optional[Callable[[str], None]] = None
                                 ) -> Tuple[int, int]:
     """Point d'entrée pour le contrôleur.
 
@@ -1390,23 +1430,29 @@ async def run_readable_pipeline(land: model.Land,
         - Creates and configures a MercuryReadablePipeline instance
         - Prints progress messages to console during execution
         - Maps merge strategy strings to MergeStrategy enum values
-        - Defaults to SMART_MERGE if an invalid strategy is provided
+        - Raises ValueError for any other name, before any work (C4e, Z4):
+          it used to fall back on SMART_MERGE in silence
+        - ``failure_sink`` is handed the URL of every page marked read
+          without a text obtained (C4e, Z5); the returned counts do not
+          change
         - Returns statistics about expressions processed, updated, and errors
         - When at least one page was updated, ends on a line that names
           ``land consolidate --name=<land>``: the links of an updated page
           come from its readable text alone until the next consolidation
     """
-    strategy_map = {
-        'mercury_priority': MergeStrategy.MERCURY_PRIORITY,
-        'preserve_existing': MergeStrategy.PRESERVE_EXISTING,
-        'smart_merge': MergeStrategy.SMART_MERGE
-    }
+    try:
+        strategy = MergeStrategy(merge_strategy)
+    except ValueError:
+        raise ValueError(
+            'Unknown merge strategy %r: one of %s' % (
+                merge_strategy, ', '.join(s.value for s in MergeStrategy)))
 
     pipeline = MercuryReadablePipeline(
-        merge_strategy=strategy_map.get(merge_strategy, MergeStrategy.SMART_MERGE),
+        merge_strategy=strategy,
         llm_enabled=llm_enabled,
         issue_mode=issue_mode,
-        lock_sink=lock_sink
+        lock_sink=lock_sink,
+        failure_sink=failure_sink
     )
 
     print(f"🚀 Starting readable pipeline for land: {land.name}")

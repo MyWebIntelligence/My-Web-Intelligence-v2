@@ -1631,15 +1631,17 @@ def _utc_now() -> datetime:
 def _protected_text():
     """The pages the crawl leaves out: protected (`model.protected`) and
     holding a text. A page coded, marked or assigned before its first fetch
-    has no text to keep: it is fetched, its marks untouched (C4d, Y8). The
-    predicate stays local to the crawl: the trash and the annotations keep
+    has no text to keep: it is fetched, its marks untouched (C4d, Y8).
+    `land readable` applies the same rule to its selection and its write
+    guard (C4e, Z8). The trash, the annotations and `land normalize` keep
     `model.protected` as it is."""
     return model.protected() & model.Expression.readable.is_null(False)
 
 
 def _keeps_its_text(expression_id: int) -> bool:
     """Tell whether the page `expression_id` is left as it is by the crawl
-    (`_protected_text`), read in the database at the time of the call."""
+    and by `land readable` (`_protected_text`), read in the database at the
+    time of the call."""
     return model.Expression.select(model.Expression.id).where(
         (model.Expression.id == expression_id) & _protected_text()).exists()
 
@@ -2384,6 +2386,7 @@ async def consolidate_land(
     issue_mode: Optional[bool] = None,
     lock_sink: _LockSink = None,
     only: Optional[ModelSelect] = None,
+    ids: Optional[List[int]] = None,
 ) -> tuple:
     """Consolidate a land by reprocessing expressions and rebuilding relationships.
 
@@ -2403,6 +2406,10 @@ async def consolidate_land(
             the links of the pages it reached that hold none; the land and
             batch lines are not printed then (the progress marker of the
             crawl job stays its own).
+        ids: Optional list of expression ids (`land consolidate --ids`,
+            C4e, Z3): the selection is limited to them, under the same
+            filters, with the same treatment and the same lines. The caller
+            checks that they belong to the land.
 
     Returns:
         tuple: A tuple of (total_processed, total_errors) counts.
@@ -2473,6 +2480,8 @@ async def consolidate_land(
         query = query.where(model.Expression.relevance >= min_relevance)
     if only is not None:
         query = query.where(model.Expression.id.in_(only))
+    if ids is not None:
+        query = query.where(model.Expression.id.in_(ids))
 
     total_processed = 0
     total_errors = 0

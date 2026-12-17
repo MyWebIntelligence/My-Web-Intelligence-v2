@@ -391,7 +391,7 @@ class TestAnnotatedDuplicates:
             model.Expression.id == plain.id) is None
 
     def test_an_excerpt_written_after_the_plan_stops_the_merge(
-            self, fresh_db, dedup_rules):
+            self, fresh_db, dedup_rules, monkeypatch):
         """Another writer stores an excerpt on the duplicate between the
         plan and the merge. The merge counts again before it writes
         anything: the row, its link and the new excerpt stay."""
@@ -404,8 +404,12 @@ class TestAnnotatedDuplicates:
         tag = model.Tag.create(land=land, name='t', sorting=0,
                                color='#000000')
 
-        def annotate_from_elsewhere(row):
-            """The sink is the one call between the plan and the merge."""
+        real_merge = normalize_pipeline._merge_one
+
+        def annotate_from_elsewhere(*args, **kwargs):
+            """Between the plan and the first read of the merge transaction
+            (the mapping, written after the merge since C4e Z6, no longer
+            stands between them)."""
             other = sqlite3.connect(model.DB.database)
             try:
                 other.execute(
@@ -415,9 +419,11 @@ class TestAnnotatedDuplicates:
                 other.commit()
             finally:
                 other.close()
+            return real_merge(*args, **kwargs)
 
-        totals = normalize_pipeline.normalize_land(
-            land, mapping_sink=annotate_from_elsewhere)
+        monkeypatch.setattr(normalize_pipeline, "_merge_one",
+                            annotate_from_elsewhere)
+        totals = normalize_pipeline.normalize_land(land)
 
         assert [excerpt.expression_id
                 for excerpt in model.TaggedContent.select()] == [duplicate.id]

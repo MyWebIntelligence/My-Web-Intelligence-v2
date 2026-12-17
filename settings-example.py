@@ -76,7 +76,9 @@ crawl_fallback_playwright_timeout_sec = 30
 # crawl_fallback_archive_org: last resort of the cascade, the Wayback
 # Machine (archive.org) asked for a snapshot of a page that did not answer
 # 200 HTML. ON by default. Turn it off when a crawl must ask nothing of a
-# host other than the page's own (closed network, local test bench).
+# host other than the page's own (closed network, local test bench). It
+# covers the extraction too: `land readable` then makes no Wayback lookup
+# after a Mercury failure.
 crawl_fallback_archive_org = True
 
 # crawl_retry_status_codes: status strings that trigger retry-only

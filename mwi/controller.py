@@ -16,6 +16,11 @@ from . import core
 from . import model
 
 
+# Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
+# targeted recomputation of the pages whose relevance is stale.
+MAX_CONSOLIDATE_IDS = 500
+
+
 def _get_event_loop():
     """Return the current event loop, creating one if none is set.
 
@@ -984,13 +989,17 @@ class LandController:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional arguments include
                 'limit' (max expressions to process), 'depth' (max expression
-                depth), and 'minrel' (minimum relevance score).
+                depth), 'minrel' (minimum relevance score) and 'ids' (the
+                pages to consolidate, 1 to `MAX_CONSOLIDATE_IDS` numbers
+                separated by commas, read as `trash.parse_ids` reads them;
+                refused with 'minrel', which filters on a relevance that may
+                be stale, and when a number is not a page of the land).
 
         Returns:
             int: 1 if consolidation completed successfully, 0 if land not
-            found, if every expression attempted was an error, or if an
-            expression was skipped because the database was locked by
-            another writer.
+            found, if 'ids' is refused (before any write), if every
+            expression attempted was an error, or if an expression was
+            skipped because the database was locked by another writer.
 
         Notes:
             This is an async operation that uses the event loop. On Windows,
@@ -1000,6 +1009,19 @@ class LandController:
             them when there are any.
         """
         core.check_args(args, 'name')
+        # C4e (Z3): the pages named, refused before any write.
+        ids = None
+        if getattr(args, 'ids', None) is not None:
+            from .trash import parse_ids
+            if getattr(args, 'minrel', None) is not None:
+                print('--ids cannot be combined with --minrel: the relevance '
+                      'it filters on may be stale')
+                return 0
+            ids = parse_ids(args.ids)
+            if not 0 < len(ids) <= MAX_CONSOLIDATE_IDS:
+                print('--ids: give 1 to %d page numbers, separated by commas'
+                      % MAX_CONSOLIDATE_IDS)
+                return 0
         fetch_limit = core.get_arg_option('limit', args, set_type=int, default=0)
         depth = core.get_arg_option('depth', args, set_type=int, default=None)
         min_relevance = core.get_arg_option('minrel', args, set_type=int, default=0)
@@ -1022,6 +1044,16 @@ class LandController:
         if land is None:
             print('Land "%s" not found' % args.name)
         else:
+            if ids is not None:
+                found = {row[0] for row in model.Expression.select(
+                    model.Expression.id).where(
+                        (model.Expression.land == land)
+                        & model.Expression.id.in_(ids)).tuples()}
+                absent = sorted(set(ids) - found)
+                if absent:
+                    print('Page(s) %s not found in land "%s"'
+                          % (', '.join(map(str, absent)), args.name))
+                    return 0
             if sys.platform == 'win32':
                 asyncio.set_event_loop(asyncio.ProactorEventLoop())
             loop = _get_event_loop()
@@ -1029,7 +1061,7 @@ class LandController:
             results = loop.run_until_complete(
                 core.consolidate_land(land, fetch_limit, depth, min_relevance,
                                       llm_revalidate=llm_revalidate, issue_mode=issue_mode,
-                                      lock_sink=lock_errors.append)
+                                      lock_sink=lock_errors.append, ids=ids)
             )
             consolidated, errors = results
             print(
@@ -1048,7 +1080,14 @@ class LandController:
         pipeline. Renames URLs in place where possible; merges duplicates
         (with link remapping) where the canonical form already exists. A
         duplicate that carries tagged excerpts is left unmerged and counted
-        on its own line; it does not change the return value.
+        on its own line; it does not change the return value. Neither does a
+        rename towards an address of the trash, refused and counted on the
+        line `[normalize] <n> rename(s) refused (address in the trash)`
+        (C4e, Z7). The mapping holds the operations done: its header is
+        written before the first, and each row is written and flushed as
+        soon as its operation succeeded, so a run stopped by an error or a
+        signal keeps the rows of what it did; a simulation maps its plan
+        (Z6).
 
         Args:
             args: Namespace with `name` (required), optional `dry_run`,
@@ -1083,40 +1122,62 @@ class LandController:
 
         mapping_out = core.get_arg_option('mapping_out', args,
                                           set_type=str, default=None)
-        mapping_rows: List[Any] = []
+        mapping: Any = None
         if mapping_out:
-            # Fail on a mistyped path in a second, not after forty minutes of
-            # merges. The merges are not reversible.
+            # Opened, and its header written, before the first operation:
+            # fails on a mistyped path in a second, not after forty minutes
+            # of merges. The merges are not reversible.
             try:
-                with open(mapping_out, 'w', encoding='utf-8'):
-                    pass
+                mapping = open(mapping_out, 'w', encoding='utf-8',
+                               newline='')
+                writer = csv.writer(mapping, quoting=csv.QUOTE_ALL,
+                                    lineterminator='\n')
+                writer.writerow(('old_id', 'new_id', 'old_url',
+                                 'canonical_url'))
+                mapping.flush()
             except OSError as exc:
+                if mapping is not None:
+                    mapping.close()
                 print(f'Cannot write mapping to {mapping_out}: {exc}')
                 return 0
+        mapped: Dict[str, Any] = {'rows': 0, 'error': None}
 
-        totals = normalize_pipeline.normalize_land(
-            land, dry_run=dry_run, limit=limit,
-            reset_status=reset_status, verbose=verbose,
-            mapping_sink=mapping_rows.append if mapping_out else None)
+        def write_row(row):
+            """Write one operation as soon as it is done, and flush it (Z6):
+            a run stopped on an error or a signal keeps the rows of the
+            merges it made. A write error stops the file, not the run."""
+            if mapped['error'] is not None:
+                return
+            try:
+                writer.writerow(row)
+                mapping.flush()
+                mapped['rows'] += 1
+            except OSError as exc:
+                mapped['error'] = exc
+
+        try:
+            totals = normalize_pipeline.normalize_land(
+                land, dry_run=dry_run, limit=limit,
+                reset_status=reset_status, verbose=verbose,
+                mapping_sink=write_row if mapping is not None else None)
+        finally:
+            if mapping is not None:
+                try:
+                    mapping.close()
+                except OSError as exc:
+                    mapped['error'] = mapped['error'] or exc
 
         if mapping_out:
-            try:
-                with open(mapping_out, 'w', encoding='utf-8',
-                          newline='') as handle:
-                    writer = csv.writer(handle, quoting=csv.QUOTE_ALL,
-                                        lineterminator='\n')
-                    writer.writerow(('old_id', 'new_id', 'old_url',
-                                     'canonical_url'))
-                    writer.writerows(mapping_rows)
+            if mapped['error'] is None:
                 print(f'Mapping written: {mapping_out} '
-                      f'({len(mapping_rows)} rows)')
+                      f'({mapped["rows"]} rows)')
                 if dry_run:
                     print('DRY-RUN: mapping describes the plan, '
                           'not applied state.')
-            except OSError as exc:
+            else:
                 # The database work is done; reporting a failure here would
                 # invite a rerun of a non-idempotent-looking operation.
-                print(f'Mapping could not be written: {exc}')
+                print(f'Mapping could not be written: {mapped["error"]}')
 
         verb = 'Would' if dry_run else 'Done.'
         print(f'\n{verb} renamed: {totals["renamed"]}, merged: {totals["merged"]}')
@@ -1147,6 +1208,10 @@ class LandController:
                   f'{totals["annotated_kept"]}')
         if totals['skipped']:
             print(f'  Skipped (errors / disappeared): {totals["skipped"]}')
+        if totals.get('refused_removed'):
+            # C4e (Z7): a canonical address of the trash is taken by no page.
+            print(f'[normalize] {totals["refused_removed"]} rename(s) refused '
+                  f'(address in the trash)')
         if dry_run:
             print('Run again without --dry-run to apply.')
         outcome = _lock_errors_outcome(totals['lock_errors'])
@@ -2123,23 +2188,32 @@ class LandController:
 
         Returns:
             int: 1 if processing completed successfully, nothing left to
-            process included; 0 if land not found, if every expression
+            process included; 0 if land not found, if the merge strategy is
+            not one of the three (before any work), if every expression
             attempted was an error, or if a write was lost to a lock held by
             another writer.
 
         Notes:
             Merge strategies: 'smart_merge' (default, intelligent fusion),
             'mercury_priority' (Mercury always overwrites), 'preserve_existing'
-            (only fill empty fields). LLM validation uses OpenRouter when enabled.
+            (only fill empty fields); any other name is refused (C4e, Z4).
+            LLM validation uses OpenRouter when enabled.
             On Windows, configures ProactorEventLoop for async operations.
-            Delegates to readable_pipeline.run_readable_pipeline.
+            Delegates to readable_pipeline.run_readable_pipeline. After the
+            summary, `[readable] <n> extraction failure(s)` counts the pages
+            marked read without a text obtained, when there are any (Z5).
         """
         core.check_args(args, 'name')
+        from .readable_pipeline import MergeStrategy
 
         # Récupération des paramètres
         fetch_limit = core.get_arg_option('limit', args, set_type=int, default=0)
         depth_limit = core.get_arg_option('depth', args, set_type=int, default=None)
         merge_strategy = core.get_arg_option('merge', args, set_type=str, default='smart_merge')
+        strategies = [strategy.value for strategy in MergeStrategy]
+        if merge_strategy not in strategies:
+            print('--merge must be one of %s' % ', '.join(strategies))
+            return 0
         llm_option = core.get_arg_option('llm', args, set_type=str, default='false')
         llm_enabled = str(llm_option).strip().lower() in ('true', '1', 'yes', 'on')
 
@@ -2168,13 +2242,18 @@ class LandController:
 
         loop = _get_event_loop()
         lock_errors: List[Any] = []
+        failures: List[str] = []
         results = loop.run_until_complete(
             run_readable_pipeline(land, fetch_limit, depth_limit, merge_strategy,
                                   llm_enabled, issue_mode=issue_mode,
-                                  lock_sink=lock_errors.append)
+                                  lock_sink=lock_errors.append,
+                                  failure_sink=failures.append)
         )
 
         print("%d expressions processed (%d errors)" % results)
+        if failures:
+            # Counted in `processed`, marked read: they never come back (D4).
+            print('[readable] %d extraction failure(s)' % len(failures))
         outcome = _lock_errors_outcome(len(lock_errors))
         return 0 if _nothing_succeeded(*results) else outcome
 
