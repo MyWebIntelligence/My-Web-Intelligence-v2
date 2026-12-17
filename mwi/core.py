@@ -458,11 +458,14 @@ def split_arg(arg: str) -> list:
         list: A list of non-empty strings with leading/trailing whitespace removed.
 
     Notes:
-        - Empty strings after splitting are filtered out.
-        - Each element is stripped of leading and trailing whitespace.
+        - Each element is stripped of leading and trailing whitespace
+          first, then the empty ones are filtered out: `"climat, "` gives
+          `["climat"]`, `"a, ,b"` gives `["a", "b"]`. A blank piece kept
+          as a term had an empty lemma that matched every word boundary.
+        - Inner whitespace is kept: a term of several words stays whole.
     """
-    args = arg.split(",")
-    return [a.strip() for a in args if a]
+    pieces = (a.strip() for a in arg.split(","))
+    return [a for a in pieces if a]
 
 
 def get_dryrun(args: Namespace) -> bool:
@@ -3359,6 +3362,10 @@ def get_land_dictionary(land: model.Land):
         .where(model.LandDictionary.land == land)
 
 
+# Expressions read at once by `land_relevance`, one page of ids at a time.
+RELEVANCE_PAGE = 500
+
+
 def land_relevance(land: model.Land):
     """Calculate and update relevance scores for all expressions in a land.
 
@@ -3381,6 +3388,10 @@ def land_relevance(land: model.Land):
         - A scoring error is printed and counted; that row keeps its stored
           score and the loop goes on. The closing line counts both:
           `Relevance: <n> expressions updated, <e> kept on a scoring error`.
+        - Reads by pages of increasing ids (RELEVANCE_PAGE rows), no cursor
+          left open while it writes. The announced count is read before the
+          loop: a row given a text meanwhile is scored if its id is above
+          the page being written, not otherwise.
     """
     written = [model.Expression.relevance]
     words = get_land_dictionary(land)
@@ -3390,18 +3401,32 @@ def land_relevance(land: model.Land):
     if row_count > 0:
         print(f"Updating relevances for {row_count} expressions, it may take some time.")
         updated = errors = 0
-        for expression in select:
-            try:
-                score = gated_relevance(words, expression)
-            except Exception as e:
-                print(f"Error computing relevance for #{expression.id} "
-                      f"({expression.url}): {e}")
-                errors += 1
-                continue
-            expression.relevance = score
-            expression.save(only=written)
-            model.relevance_computed(expression.id, expression.readable)
-            updated += 1
+        # Pages of ids, each read in full by list() before its first write,
+        # as in consolidate_land: a write made while a SELECT was still being
+        # stepped failed at once with "database is locked" as soon as another
+        # connection had committed meanwhile (T14, MO1b, PL2a). Never OFFSET:
+        # the loop rewrites the rows it selects.
+        last_id = 0
+        while True:
+            page = list(select
+                        .where(model.Expression.id > last_id)
+                        .order_by(model.Expression.id)
+                        .limit(RELEVANCE_PAGE))
+            if not page:
+                break
+            last_id = page[-1].id
+            for expression in page:
+                try:
+                    score = gated_relevance(words, expression)
+                except Exception as e:
+                    print(f"Error computing relevance for #{expression.id} "
+                          f"({expression.url}): {e}")
+                    errors += 1
+                    continue
+                expression.relevance = score
+                expression.save(only=written)
+                model.relevance_computed(expression.id, expression.readable)
+                updated += 1
         print(f"Relevance: {updated} expressions updated, {errors} kept on a scoring error")
 
 

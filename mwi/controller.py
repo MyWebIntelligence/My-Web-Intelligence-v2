@@ -1372,7 +1372,9 @@ class LandController:
                 list of terms to add).
 
         Returns:
-            int: 1 if terms were added successfully, 0 if land not found.
+            int: 1 if terms were added successfully, or if no term is given
+                (nothing to do: no relevance recomputation), 0 if land not
+                found.
 
         Notes:
             Each term is stemmed to create a lemma using the core.stem_word
@@ -1389,10 +1391,14 @@ class LandController:
         if land is None:
             print('Land "%s" not found' % args.land)
         else:
+            terms = core.split_arg(args.terms)
+            if not terms:
+                print('No term given — nothing to do')
+                return 1
             land_langs = [code.strip().lower() for code in
                           str(land.lang or 'fr').split(',')
                           if code.strip()] or ['fr']
-            for term in core.split_arg(args.terms):
+            for term in terms:
                 linked = False
                 with model.DB.atomic():
                     for lang in land_langs:
@@ -1481,36 +1487,62 @@ class LandController:
                 must be provided.
 
         Returns:
-            int: 1 if URLs were processed successfully, none given included,
-                0 if land not found or if URLs were given and none was added
-                (every one refused as not crawlable).
+            int: 1 if URLs were processed successfully, none given included
+                and URLs already in the land included (a replay is not a
+                failure), 0 if land not found or if URLs were given and every
+                one was refused (not crawlable, or removed from this land).
 
         Notes:
-            URLs from the file are read line by line with UTF-8 encoding. Each
-            URL is added via core.add_expression which handles URL normalization
-            and domain extraction. Duplicate URLs are silently skipped. Displays
-            progress for each URL added and final count.
+            URLs from the file are read line by line with UTF-8 encoding, so
+            a URL holding a comma stays whole there (`--urls` splits on the
+            comma). Each URL is added via core.add_expression which handles
+            URL normalization and domain extraction. Each non-blank URL given
+            gets one line: `Added URL: <url> to land <L>` for a creation,
+            `Already in land: <url>` for an address the land already holds
+            (before the call, or given twice in it), `Refused URL: <url>
+            (removed from this land|not crawlable)` for a refusal. Then
+            `<N> URLs created in land <L>` (creations only) and
+            `<M> URLs already in land <L>, <K> refused`.
         """
+        from .url_normalizer import normalize_url
         core.check_args(args, 'land')
         land = model.Land.get_or_none(model.Land.name == args.land)
         if land is None:
             print('Land "%s" not found' % args.land)
         else:
-            urls_count = 0
+            created = present = refused = 0
             urls = []
             if args.urls:
                 urls += [url for url in core.split_arg(args.urls)]
             if args.path:
                 with open(args.path, 'r', encoding='utf-8') as file:
                     urls += file.read().splitlines()
-            for url in urls:
-                if core.add_expression(land, url):
-                    urls_count += 1
-                    print(f"Added URL: {url} to land {args.land}")
-            print('%s URLs created in land %s' % (urls_count, args.land))
             # A blank line of the file is not a URL given.
-            given = len([url for url in urls if url.strip()])
-            return 0 if _nothing_succeeded(urls_count, given - urls_count) else 1
+            for url in (url for url in urls if url.strip()):
+                # The same normalization as add_expression, read before it
+                # runs: it returns the row it finds as well as the one it
+                # creates.
+                stored = normalize_url(url)
+                known = model.Expression.select().where(
+                    (model.Expression.url == stored)
+                    & (model.Expression.land == land)).exists()
+                if not core.add_expression(land, url):
+                    refused += 1
+                    removed = model.RemovedExpression.select().where(
+                        (model.RemovedExpression.land == land)
+                        & (model.RemovedExpression.url == stored)).exists()
+                    reason = 'removed from this land' if removed else 'not crawlable'
+                    print(f"Refused URL: {url} ({reason})")
+                elif known:
+                    present += 1
+                    print(f"Already in land: {url}")
+                else:
+                    created += 1
+                    print(f"Added URL: {url} to land {args.land}")
+            print('%s URLs created in land %s' % (created, args.land))
+            print('%s URLs already in land %s, %s refused'
+                  % (present, args.land, refused))
+            return 0 if _nothing_succeeded(created + present, refused) else 1
         return 0
 
     @staticmethod
