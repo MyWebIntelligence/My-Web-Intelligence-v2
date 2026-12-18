@@ -1227,6 +1227,7 @@ followed by the pattern of these names, `<base>_*.csv` or `<base>_*.zip`.
   - With `--fullhtml=TRUE` (requires a land crawled with `--fullhtml`), emits the 4 `*fullhtml.csv` files **instead of** the base 4 — the flag *switches* which network is exported (not additive), so run a separate export without it to also get the MyWI network. These are the **raw link network** rebuilt from *every* `<a href>` in `expression.html` (closed network — targets restricted to corpus pages qualified by `--minrel`). `*_pageslinksfullhtml.csv` uses Gephi columns `Source,Target,Weight` (Weight left empty) plus `weightbody` (`1` if the edge exists in `ExpressionLink`), `weighthtml` (raw anchor multiplicity for edges found only in the stored HTML) and `citation` (`1` if the link appears in the source page's `readable` markdown — a citation written in the text by the author; `0` for nav/footer/raw-only links or when the readable is missing); `*_domainlinksfullhtml.csv` uses `in_mwi` + `out_mwi`. This lets you compare MyWI's *citation* link network (`ExpressionLink`, from the readable content) to a classic crawler's *whole-page* network. The export prints a 3-way coverage report (raw∩mywi / raw\mywi / mywi\raw). Without stored HTML the files are emitted empty (header only) with a warning.
 - `nodesjson`: **Domain** graph as a force-graph `{nodes, links}` JSON file (for `react-force-graph`, D3, Sigma). One node per domain carrying at least one expression with `relevance >= minrel`, with 9 analytical fields (`id, name, title, description, keywords, nbexpressions, average_relevance, first_expression_date, last_expression_date`) **plus** `corpus` — a sorted array of that domain's expressions, each a nested object `{title, urlarticle, description, published_at}`. Links are directed inter-domain edges with `value` = page-to-page link count. Output is deterministic. Conforms to `docs/graph.schema.json`.
 - `pagesjson`: **Page** graph as a force-graph `{nodes, links}` JSON file. One node per `Expression` with the `pagecsv` fields (minus `depth`/`readable`), `tags` as a sorted array, and `seorank` as a nested object (`{}` when absent). Absent values are JSON `null` (not the CSV `na` sentinel). Links are page-to-page edges of the closed `minrel` network (intra-domain kept, no aggregation, self-loops excluded). Output is deterministic. Conforms to `docs/graph.schema.json`.
+- `selectioncsv`, `fullselectioncsv`: the columns of `pagecsv` and `fullpagecsv` for chosen pages only. `--path=FILE` is required and gives their numbers, one per line. `--minrel` does not apply: a chosen page is exported whatever its relevance, absent included. The command prints `Selection: <n> asked, <k> exported, <m> not in the land`. A missing, empty or malformed file exports nothing and exits `1`; the other types refuse `--path`.
 - `htmldump` (sprint-html E): Zip archive of the raw HTML stored via
   `--fullhtml`. Contains one `{expression_id}.html` per expression where
   `html IS NOT NULL` plus a `manifest.csv` listing
@@ -1351,6 +1352,15 @@ to write, it prints `No records to export, check tagging state or lower
 minimum relevance threshold` and the same `Tagged content` line, and exits
 `1`; the file holds its header alone. `--minrel=0` takes in the pages of
 relevance 0, not the pages without relevance.
+
+`--type=citations` writes one row per excerpt with its source: `citation_id,
+tag_id, tag, tag_path, content, expression_id, title, url, domain_id,
+domain_name, published_at, relevance, from_char, to_char, anchor, coded_at,
+coded_by`. An absent value is empty, a zero is `0`. With `--path=FILE`, the
+numbers of the file, one per line, take the place of the threshold: these
+excerpts and no other, with an empty `tag_path` when the tag has lost its
+root, and the `Selection: <n> asked, <k> exported, <m> not in the land` line
+instead of `Tagged content`.
 
 **Examples:**
 ```bash

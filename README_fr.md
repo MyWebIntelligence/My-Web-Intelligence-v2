@@ -1244,6 +1244,7 @@ base suivie du motif de ces noms, `<base>_*.csv` ou `<base>_*.zip`.
   - Avec `--fullhtml=TRUE` (nécessite un land crawlé avec `--fullhtml`), émet les 4 fichiers `*fullhtml.csv` **à la place** des 4 de base — le flag *bascule* le réseau exporté (il ne s'ajoute pas) : lancez donc un export séparé sans lui pour obtenir aussi le réseau MyWI. Ces fichiers forment le **réseau de liens brut**, reconstruit à partir de *tous* les `<a href>` de `expression.html` (réseau fermé — cibles restreintes aux pages du corpus qualifiées par `--minrel`). `*_pageslinksfullhtml.csv` utilise les colonnes Gephi `Source,Target,Weight` (Weight laissé vide), plus `weightbody` (`1` si l'arête existe dans `ExpressionLink`), `weighthtml` (multiplicité des ancres brutes pour les arêtes trouvées seulement dans le HTML stocké) et `citation` (`1` si le lien apparaît dans le markdown `readable` de la page source — une citation écrite dans le texte par l'auteur ; `0` pour les liens de navigation, de pied de page ou raw-only, ou quand le readable est absent) ; `*_domainlinksfullhtml.csv` utilise `in_mwi` + `out_mwi`. Cela permet de comparer le réseau de liens de *citation* de MyWI (`ExpressionLink`, issu du contenu lisible) au réseau *toute la page* d'un crawler classique. L'export affiche un rapport de couverture en trois volets (raw∩mywi / raw\mywi / mywi\raw). Sans HTML stocké, les fichiers sont émis vides (en-tête seul) avec un avertissement.
 - `nodesjson` : graphe de **domaines** sous forme de fichier JSON force-graph `{nodes, links}` (pour `react-force-graph`, D3, Sigma). Un nœud par domaine portant au moins une expression de `relevance >= minrel`, avec 9 champs analytiques (`id, name, title, description, keywords, nbexpressions, average_relevance, first_expression_date, last_expression_date`) **plus** `corpus` — un tableau trié des expressions de ce domaine, chacune un objet imbriqué `{title, urlarticle, description, published_at}`. Les liens sont des arêtes inter-domaines orientées, avec `value` = nombre de liens page à page. La sortie est déterministe. Conforme à `docs/graph.schema.json`.
 - `pagesjson` : graphe de **pages** sous forme de fichier JSON force-graph `{nodes, links}`. Un nœud par `Expression` avec les champs de `pagecsv` (moins `depth`/`readable`), `tags` en tableau trié et `seorank` en objet imbriqué (`{}` s'il est absent). Les valeurs absentes sont des `null` JSON (et non la sentinelle `na` du CSV). Les liens sont les arêtes page à page du réseau fermé `minrel` (intra-domaine conservé, pas d'agrégation, self-loops exclus). La sortie est déterministe. Conforme à `docs/graph.schema.json`.
+- `selectioncsv`, `fullselectioncsv` : les colonnes de `pagecsv` et de `fullpagecsv` pour des pages choisies seulement. `--path=FICHIER` est obligatoire et donne leurs numéros, un par ligne. `--minrel` ne s'applique pas : une page choisie est exportée quelle que soit sa pertinence, même absente. La commande affiche `Selection: <n> asked, <k> exported, <m> not in the land`. Un fichier absent, vide ou mal formé n'exporte rien et sort avec `1` ; les autres types refusent `--path`.
 - `htmldump` (sprint-html E) : archive zip du HTML brut stocké via
   `--fullhtml`. Contient un `{expression_id}.html` par expression dont
   `html IS NOT NULL`, plus un `manifest.csv` listant
@@ -1373,6 +1374,15 @@ puis les extraits du land que le seuil a gardés et écartés :
 minimum relevance threshold` et la même ligne `Tagged content`, et sort en
 `1` ; le fichier ne contient que son en-tête. `--minrel=0` fait entrer les
 pages de pertinence 0, non les pages sans pertinence.
+
+`--type=citations` écrit une ligne par extrait avec sa source : `citation_id,
+tag_id, tag, tag_path, content, expression_id, title, url, domain_id,
+domain_name, published_at, relevance, from_char, to_char, anchor, coded_at,
+coded_by`. Une valeur absente est vide, un zéro vaut `0`. Avec
+`--path=FICHIER`, les numéros du fichier, un par ligne, remplacent le seuil :
+ces extraits et aucun autre, avec un `tag_path` vide quand l'étiquette a perdu
+sa racine, et la ligne `Selection: <n> asked, <k> exported, <m> not in the
+land` à la place de `Tagged content`.
 
 **Exemples :**
 ```bash

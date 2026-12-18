@@ -3981,7 +3981,8 @@ def gated_relevance(dictionary, expression: model.Expression) -> int:
 
 def export_land(land: model.Land, export_type: str, minimum_relevance: int,
                 fullhtml: bool = False, link_profile: Optional[str] = None,
-                method: Optional[str] = None, resolve_twins: bool = False):
+                method: Optional[str] = None, resolve_twins: bool = False,
+                ids: Optional[List[int]] = None):
     """Export land data to a file in the specified format.
 
     This function creates an export file containing land data filtered by
@@ -3998,6 +3999,8 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
             ('cosine', 'verbatim', 'nli', 'cosine_lsh'). None exports all.
         resolve_twins: nodelinkcsv only. Re-attach body links stored towards
             an out-of-network twin (URL variant) of a corpus page to that page.
+        ids: the pages to export, for `Export.SELECTION_TYPES`; the
+            threshold does not apply to them.
 
     Returns:
         int: the number of records written, as counted by the writer of the
@@ -4023,17 +4026,52 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
         % (land.name, export_type, date_tag)
     export = Export(export_type, land, minimum_relevance, fullhtml=fullhtml,
                     link_profile=link_profile or DEFAULT_LINK_PROFILE,
-                    method=method, resolve_twins=resolve_twins)
+                    method=method, resolve_twins=resolve_twins, ids=ids)
     count = export.write(export_type, filename)
     if count > 0:
         print("Successfully exported %s records to %s"
               % (count, Export.written_path(export_type, filename)))
     else:
         print("No records to export, check crawling state or lower minimum relevance threshold")
+    if ids is not None:
+        _print_selection(ids, count)
     return count
 
 
-def export_tags(land: model.Land, export_type: str, minimum_relevance: int):
+def _print_selection(ids: List[int], exported: int) -> None:
+    """Say how many of the numbers of a file were exported, and how many are
+    not, or no longer, in the land."""
+    print("Selection: %d asked, %d exported, %d not in the land"
+          % (len(ids), exported, len(ids) - exported))
+
+
+def read_ids_file(file_path: Optional[str]) -> Optional[List[int]]:
+    """The numbers of a `--path` file, one per line, without repeats.
+
+    None, with the reason printed, when there is no file, when it cannot be
+    read, when a line is not a positive number or when it names nothing: the
+    caller then exports nothing, never the whole land.
+    """
+    if not file_path:
+        print('--path is required: a file of numbers, one per line')
+        return None
+    try:
+        with open(file_path, 'r', encoding='utf-8') as file:
+            lines = [line.strip() for line in file if line.strip()]
+    except (OSError, UnicodeDecodeError) as exc:
+        print('--path: cannot read the file (%s)' % exc.__class__.__name__)
+        return None
+    if not all(line.isascii() and line.isdigit() and int(line) > 0 for line in lines):
+        print('--path: every line must be a positive number')
+        return None
+    if not lines:
+        print('--path: the file names nothing')
+        return None
+    return list(dict.fromkeys(int(line) for line in lines))
+
+
+def export_tags(land: model.Land, export_type: str, minimum_relevance: int,
+                ids: Optional[List[int]] = None):
     """Export tag data to a CSV file.
 
     This function exports tag-related data from a land, such as tag co-occurrence
@@ -4041,8 +4079,10 @@ def export_tags(land: model.Land, export_type: str, minimum_relevance: int):
 
     Args:
         land: The Land object to export tags from.
-        export_type: The export format (e.g., 'matrix', 'content').
+        export_type: The export format ('matrix', 'content' or 'citations').
         minimum_relevance: Minimum relevance score filter for expressions.
+        ids: the excerpts to export, for 'citations' only; the threshold
+            does not apply to them.
 
     Returns:
         int: the number of data rows written; 0 when no row passed the
@@ -4055,19 +4095,23 @@ def export_tags(land: model.Land, export_type: str, minimum_relevance: int):
         - Prints the line of `land export`, `Successfully exported <n>
           records to <path>` or `No records to export`, then
           `Tagged content: <k> exported, <l> left out by --minrel=<m>`: the
-          excerpts of the land that the threshold kept and left out.
+          excerpts of the land that the threshold kept and left out. With
+          `ids`, the `Selection` line takes the place of the latter.
         - See Export class for tag export details.
     """
     date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     filename = path.join(settings.data_location, 'export_tags_%s_%s_%s.csv') \
         % (land.name, export_type, date_tag)
-    export = Export(export_type, land, minimum_relevance)
+    export = Export(export_type, land, minimum_relevance, ids=ids)
     count = export.export_tags(filename)
-    kept, left_out = export.tagged_content_counts()
     if count > 0:
         print("Successfully exported %s records to %s" % (count, filename))
     else:
         print("No records to export, check tagging state or lower minimum relevance threshold")
+    if ids is not None:
+        _print_selection(ids, count)
+        return count
+    kept, left_out = export.tagged_content_counts()
     print("Tagged content: %d exported, %d left out by --minrel=%d"
           % (kept, left_out, minimum_relevance))
     return count

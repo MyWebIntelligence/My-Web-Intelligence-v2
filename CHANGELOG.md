@@ -45,6 +45,25 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   the replace deletes the row without the trigger that keeps the full text
   index in step, and the index is then damaged.
 
+### Added — exports of chosen pages and of sourced citations
+
+- **`land export --type=selectioncsv` and `fullselectioncsv`** export the
+  pages whose numbers the `--path` file gives, one per line, with the columns
+  of `pagecsv` and `fullpagecsv`, whatever their relevance.
+- **`tag export --type=citations`** writes each excerpt with its page, media,
+  publication date, place, anchor state, coding date and coder. `--path`
+  narrows it to the excerpts named.
+- Both print `Selection: <n> asked, <k> exported, <m> not in the land`. A
+  missing, empty or malformed file exports nothing: never the whole land.
+  `--path` given to another export type is refused.
+
+### Fixed — `land export --type=corpus` takes a page without title or text
+
+- A page without title or without text stopped the export with a `TypeError`,
+  so `--minrel=0` failed on a land being collected. The page is now written
+  with its metadata alone. An absent standfirst was written as the word
+  `None`: it is now empty.
+
 ### Added — search provenance and dated queries in the history
 
 - **`search run`** writes the providers asked for in

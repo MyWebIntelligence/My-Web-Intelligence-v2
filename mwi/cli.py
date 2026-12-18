@@ -101,7 +101,9 @@ def command_input():
                         nargs='?')
     parser.add_argument('--path',
                         type=str,
-                        help='Path to local file containing URLs',
+                        help='Path to local file containing URLs (land addurl) or '
+                             'numbers, one per line (land export of a selection, tag '
+                             'export --type=citations)',
                         nargs='?')
     parser.add_argument('--limit',
                         type=int,

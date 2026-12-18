@@ -383,7 +383,7 @@ def test_tag_export_cli(fresh_db, monkeypatch):
 
     calls = {"count": 0}
 
-    def fake_export_tags(land_obj, export_type, minrel):
+    def fake_export_tags(land_obj, export_type, minrel, ids=None):
         calls["count"] += 1
         return 1  # core.export_tags returns the number of rows written
 

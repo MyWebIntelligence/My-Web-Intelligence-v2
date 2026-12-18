@@ -81,7 +81,8 @@ class Export:
 
     def __init__(self, export_type: str, land: model.Land, minimum_relevance: int,
                  fullhtml: bool = False, link_profile: str = DEFAULT_LINK_PROFILE,
-                 method=None, resolve_twins: bool = False):
+                 method=None, resolve_twins: bool = False,
+                 ids: Optional[List[int]] = None):
         """Initialize an Export instance with specified parameters.
 
         Args:
@@ -103,6 +104,10 @@ class Export:
                 URL variant: trailing slash, www, scheme, case) is re-attached
                 to that page. See `_resolved_link_edges`. False (default)
                 keeps the historical output byte for byte.
+            ids: the numbers a file named, for SELECTION_TYPES (pages) and
+                for the `citations` tag export (excerpts). They take the
+                place of the threshold: the export holds these rows and no
+                other, whatever their relevance.
 
         Notes:
             The export_type determines which write method will be called.
@@ -114,6 +119,7 @@ class Export:
         self.fullhtml = fullhtml
         self.method = method
         self.resolve_twins = resolve_twins
+        self.ids = ids
         profiles = _link_profiles()
         if link_profile not in profiles:
             print(f"Unknown link profile '{link_profile}', "
@@ -135,6 +141,10 @@ class Export:
             return None
         quoted = ', '.join("'{}'".format(k) for k in kinds)
         return "(link.kind IS NULL OR link.kind IN ({}))".format(quoted)
+
+    # The land exports of chosen pages (C4j): the columns of pagecsv and
+    # fullpagecsv, for the numbers of a file instead of a threshold.
+    SELECTION_TYPES = ('selectioncsv', 'fullselectioncsv')
 
     # The types whose writer derives several files from the base name:
     # `<base>_<part>.csv` for nodelinkcsv, `<base>_<nnnnn>.zip` for corpus.
@@ -183,6 +193,20 @@ class Export:
         call_write = getattr(self, 'write_' + export_type)
         return call_write(filename + self.extension(export_type))
 
+    def _scope(self, column: str, threshold: str = 'relevance') -> str:
+        """The predicate of the rows exported, with one parameter (`_scope_value`).
+
+        The named numbers when there are some, the relevance threshold
+        otherwise. `json_each` takes any count of them in one parameter.
+        """
+        if self.ids is None:
+            return '%s >= ?' % threshold
+        return '%s IN (SELECT value FROM json_each(?))' % column
+
+    def _scope_value(self):
+        """The parameter of `_scope`."""
+        return self.relevance if self.ids is None else json.dumps(self.ids)
+
     def get_sql_cursor(self, sql, column_map):
         """Build and execute SQL query with column mapping.
 
@@ -207,7 +231,7 @@ class Export:
                 'FROM expressionlink AS link',
                 'FROM (SELECT * FROM expressionlink AS link '
                 'WHERE {}) AS link'.format(clause))
-        return model.DB.execute_sql(sql.format(cols), (self.land.get_id(), self.relevance))
+        return model.DB.execute_sql(sql.format(cols), (self.land.get_id(), self._scope_value()))
 
     def write_pagecsv(self, filename) -> int:
         """Write page data to CSV file with SEO rank metadata.
@@ -245,13 +269,13 @@ class Export:
             JOIN domain AS d ON d.id = e.domain_id
             LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
             LEFT JOIN tag t ON t.id = tc.tag_id
-            WHERE e.land_id = ? AND relevance >= ?
+            WHERE e.land_id = ? AND %s
             GROUP BY e.id
             -- O05: total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY e.id
-        """
+        """ % self._scope('e.id')
         records, seorank_keys = self._fetch_page_rows_with_seorank(col_map, sql)
         base_keys = list(col_map.keys())
         header = base_keys + seorank_keys
@@ -305,15 +329,23 @@ class Export:
             JOIN domain AS d ON d.id = e.domain_id
             LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
             LEFT JOIN tag t ON t.id = tc.tag_id
-            WHERE e.land_id = ? AND relevance >= ?
+            WHERE e.land_id = ? AND %s
             GROUP BY e.id
             -- O05: total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY e.id
-        """
+        """ % self._scope('e.id')
         cursor = self.get_sql_cursor(sql, col_map)
         return self.write_csv(filename, col_map.keys(), cursor)
+
+    def write_selectioncsv(self, filename) -> int:
+        """Write the named pages with the columns of `pagecsv`."""
+        return self.write_pagecsv(filename)
+
+    def write_fullselectioncsv(self, filename) -> int:
+        """Write the named pages with the columns of `fullpagecsv`."""
+        return self.write_fullpagecsv(filename)
 
     def write_nodecsv(self, filename) -> int:
         """Write domain-level aggregated data to CSV file.
@@ -1814,6 +1846,9 @@ class Export:
         Notes:
             Matrix type: Creates tag co-occurrence matrix with expressions as rows.
             Content type: Exports tagged content snippets with hierarchical tag paths.
+            Citations type: one row per excerpt with its source (page, media,
+            publication date), its place and its coder; `ids` narrows it to
+            the named excerpts. An absent value is empty, a zero stays 0.
             Tag paths are constructed using recursive CTE with '_' separator.
             Only includes tags associated with expressions meeting relevance threshold.
             An expression whose relevance is NULL never meets it.
@@ -1912,7 +1947,59 @@ class Export:
                     writer.writerow(row)
                     count += 1
                 return count
+        elif self.type == 'citations':
+            return self._write_citations(filename)
         return 0
+
+    def _write_citations(self, filename) -> int:
+        """Write the excerpts of the land, each with its source and its coder.
+
+        Without `ids`, the excerpts `content` exports: at or above the
+        threshold, under a tag that has a path. With `ids`, these excerpts of
+        the land and no other; one whose tag has lost its root has no path.
+        """
+        col_map = {
+            'citation_id': 'tc.id',
+            'tag_id': 't.id',
+            'tag': 't.name',
+            'tag_path': 'tp.name',
+            'content': 'tc.text',
+            'expression_id': 'e.id',
+            'title': 'e.title',
+            'url': 'e.url',
+            'domain_id': 'e.domain_id',
+            'domain_name': 'd.name',
+            'published_at': 'e.published_at',
+            'relevance': 'e.relevance',
+            'from_char': 'tc.from_char',
+            'to_char': 'tc.to_char',
+            'anchor': 'tc.anchor',
+            'coded_at': 'tc.created_at',
+            'coded_by': 'tc.created_by_name',
+        }
+        sql = """
+            WITH RECURSIVE tagPath AS (
+                SELECT id,
+                       name
+                FROM tag
+                WHERE parent_id IS NULL
+                UNION ALL
+                SELECT t.id,
+                       p.name || '_' || t.name
+                FROM tagPath AS p
+                JOIN tag AS t ON p.id = t.parent_id
+            )
+            SELECT
+                {}
+            FROM taggedcontent AS tc
+            JOIN tag AS t ON t.id = tc.tag_id
+            %s JOIN tagPath AS tp ON tp.id = t.id
+            JOIN expression AS e ON e.id = tc.expression_id
+            LEFT JOIN domain AS d ON d.id = e.domain_id
+            WHERE t.land_id = ? AND %s
+            ORDER BY t.parent_id, t.sorting, tc.expression_id, tc.id
+        """ % ('' if self.ids is None else 'LEFT', self._scope('tc.id', 'e.relevance'))
+        return self.write_csv(filename, col_map.keys(), self.get_sql_cursor(sql, col_map))
 
     def tagged_content_counts(self) -> Tuple[int, int]:
         """Count the tagged excerpts of the land that the threshold keeps.
@@ -2015,8 +2102,8 @@ class Export:
             current_batch += 1
 
             row = dict(zip(col_map.keys(), row))
-            txt_filename = '{}-{}.txt'.format(row.get('id'), self.slugify(row.get('title', '')))
-            data = self.to_metadata(row) + row.get('readable', '')
+            txt_filename = '{}-{}.txt'.format(row.get('id'), self.slugify(row.get('title') or ''))
+            data = self.to_metadata(row) + (row.get('readable') or '')
             # The first row of every batch opens `arch` (current_batch == 0 on
             # entry); the assert states that invariant rather than hiding it.
             assert arch is not None
@@ -2088,7 +2175,7 @@ class Export:
             Rights: ""
             Source: "{url}"
             ---
-        """.format(title=row.get('title'), description=row.get('description'),
+        """.format(title=row.get('title') or '', description=row.get('description') or '',
                    id=row.get('id'), domain=row.get('domain'), url=row.get('url'))
 
         return dedent(metadata)

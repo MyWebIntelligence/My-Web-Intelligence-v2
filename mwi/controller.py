@@ -2371,13 +2371,19 @@ class LandController:
             stored towards an out-of-network twin of a corpus page (trailing
             slash, www, scheme or case variant, never crawled) to that page,
             in both networks. Absent or FALSE: historical output.
+
+            'selectioncsv' and 'fullselectioncsv' (C4j): the columns of
+            'pagecsv' and 'fullpagecsv' for the pages whose numbers the
+            --path file gives, one per line, whatever their relevance. The
+            file is required there, and refused by the other types.
         """
         minimum_relevance = 1
         core.check_args(args, ('name', 'type'))
         valid_types = ['pagecsv', 'fullpagecsv', 'nodecsv', 'pagegexf',
                        'nodegexf', 'mediacsv', 'corpus', 'pseudolinks',
                        'pseudolinkspage', 'pseudolinksdomain', 'nodelinkcsv',
-                       'nodesjson', 'pagesjson', 'htmldump']
+                       'nodesjson', 'pagesjson', 'htmldump',
+                       *core.Export.SELECTION_TYPES]
 
         if isinstance(args.minrel, int) and (args.minrel >= 0):
             minimum_relevance = args.minrel
@@ -2394,6 +2400,15 @@ class LandController:
             print('Land "%s" not found' % args.name)
         else:
             if args.type in valid_types:
+                ids = None
+                id_file = core.get_arg_option('path', args, set_type=str, default=None)
+                if args.type in core.Export.SELECTION_TYPES:
+                    ids = core.read_ids_file(id_file)
+                    if ids is None:
+                        return 0
+                elif id_file is not None:
+                    print('--path goes with %s' % ', '.join(core.Export.SELECTION_TYPES))
+                    return 0
                 link_profile = core.get_arg_option('link_profile', args,
                                                    set_type=str, default=None)
                 method = core.get_arg_option('method', args, set_type=str,
@@ -2404,7 +2419,8 @@ class LandController:
                                  and twins_raw.upper() == 'TRUE')
                 count = core.export_land(land, args.type, minimum_relevance,
                                          fullhtml=store_html, link_profile=link_profile,
-                                         method=method, resolve_twins=resolve_twins)
+                                         method=method, resolve_twins=resolve_twins,
+                                         ids=ids)
                 return 1 if count > 0 else 0
             print('Invalid export type "%s" [%s]' % (args.type, ', '.join(valid_types)))
         return 0
@@ -2961,15 +2977,18 @@ class TagController:
 
         Notes:
             Valid export types: 'matrix' (tag co-occurrence matrix), 'content'
-            (tagged content snippets). Delegates to core.export_tags for the
-            actual export logic. Minimum relevance filter applies to the
-            expressions containing the tagged content: an integer, 1 by
+            (tagged content snippets), 'citations' (snippets with their page,
+            media, dates, place and coder). With 'citations' alone, --path
+            gives the numbers of the excerpts to export, one per line: these
+            and no other, whatever the relevance of their page. Delegates to
+            core.export_tags for the actual export logic. Minimum relevance
+            filter applies to the expressions containing the tagged content: an integer, 1 by
             default; an excerpt whose expression is below it, or has no
             relevance, is left out and counted on the `Tagged content` line.
         """
         minimum_relevance = 1
         core.check_args(args, ('name', 'type'))
-        valid_types = ['matrix', 'content']
+        valid_types = ['matrix', 'content', 'citations']
 
         if isinstance(args.minrel, int) and (args.minrel >= 0):
             minimum_relevance = args.minrel
@@ -2980,7 +2999,16 @@ class TagController:
             print('Land "%s" not found' % args.name)
         else:
             if args.type in valid_types:
-                count = core.export_tags(land, args.type, minimum_relevance)
+                ids = None
+                id_file = core.get_arg_option('path', args, set_type=str, default=None)
+                if id_file is not None:
+                    if args.type != 'citations':
+                        print('--path goes with citations')
+                        return 0
+                    ids = core.read_ids_file(id_file)
+                    if ids is None:
+                        return 0
+                count = core.export_tags(land, args.type, minimum_relevance, ids=ids)
                 return 1 if count > 0 else 0
             print('Invalid export type "%s" [%s]' % (args.type, ', '.join(valid_types)))
         return 0
