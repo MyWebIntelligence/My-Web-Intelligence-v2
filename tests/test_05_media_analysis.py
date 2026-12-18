@@ -750,6 +750,37 @@ class TestMediaAnalysisFailures:
         result = asyncio.run(MediaAnalyzer(Session(), {}).analyze_image(self.URL))
         assert result["error"] == "TimeoutError"
 
+    def test_an_error_page_is_a_failure_and_not_a_file(self):
+        """A 404 carries bytes, those of an error page: neither measured nor hashed,
+        or two dead images of one site would count as exact duplicates."""
+        import asyncio
+
+        from mwi.media_analyzer import MediaAnalyzer
+
+        class _Resp:
+            status = 404
+            content_length = 11
+
+            async def read(self):
+                return b"Introuvable"
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Session:
+            def get(self, url):
+                return _Resp()
+
+        result = asyncio.run(
+            MediaAnalyzer(_Session(), {}).analyze_image("https://example.com/i.png"))
+
+        assert result["error"] == "HTTP 404"
+        assert result["file_size"] is None
+        assert result["image_hash"] is None
+
 
 class TestSuppressWithExpect:
     """--expect=N: the deletion applies to what the preview counted (C4g, AD3)."""
@@ -847,6 +878,7 @@ class TestImageHashIsCryptographic:
         payload = buf.getvalue()
 
         class _Resp:
+            status = 200
             content_length = len(payload)
 
             async def read(self):

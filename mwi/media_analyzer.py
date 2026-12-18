@@ -170,6 +170,10 @@ class MediaAnalyzer:
         try:
             # Téléchargement avec limite de taille
             async with self.session.get(url) as response:
+                # An error page is not the file: its bytes are neither measured
+                # nor hashed, and the measures already taken stay.
+                if response.status >= 400:
+                    raise ValueError(f"HTTP {response.status}")
                 if response.content_length and response.content_length > self.max_size:
                     raise ValueError(f"Taille dépassée ({response.content_length} bytes)")
 

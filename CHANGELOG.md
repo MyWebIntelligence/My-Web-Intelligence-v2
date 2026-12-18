@@ -1566,6 +1566,9 @@ protected after a crawl or `land readable` selected it keeps its text:
   as `land reanalyze` did, and a later success clears it.
 - A download that brings no byte keeps the measures already taken
   (dimensions, size, hashes, colours): both verbs overwrote them with NULL.
+- An HTTP error (404, 403, 503) is a failure, recorded as `HTTP 404`. The
+  bytes of the error page were measured and hashed as if they were the file:
+  two dead images of one site counted as exact duplicates.
 - A timeout, which carries no text, is recorded by its name
   (`TimeoutError`) instead of an empty error.
 - Both verbs print a new last line, `[medianalyse] <n> failed` and
