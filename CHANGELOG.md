@@ -1580,6 +1580,13 @@ protected after a crawl or `land readable` selected it keeps its text:
   and nothing is deleted (exit `1`) when the non-conforming media are no
   longer `N`. Without `--expect`, the command does what it did.
 
+### Added — `land delete --expect=N`
+
+- The dry run ends with the number of expressions the command would delete,
+  orphans included. With `--expect=N`, nothing is deleted (exit `1`) when that
+  number changed since. It holds for `--maxrel`, `--prune-orphans` and the whole
+  land. Without `--expect`, the command does what it did.
+
 ### Added — `embedding generate --maxtexts=N`, a budget for the vectors
 
 - At most `N` distinct texts are sent to the provider; the other paragraphs

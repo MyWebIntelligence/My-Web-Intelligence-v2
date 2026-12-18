@@ -666,6 +666,11 @@ Delete an entire land or only expressions below a relevance threshold.
   `(--force)`. Run the same command with `--dry-run` first to see it before
   anything is deleted. `--dry-run` still previews under `--force`, and the
   refusal on a database without cascades still holds.
+  `--dry-run` ends with the count of expressions the command would delete,
+  orphans included. `--expect=N` with that count binds the deletion to the
+  preview: when the count is another one by then, nothing is deleted and the
+  exit code is `1`. It holds for the three scopes, `--maxrel`,
+  `--prune-orphans` and the whole land.
 - Delete low-relevance pages **and** the uncrawled links they orphaned:
   ```bash
   # Preview first (counts orphans, deletes nothing)
@@ -686,6 +691,7 @@ Delete an entire land or only expressions below a relevance threshold.
 | --prune-orphans| flag | No       | False   | After the --maxrel deletion, also delete uncrawled expressions left with no incoming link (depth>0, fetched_at IS NULL). With --maxrel absent, prunes only currently-orphaned uncrawled URLs (never deletes the whole land). |
 | --dry-run      | flag | No       | False   | Preview only: report how many expressions/orphans would be deleted, without deleting anything |
 | --force        | flag | No       | False   | Delete without the `Y` confirmation (stdin is not read). `--dry-run` still previews |
+| --expect       | int  | No       |         | Count printed by `--dry-run`: delete nothing when it changed since |
 | --vacuum       | flag | No       |         | Run VACUUM after deletion to reclaim disk space (slow on large databases) |
 
 

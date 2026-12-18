@@ -391,7 +391,9 @@ def command_input():
                              'removal is refused when the pages changed since. For '
                              'land reanalyze --suppress: the count of land '
                              'preview_deletion; nothing is analyzed again, and the '
-                             'deletion is refused when the count changed since.',
+                             'deletion is refused when the count changed since. '
+                             'For land delete: the count its dry run prints, under '
+                             'the same rule.',
                         default=None)
     parser.add_argument('--by',
                         type=str,

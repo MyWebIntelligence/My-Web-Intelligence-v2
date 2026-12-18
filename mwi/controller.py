@@ -1956,13 +1956,14 @@ class LandController:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional argument 'maxrel'
                 (maximum relevance) filters expressions to delete; 'force'
-                deletes without the confirmation.
+                deletes without the confirmation; 'expect' is the count of
+                the dry run.
 
         Returns:
             int: 1 if deletion completed successfully, 0 if land not found,
-                user cancelled, or a real `maxrel` or `prune_orphans` run is
-                refused because the database file lacks a cascade to
-                expression.
+                user cancelled, the count is not the one expected, or a real
+                `maxrel` or `prune_orphans` run is refused because the
+                database file lacks a cascade to expression.
 
         Notes:
             If maxrel is provided and greater than 0, only deletes fetched
@@ -1979,6 +1980,9 @@ class LandController:
             its announcement counts the protected pages, tagged contents,
             assigned pages and pages in the trash when there are any.
             --prune-orphans spares protected orphans.
+            With --expect=N, nothing is deleted when the expressions to
+            delete, orphans included, are no longer N; the dry run prints
+            that count.
             The `maxrel` and `prune_orphans` deletes count on ON DELETE
             CASCADE: they are refused on a file where a key to expression
             does not cascade, and a dry run prints the warning.
@@ -1992,6 +1996,14 @@ class LandController:
         prune = getattr(args, 'prune_orphans', False)
         dry = core.get_dryrun(args)
         do_vacuum = getattr(args, 'vacuum', False)
+        # Read here, not by get_arg_option: a value that is no number must
+        # refuse, never pass for an absent option and delete without a count.
+        expect = getattr(args, 'expect', None)
+        if expect is not None:
+            if not str(expect).isdecimal():
+                print('--expect takes the count of the dry run')
+                return 0
+            expect = int(expect)
 
         land = model.Land.get_or_none(model.Land.name == args.name)
         if land is None:
@@ -2029,6 +2041,7 @@ class LandController:
         protected = model.protected()
         if maxrel is not None:
             n = model.Expression.select().where(below & ~protected).count()
+            going = n + orphans
             kept = model.Expression.select().where(below & protected).count()
             scope = ('%d crawled expression(s) with relevance < %d in land "%s",'
                      ' %d protected page(s) kept' % (n, maxrel, args.name, kept))
@@ -2037,8 +2050,9 @@ class LandController:
         elif prune:
             # --prune-orphans alone keeps the land: only its orphans go.
             scope = '%d uncrawled orphan(s) in land "%s"' % (orphans, args.name)
+            going = orphans
         else:
-            total = model.Expression.select().where(
+            going = total = model.Expression.select().where(
                 model.Expression.land == land).count()
             # No page is spared here: what researchers made of the land is
             # counted, when there is any.
@@ -2071,7 +2085,13 @@ class LandController:
                 print("[dry-run] %d uncrawled orphan(s) would be pruned" % orphans)
                 for url, depth in orphan_sample:
                     print("    - [d%s] %s" % (depth, url))
+            print("[dry-run] --expect=%d binds the deletion to this count" % going)
             return 1
+
+        if expect is not None and going != expect:
+            print('%d expression(s) to delete, %d expected: nothing deleted'
+                  % (going, expect))
+            return 0
 
         # --force skips the question, as for `embedding reset`, and prints
         # the announcement in its place; the dry run and the cascade check

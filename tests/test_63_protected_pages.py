@@ -216,6 +216,48 @@ class TestDelete:
         left = {page.url for page in m.Expression.select()}
         assert left == {made[key].url for key in PROTECTED}
 
+    @pytest.mark.parametrize('options, count', [
+        ({'maxrel': 1}, 2),
+        ({'prune_orphans': True}, 1),
+        ({'maxrel': 1, 'prune_orphans': True}, 3),
+        ({}, 7),
+    ])
+    def test_expect_binds_a_deletion_to_its_preview(self, pages, capsys,
+                                                    options, count):
+        """The dry run gives the count, protected pages left out, and the
+        deletion refuses any other one without writing (C4i, AG10)."""
+        env, land, made = pages
+        m, core, controller = env["model"], env["core"], env["controller"]
+        m.Expression.create(land=land, domain=made['plain'].domain, depth=1,
+                            url='https://p.org/orphan')
+
+        controller.LandController.delete(
+            core.Namespace(name='p', dry_run="TRUE", **options))
+        assert '[dry-run] --expect=%d' % count in capsys.readouterr().out
+
+        refused = controller.LandController.delete(core.Namespace(
+            name='p', force=True, expect=str(count + 1), **options))
+        assert refused == 0
+        assert ('%d expression(s) to delete, %d expected: nothing deleted'
+                % (count, count + 1)) in capsys.readouterr().out
+        assert m.Expression.select().count() == 7
+
+        done = controller.LandController.delete(core.Namespace(
+            name='p', force=True, expect=str(count), **options))
+        assert done == 1
+        assert m.Expression.select().count() == 7 - count
+
+    @pytest.mark.parametrize('value', ['', 'x', '-1', '2.0'])
+    def test_expect_that_is_no_count_deletes_nothing(self, pages, capsys,
+                                                     value):
+        env, _land, _made = pages
+        m, core, controller = env["model"], env["core"], env["controller"]
+        ret = controller.LandController.delete(
+            core.Namespace(name='p', force=True, expect=value))
+        assert ret == 0
+        assert '--expect takes the count' in capsys.readouterr().out
+        assert m.Expression.select().count() == 6
+
     def test_prune_orphans_spares_a_protected_orphan(self, fresh_db):
         m, core = fresh_db["model"], fresh_db["core"]
         land = m.Land.create(name='o', description='d')
