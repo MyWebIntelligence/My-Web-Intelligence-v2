@@ -2561,10 +2561,13 @@ class EmbeddingController:
         Args:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional argument 'limit'
-                restricts the number of expressions to process.
+                restricts the number of expressions split into paragraphs, and
+                bounds no cost; 'maxtexts' bounds the texts sent to the
+                provider, the other paragraphs wait for the next run.
 
         Returns:
-            int: 1 if generation completed successfully, 0 if land not found.
+            int: 1 if generation completed successfully, 0 if land not found
+                or if 'maxtexts' is no count.
 
         Notes:
             Uses the embedding provider specified in settings (fake, http,
@@ -2579,9 +2582,17 @@ class EmbeddingController:
         if land is None:
             print(f'Land "{args.name}" not found')
             return 0
+        # Read here, not by get_arg_option: a value that is no count must refuse,
+        # never pass for an absent option and send every text.
+        max_texts = getattr(args, 'maxtexts', None)
+        if max_texts is not None:
+            if not str(max_texts).isdecimal() or int(max_texts) == 0:
+                print('--maxtexts takes a number of texts, 1 at least')
+                return 0
+            max_texts = int(max_texts)
         from .embedding_pipeline import generate_embeddings_for_paragraphs
         created_p, created_e = generate_embeddings_for_paragraphs(
-            land, limit_expressions=limit or None)
+            land, limit_expressions=limit or None, max_texts=max_texts)
         print(f"Paragraphs created: {created_p}, embeddings created: {created_e}")
         return 1
 
@@ -2603,7 +2614,8 @@ class EmbeddingController:
 
         Returns:
             int: 1 if similarity computation completed successfully, 0 if land
-                not found.
+                not found, if its vectors come from several models, or if the
+                NLI method has no model. Nothing is then deleted nor stored.
 
         Notes:
             Methods: 'cosine' (vector similarity), 'cosine_lsh' (LSH-based),
@@ -2623,15 +2635,25 @@ class EmbeddingController:
         if land is None:
             print(f'Land "{args.name}" not found')
             return 0
+        from .embedding_pipeline import land_vector_models
+        models = land_vector_models(land)
+        if len(models) > 1:
+            print(f"[embedding similarity] vectors of several models ({', '.join(models)}): "
+                  "nothing computed. Run embedding reset, then embedding generate.")
+            return 0
         if method and method.lower() in ('nli', 'ann+nli', 'semantic'):
-            from .semantic_pipeline import run_semantic_similarity
-            count = run_semantic_similarity(
-                land,
-                backend=backend,
-                top_k=top_k,
-                minrel=minrel,
-                max_pairs=max_pairs,
-            )
+            from .semantic_pipeline import NoNliModel, run_semantic_similarity
+            try:
+                count = run_semantic_similarity(
+                    land,
+                    backend=backend,
+                    top_k=top_k,
+                    minrel=minrel,
+                    max_pairs=max_pairs,
+                )
+            except NoNliModel as e:
+                print(f"[embedding similarity] {e}. The former relations are kept.")
+                return 0
             print(f"NLI relations stored: {count}")
         else:
             from .embedding_pipeline import compute_paragraph_similarities
@@ -2670,6 +2692,8 @@ class EmbeddingController:
             Provides actionable suggestions for missing dependencies.
         """
         import importlib
+
+        from .embedding_pipeline import PROVIDERS
         ok = True
         suggestions = []
         # Provider
@@ -2723,6 +2747,10 @@ class EmbeddingController:
             suggestions.append(
                 "Ensure Ollama is running locally and the embedding model is pulled (e.g., 'ollama "
                 "pull nomic-embed-text').")
+        elif (prov or 'fake').lower() not in PROVIDERS:
+            ok = False
+            print("Unknown provider")
+            suggestions.append(f"Set settings.embed_provider to one of {', '.join(PROVIDERS)}.")
 
         # ANN libs (FAISS only)
         try:

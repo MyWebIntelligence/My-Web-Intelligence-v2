@@ -1830,8 +1830,12 @@ Flux type
 ## Commandes & paramètres
 - Générer les embeddings :
   ```bash
-  uv run python mywi.py embedding generate --name=LAND [--limit N]
+  uv run python mywi.py embedding generate --name=LAND [--limit N] [--maxtexts N]
   ```
+  `--limit` borne les pages découpées en paragraphes, pas la dépense : tout paragraphe
+  du land sans vecteur est ensuite envoyé. `--maxtexts N` est le budget : N textes
+  distincts au plus partent chez le fournisseur, les autres attendent le lancement
+  suivant. Un calcul de similarité remplace toutes les paires du land pour sa méthode.
 - Calculer les similarités (au choix) :
   - Cosinus (exact) :
     ```bash
@@ -1866,7 +1870,8 @@ Flux type
   - Réinitialiser les embeddings d'un land : `uv run python mywi.py embedding reset --name=LAND` (demande une confirmation `Y` ; `--force` la contourne)
 
 ## Dépannage & précautions
-- « Partout `score_raw=0.5` et `score=0` » → repli neutre ; installer les extras ML ou passer au modèle EN sûr.
+- « no NLI model » → sans modèle, la méthode `nli` n'écrit rien et garde les relations d'avant ; installer les extras ML ou passer au modèle EN sûr. Des relations toutes à `score=0`, `score_raw=0.5` viennent d'une version antérieure, qui écrivait alors chaque paire comme neutre : les recalculer.
+- « vectors of several models » → le modèle de vecteurs a changé entre deux `embedding generate` : lancer `embedding reset`, puis `embedding generate`.
 - « Pas de colonne `score_raw` » → lancer une fois `uv run python mywi.py db migrate`.
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
@@ -1928,7 +1933,7 @@ Repères rapides pour arbitrer entre vitesse et qualité :
 - Le modèle NLI par défaut peut être multilingue (basé sur DeBERTa) et nécessiter `sentencepiece`.
 - Alternative sûre (anglais) : `typeform/distilbert-base-uncased-mnli`.
 - À configurer dans `settings.py:nli_model_name`.
-- Si des dépendances manquent, le code peut se replier sur un prédicteur neutre (`score=0`, `score_raw=0.5`).
+- Si aucun modèle ne se charge, la commande sort avec le code `1` et n'écrit aucune relation.
 
 ## Progression & logs
 
@@ -2191,7 +2196,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Export des tags** : `uv run python mywi.py tag export`
 - **Mise à jour des heuristiques** : `uv run python mywi.py heuristic update [--land=X] [--html] [--fetch-missing --limit=N]`
 - **Embeddings & similarité** :
-  - Génération : `uv run python mywi.py embedding generate --name=LAND [--limit N]`
+  - Génération : `uv run python mywi.py embedding generate --name=LAND [--limit N] [--maxtexts N]`
   - Similarité : `uv run python mywi.py embedding similarity --name=LAND [--threshold 0.85] [--method cosine]`
 
 ### Notes d'implémentation

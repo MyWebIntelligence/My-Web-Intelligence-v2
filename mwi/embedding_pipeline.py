@@ -24,6 +24,8 @@ from . import model
 # extra migration.
 METHOD_VERBATIM = 'verbatim'
 
+PROVIDERS = ('fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama')
+
 
 def _clean_text(s: str) -> str:
     """Clean and normalize text by collapsing whitespace.
@@ -310,7 +312,8 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
     Note:
         Provider is determined by settings.embed_provider.
         Supported providers: fake, http, openai, mistral, gemini,
-        huggingface, ollama. Falls back to fake for unknown providers.
+        huggingface, ollama. An unknown name raises ValueError: a typo must
+        not pass invented vectors off as those of a model.
     """
     provider = (settings.embed_provider or 'fake').lower()
     if provider == 'fake':
@@ -327,18 +330,22 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
         return _huggingface_embed(texts)
     elif provider == 'ollama':
         return _ollama_embed(texts)
-    else:
-        # Fallback to fake for unknown provider
-        return _fake_embed(texts)
+    raise ValueError(f"Unknown embedding provider: {settings.embed_provider} "
+                     f"(one of {', '.join(PROVIDERS)})")
 
 
 def generate_embeddings_for_paragraphs(
-        land: model.Land, limit_expressions: int | None = None) -> Tuple[int, int]:
+        land: model.Land, limit_expressions: int | None = None,
+        max_texts: int | None = None) -> Tuple[int, int]:
     """Create Paragraph rows from readable content and generate embeddings.
 
     Args:
         land: Land object containing expressions to process.
-        limit_expressions: Optional limit on number of expressions to process.
+        limit_expressions: Optional limit on number of expressions to split.
+            It bounds no cost: every paragraph of the land without a vector
+            is then taken.
+        max_texts: Optional budget, in distinct texts sent to the provider.
+            The paragraphs beyond it wait for the next run.
 
     Returns:
         Tuple of (paragraphs_created, embeddings_created) counts.
@@ -390,7 +397,18 @@ def generate_embeddings_for_paragraphs(
                 (~model.Paragraph.id.in_(
                     model.ParagraphEmbedding.select(model.ParagraphEmbedding.paragraph)
                 )))
+         .order_by(model.Paragraph.id)
          )
+    sent = 0
+
+    def persist() -> int:
+        nonlocal sent
+        created, asked = _persist_embeddings(
+            batch_ids, batch, batch_hashes,
+            None if max_texts is None else max_texts - sent)
+        sent += asked
+        return created
+
     batch: List[str] = []
     batch_ids: List[int] = []
     batch_hashes: List[str] = []
@@ -399,13 +417,12 @@ def generate_embeddings_for_paragraphs(
         batch_ids.append(row.id)
         batch_hashes.append(row.text_hash)
         if len(batch) >= settings.embed_batch_size:
-            embeddings_created += _persist_embeddings(batch_ids, batch,
-                                                      batch_hashes)
+            embeddings_created += persist()
             batch, batch_ids, batch_hashes = [], [], []
     if batch:
-        embeddings_created += _persist_embeddings(batch_ids, batch,
-                                                  batch_hashes)
+        embeddings_created += persist()
 
+    print(f"[embedding generate] {sent} texts sent, {q.count()} paragraphs without a vector")
     return paragraphs_created, embeddings_created
 
 
@@ -437,17 +454,18 @@ def _known_vectors(hashes: List[str]) -> Dict[str, Tuple[str, float]]:
     return known
 
 
-def _persist_embeddings(ids: List[int], texts: List[str],
-                        hashes: List[str]) -> int:
+def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
+                        max_texts: int | None = None) -> Tuple[int, int]:
     """Generate and persist embeddings for a paragraph batch.
 
     Args:
         ids: List of paragraph IDs.
         texts: List of corresponding text strings.
         hashes: List of corresponding text hashes.
+        max_texts: At most so many texts sent to the provider.
 
     Returns:
-        Number of embedding records created.
+        Number of embedding records created, number of texts sent.
 
     Note:
         Computes L2 norm and stores embeddings as JSON in database.
@@ -460,6 +478,8 @@ def _persist_embeddings(ids: List[int], texts: List[str],
     for h, text in zip(hashes, texts):
         if h not in known:
             todo.setdefault(h, text)
+    if max_texts is not None:
+        todo = dict(list(todo.items())[:max_texts])
 
     if todo:
         # zip() truncates when the provider returns fewer vectors than asked,
@@ -483,7 +503,39 @@ def _persist_embeddings(ids: List[int], texts: List[str],
                     model_name=settings.embed_model_name,
                 )
                 created += 1
-    return created
+    return created, len(todo)
+
+
+def land_vector_models(land: model.Land) -> List[str]:
+    """Names of the models that gave the vectors of a land, in order.
+
+    The vectors of two models have neither the same dimension nor the same
+    axes: their cosine says nothing.
+    """
+    rows = (model.ParagraphEmbedding
+            .select(model.ParagraphEmbedding.model_name)
+            .join(model.Paragraph)
+            .join(model.Expression)
+            .where(model.Expression.land == land)
+            .distinct())
+    return sorted(row.model_name or 'unknown' for row in rows)
+
+
+def delete_land_pairs(land: model.Land, method: str) -> None:
+    """Delete every pair of a land that a run of `method` writes again.
+
+    The whole land, not the paragraphs the run loads: under --minrel, the
+    pairs of the pages left out would stay, computed under other options. A
+    subquery, not a list of ids, which meets SQLite's limit on parameters.
+    """
+    paragraphs = (model.Paragraph
+                  .select(model.Paragraph.id)
+                  .join(model.Expression)
+                  .where(model.Expression.land == land))
+    model.ParagraphSimilarity.delete().where(
+        (model.ParagraphSimilarity.source_paragraph.in_(paragraphs)) &
+        (model.ParagraphSimilarity.method.in_([method, METHOD_VERBATIM]))
+    ).execute()
 
 
 def _cosine(a: List[float], b: List[float]) -> float:
@@ -551,6 +603,7 @@ def compute_paragraph_similarities(
                   on=(model.ParagraphEmbedding.paragraph
                       == model.Paragraph.id))
             .where(model.Expression.land == land)
+            .order_by(model.Paragraph.id)
             )
     if isinstance(minrel, int) and minrel > 0:
         rows = rows.where(model.Expression.relevance >= minrel)
@@ -564,12 +617,7 @@ def compute_paragraph_similarities(
 
     # Clear existing similarities for this land to avoid duplicates. The
     # verbatim rows are produced by the same run, so they are cleared with it.
-    land_para_ids = [pid for pid, _, _, _ in data]
-    if land_para_ids:
-        model.ParagraphSimilarity.delete().where(
-            (model.ParagraphSimilarity.source_paragraph.in_(land_para_ids)) &
-            (model.ParagraphSimilarity.method.in_([meth, METHOD_VERBATIM]))
-        ).execute()
+    delete_land_pairs(land, meth)
 
     # Select compute strategy
     algo = (meth or 'cosine').lower()
@@ -586,10 +634,14 @@ def compute_paragraph_similarities(
 
     # Make the split visible without an SQL query: on lands full of repeated
     # boilerplate the verbatim volume is what you have to bound (--maxpairs).
-    if land_para_ids:
+    if data:
         verbatim = (model.ParagraphSimilarity
                     .select()
-                    .where((model.ParagraphSimilarity.source_paragraph.in_(land_para_ids)) &
+                    .join(model.Paragraph,
+                          on=(model.ParagraphSimilarity.source_paragraph
+                              == model.Paragraph.id))
+                    .join(model.Expression)
+                    .where((model.Expression.land == land) &
                            (model.ParagraphSimilarity.method == METHOD_VERBATIM))
                     .count())
         print(f"{total - verbatim} paires {meth}, {verbatim} paires {METHOD_VERBATIM}")

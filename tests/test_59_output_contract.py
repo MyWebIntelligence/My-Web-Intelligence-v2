@@ -124,6 +124,18 @@ MEDIA_FAILED = re.compile(r"^\[(medianalyse|reanalyze)\] (\d+) failed$", re.MULT
 MEDIA_UNEXPECTED = re.compile(
     r"^\[reanalyze\] (\d+) non-conforming media, (\d+) expected: nothing deleted$",
     re.MULTILINE)
+# --- the embedding verbs (C4h) -------------------------------------------------
+EMBEDDING_CREATED = re.compile(
+    r"^Paragraphs created: (\d+), embeddings created: (\d+)$", re.MULTILINE)
+EMBEDDING_SENT = re.compile(
+    r"^\[embedding generate\] (\d+) texts sent, (\d+) paragraphs without a vector$",
+    re.MULTILINE)
+SIMILARITIES = re.compile(r"^Similarities stored: (\d+)$", re.MULTILINE)
+SIMILARITIES_SPLIT = re.compile(
+    r"^(\d+) paires (cosine|cosine_lsh), (\d+) paires verbatim$", re.MULTILINE)
+EMBEDDING_DELETED = re.compile(
+    r"^Deleted land=(.+): paragraphs=(\d+), embeddings=(\d+), similarities=(\d+)$",
+    re.MULTILINE)
 
 
 def _land(env, name, lang="fr"):
@@ -573,6 +585,34 @@ class TestMediaLines:
             name="result_unexpected", minwidth=200, minheight=200, suppress=True,
             expect="4"))
         assert MEDIA_UNEXPECTED.findall(capsys.readouterr().out) == [("1", "4")]
+
+
+class TestEmbeddingLines:
+    """The lines of the embedding verbs, read by the service since C4h."""
+
+    def test_each_report(self, fresh_db, monkeypatch, capsys):
+        controller, core = fresh_db["controller"].EmbeddingController, fresh_db["core"]
+        monkeypatch.setattr(fresh_db["controller"].settings, "embed_provider", "fake")
+        land = _land(fresh_db, "result_embedding")
+        for n, readable in enumerate(("mot " * 60, "mot " * 60, "sujet " * 60)):
+            _page(fresh_db["model"], land, "https://embedding.example/%d" % n,
+                  readable=readable)
+        capsys.readouterr()
+
+        controller.generate(core.Namespace(name="result_embedding", maxtexts="9"))
+        out = capsys.readouterr().out
+        assert EMBEDDING_CREATED.findall(out) == [("3", "3")], out
+        assert EMBEDDING_SENT.findall(out) == [("2", "0")], out
+
+        controller.similarity(core.Namespace(
+            name="result_embedding", method="cosine", threshold=0.0))
+        out = capsys.readouterr().out
+        assert SIMILARITIES.findall(out) == ["3"], out
+        assert SIMILARITIES_SPLIT.findall(out) == [("2", "cosine", "1")], out
+
+        controller.reset(core.Namespace(name="result_embedding", force=True))
+        out = capsys.readouterr().out
+        assert EMBEDDING_DELETED.findall(out) == [("result_embedding", "3", "3", "3")], out
 
 
 # Each verb is run on a land that does not exist, with what it checks before

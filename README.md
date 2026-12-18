@@ -1795,9 +1795,12 @@ Typical flow
 ## Commands & Parameters
 - Generate embeddings:
   ```bash
-  uv run python mywi.py embedding generate --name=LAND [--limit N]
+  uv run python mywi.py embedding generate --name=LAND [--limit N] [--maxtexts N]
   ```
-- Compute similarities (pick one):
+  `--limit` bounds the pages split into paragraphs, not the cost: every paragraph of
+  the land without a vector is then sent. `--maxtexts N` is the budget: at most N
+  distinct texts are sent to the provider, the others wait for the next run.
+- Compute similarities (pick one; a run replaces every pair of the land for its method):
   - Cosine (exact):
     ```bash
     uv run python mywi.py embedding similarity --name=LAND --method=cosine \
@@ -1831,7 +1834,8 @@ Typical flow
   - Reset embeddings for a land: `uv run python mywi.py embedding reset --name=LAND` (asks for `Y` confirmation; `--force` skips it)
 
 ## Troubleshooting & Caution
-- “All `score_raw=0.5` and `score=0`” → neutral fallback; install ML extras or switch to the safe EN model.
+- “no NLI model” → the method `nli` stores nothing without a model, and keeps the former relations; install ML extras or switch to the safe EN model. Relations that are all `score=0`, `score_raw=0.5` come from an earlier version, which stored every pair as neutral in that case: compute them again.
+- “vectors of several models” → the embedding model changed between two `embedding generate`: run `embedding reset`, then `embedding generate`.
 - “No `score_raw` column” → run `uv run python mywi.py db migrate` once.
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
@@ -1893,7 +1897,7 @@ Quick guidelines for speed vs. quality:
 - Default NLI model can be multilingual (DeBERTa‑based) and may require `sentencepiece`.
 - Safe alternative (English): `typeform/distilbert-base-uncased-mnli`.
 - Configure in `settings.py:nli_model_name`.
-- If dependencies are missing, the code can fall back to a neutral predictor (`score=0`, `score_raw=0.5`).
+- If no model can be loaded, the command exits with `1` and stores no relation.
 
 ## Progress & Logs
 
@@ -2156,7 +2160,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Tag Export**: `uv run python mywi.py tag export`
 - **Heuristics Update**: `uv run python mywi.py heuristic update [--land=X] [--html] [--fetch-missing --limit=N]`
 - **Embeddings & Similarity**:
-  - Generate: `uv run python mywi.py embedding generate --name=LAND [--limit N]`
+  - Generate: `uv run python mywi.py embedding generate --name=LAND [--limit N] [--maxtexts N]`
   - Similarity: `uv run python mywi.py embedding similarity --name=LAND [--threshold 0.85] [--method cosine]`
 
 ### Implementation Notes

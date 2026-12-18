@@ -15,7 +15,12 @@ from typing import List, Tuple, Dict, Optional, Callable, Set
 
 import settings
 from . import model
-from .embedding_pipeline import METHOD_VERBATIM
+from .embedding_pipeline import METHOD_VERBATIM, delete_land_pairs
+
+
+class NoNliModel(RuntimeError):
+    """No NLI model can be loaded: there is no relation to store."""
+
 
 # Cached PRAGMA result for paragraph_similarity.score_raw, declared at
 # module level instead of being created on first use inside the
@@ -52,6 +57,7 @@ def _load_vectors_for_land(
                   on=(model.ParagraphEmbedding.paragraph
                       == model.Paragraph.id))
             .where(model.Expression.land == land)
+            .order_by(model.Paragraph.id)
             )
     if isinstance(minrel, int) and minrel > 0:
         rows = rows.where(model.Expression.relevance >= minrel)
@@ -487,6 +493,9 @@ def run_semantic_similarity(
     Returns:
         Number of paragraph similarity pairs written to the database.
 
+    Raises:
+        NoNliModel: When no NLI model can be loaded. The former relations stay.
+
     Notes:
         - Removes existing 'nli' method similarities before inserting new ones
         - Only pairs paragraphs from different expressions
@@ -496,6 +505,7 @@ def run_semantic_similarity(
     """
     data = _load_vectors_for_land(land, minrel=minrel)
     if not data:
+        delete_land_pairs(land, 'nli')
         return 0
     pid_list = [pid for pid, _, _, _ in data]
     vec_list = [vec for _, _, vec, _ in data]
@@ -510,16 +520,6 @@ def run_semantic_similarity(
     )
     idx = _get_index(chosen_backend, dim, vec_list)
     print("🔎 ANN index ready.", flush=True)
-
-    # Remove existing 'nli' similarities for these paragraphs to avoid
-    # duplicates. The verbatim rows produced by this same run go with them.
-    if pid_list:
-        (model.ParagraphSimilarity
-         .delete()
-         .where((model.ParagraphSimilarity.source_paragraph.in_(pid_list)) &
-                (model.ParagraphSimilarity.method.in_(['nli',
-                                                       METHOD_VERBATIM])))
-         ).execute()
 
     # Build candidate pairs (i<j to avoid duplicates)
     pairs_idx: List[Tuple[int, int]] = []
@@ -563,6 +563,13 @@ def run_semantic_similarity(
         if max_pairs and len(pairs_idx) >= max_pairs:
             break
 
+    # The model is loaded before anything is deleted: without one, every pair
+    # would be stored as neutral in the place of the relations already computed.
+    if pairs_idx:
+        predictor = _get_nli_predictor()
+        if _nli_backend == 'fallback':
+            raise NoNliModel("no NLI model: install the ml extra, or set nli_model_name")
+    delete_land_pairs(land, 'nli')
     if verbatim_rows:
         _flush_similarities(verbatim_rows)
         print(f"📎 Verbatim pairs (identical text, not scored): "
@@ -576,7 +583,6 @@ def run_semantic_similarity(
     batch_size = int(getattr(settings, 'nli_batch_size', 64) or 64)
     total = 0
     to_insert: List[Dict] = []
-    predictor = _get_nli_predictor()
     if _nli_backend:
         print(f"🧠 NLI backend: {_nli_backend}", flush=True)
     print(f"⚖️ Scoring with NLI in batches of {batch_size}…", flush=True)

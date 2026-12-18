@@ -292,6 +292,11 @@ def command_input():
                         type=int,
                         help='Number of LSH hyperplanes/bits (for cosine_lsh method)',
                         nargs='?')
+    parser.add_argument('--maxtexts',
+                        type=str,
+                        help='For embedding generate: send at most N texts to the '
+                             'provider; the other paragraphs wait for the next run',
+                        default=None)
     parser.add_argument('--maxpairs',
                         type=int,
                         help='Max number of similarity pairs to insert (cap)',

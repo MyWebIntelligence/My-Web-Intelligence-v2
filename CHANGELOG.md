@@ -1580,6 +1580,27 @@ protected after a crawl or `land readable` selected it keeps its text:
   and nothing is deleted (exit `1`) when the non-conforming media are no
   longer `N`. Without `--expect`, the command does what it did.
 
+### Added — `embedding generate --maxtexts=N`, a budget for the vectors
+
+- At most `N` distinct texts are sent to the provider; the other paragraphs
+  wait for the next run. `--limit` bounds the pages split, never the cost:
+  a first lot of ten pages paid for every paragraph of the land.
+- A new line closes the report: `[embedding generate] <n> texts sent, <m>
+  paragraphs without a vector`. The existing line does not change.
+
+### Fixed — similarities of one run, of one model, and of a real model
+
+- `embedding similarity` replaces every pair of the land for its method.
+  With `--minrel`, the pairs of the pages left out stayed, computed under
+  other options.
+- It refuses, with exit code `1`, to compare the vectors of several models.
+- `--method=nli` without a loadable model exits with `1` and keeps the former
+  relations. It deleted them and stored every pair as neutral.
+- An unknown `embed_provider` raises an error, and `embedding check` says so.
+  It gave the local test vectors under the name of the model.
+- Paragraphs are read in the order of their ids: the pairs kept under
+  `--maxpairs` no longer depend on the query plan.
+
 ## [2.0.0] - 2026-11-25
 
 ### BREAKING — read this first if an automation suddenly stops working
