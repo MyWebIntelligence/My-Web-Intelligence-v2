@@ -1625,9 +1625,7 @@ class LandController:
                     & (model.Expression.land == land)).exists()
                 if not core.add_expression(land, url):
                     refused += 1
-                    removed = model.RemovedExpression.select().where(
-                        (model.RemovedExpression.land == land)
-                        & (model.RemovedExpression.url == stored)).exists()
+                    removed = core._removed_from_land(land, stored)
                     reason = 'removed from this land' if removed else 'not crawlable'
                     print(f"Refused URL: {url} ({reason})")
                 elif known:

@@ -11,7 +11,7 @@ import datetime
 
 import pytest
 
-from mwi import core, trash
+from mwi import controller, core, trash, url_normalizer
 
 NOW = datetime.datetime(2026, 12, 17, 10, 0, 0)
 
@@ -182,6 +182,125 @@ class TestRemove:
         m, land, p = corpus
         remove(m, land, p['A'])
         assert core.add_expression(land, 'https://x.org/A') is False
+
+
+class TestVariantOfARemovedAddress:
+    """The trash keeps the address as it was stored; the rules that
+    normalize the addresses coming in may have changed since."""
+
+    OLD = 'http://www.t.example/gone/'
+    NEW = 'https://t.example/gone'
+
+    @pytest.fixture()
+    def removed(self, corpus, monkeypatch):
+        """Page OLD removed from land `l`, then rules that give NEW."""
+        m, land, _ = corpus
+        self.rules(monkeypatch)
+        page = core.add_expression(land, self.OLD)
+        assert page.url == self.OLD
+        assert remove(m, land, page) == 1
+        self.canonical(monkeypatch)
+        return m, land
+
+    @staticmethod
+    def rules(monkeypatch, **rules):
+        monkeypatch.setattr(url_normalizer.settings, 'url_normalization',
+                            rules, raising=False)
+
+    def canonical(self, monkeypatch):
+        self.rules(monkeypatch, force_https=True, strip_www=True,
+                   trailing_slash='strip')
+
+    @pytest.mark.parametrize('address', [
+        NEW, OLD, 'http://t.example/gone', 'https://www.t.example/gone/#a'])
+    def test_every_form_is_refused(self, removed, address):
+        m, land = removed
+        assert core.add_expression(land, address) is False
+        assert not m.Expression.select().where(
+            m.Expression.url.contains('t.example')).exists()
+        assert not m.Domain.select().where(
+            m.Domain.name == 't.example').exists()
+
+    def test_the_purge_keeps_the_refusal(self, removed):
+        m, land = removed
+        assert trash.purge(args(ids=str(entries(m)[0].id)), now=NOW) == 1
+        assert core.add_expression(land, self.NEW) is False
+
+    def test_another_land_and_another_address_are_free(self, removed):
+        m, land = removed
+        other = m.Land.create(name='o', description='d')
+        assert core.add_expression(other, self.NEW).url == self.NEW
+        assert core.add_expression(land, self.NEW + '/more')
+
+    def test_a_restoration_lifts_the_refusal(self, removed):
+        m, land = removed
+        assert core.add_expression(land, self.NEW) is False
+        assert trash.restore(args(ids=str(entries(m)[0].id)), now=NOW) == 1
+        assert core.add_expression(land, self.NEW).url == self.NEW
+
+    def test_a_removal_after_a_first_read_is_seen(self, corpus, monkeypatch):
+        m, land, p = corpus
+        self.rules(monkeypatch)
+        pages = [core.add_expression(land, 'http://www.t.example/%d/' % n)
+                 for n in range(2)]
+        self.canonical(monkeypatch)
+        for n, page in enumerate(pages):
+            remove(m, land, page)
+            assert core.add_expression(
+                land, 'https://t.example/%d' % n) is False
+
+    def test_rules_changed_after_a_first_read_are_seen(self, corpus,
+                                                       monkeypatch):
+        m, land, _ = corpus
+        self.rules(monkeypatch)
+        remove(m, land, core.add_expression(land, self.OLD))
+        assert core.add_expression(land, 'https://t.example/other')
+        self.canonical(monkeypatch)
+        assert core.add_expression(land, self.NEW) is False
+
+    def test_a_removed_duplicate_keeps_the_page_present(self, corpus,
+                                                        monkeypatch):
+        m, land, _ = corpus
+        self.rules(monkeypatch)
+        kept = core.add_expression(land, self.NEW)
+        remove(m, land, core.add_expression(land, self.OLD))
+        self.canonical(monkeypatch)
+        assert core.add_expression(land, self.OLD).id == kept.id
+
+    def test_a_link_to_a_variant_is_counted_as_removed(self, removed):
+        m, land = removed
+        source = m.Expression.get(m.Expression.url == 'https://x.org/B')
+        seen = []
+        token = core._REMOVED_LINK_SINK.set(seen.append)
+        try:
+            assert core.link_expression(land, source, self.NEW) is False
+        finally:
+            core._REMOVED_LINK_SINK.reset(token)
+        assert seen == [self.NEW]
+
+    def test_addurl_names_the_reason(self, removed, capsys):
+        controller.LandController.addurl(
+            core.Namespace(land='l', urls=self.NEW, path=None))
+        assert 'Refused URL: %s (removed from this land)' % self.NEW \
+            in capsys.readouterr().out
+
+    def test_each_address_of_the_trash_is_normalized_once(self, corpus,
+                                                          monkeypatch):
+        # A crawl adds thousands of links: the trash is not normalized again
+        # for each of them.
+        m, land, _ = corpus
+        self.rules(monkeypatch)
+        pages = [core.add_expression(land, 'http://www.t.example/%d/' % n)
+                 for n in range(20)]
+        remove(m, land, *pages)
+        self.canonical(monkeypatch)
+        calls = []
+        normalize = url_normalizer.normalize_url
+        monkeypatch.setattr(url_normalizer, 'normalize_url',
+                            lambda url: calls.append(url) or normalize(url))
+        for n in range(30):
+            assert core.add_expression(land, 'https://free.example/%d' % n)
+        assert len(calls) == 20 + 30
 
 
 class TestRestore:

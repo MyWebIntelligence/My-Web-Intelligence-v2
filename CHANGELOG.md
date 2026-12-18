@@ -243,6 +243,22 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   format (four columns) does not change; a simulation still maps its plan.
 - Tests: `tests/test_70_text_pipelines.py::TestMappingAfterSuccess`.
 
+### Fixed — a removed address does not come back under another form
+
+- **The defect.** An address coming in is normalized, then was compared
+  with the address kept in the trash as it was stored. Once the rules had
+  changed (`url_normalization`), a page removed as
+  `http://www.example.org/old/` came back as `https://example.org/old`,
+  and even under the very address removed.
+- **The fix.** The address of the trash is compared on its form under the
+  current rules, for every route that adds a page (`land addurl`, search,
+  crawl, readable) and after a purge too. Another land is not concerned,
+  and a restoration lifts the refusal. A page the land already holds is
+  still returned when a duplicate of it was removed. The links refused this
+  way are counted by the crawl, and `land addurl` names the reason.
+- Each row of the trash is normalized once per process and set of rules.
+- Tests: `tests/test_65_trash.py::TestVariantOfARemovedAddress`.
+
 ### Fixed — `land normalize` gives no page an address of the trash
 
 - **The defect.** A rename did not read `removedexpression`: a page could

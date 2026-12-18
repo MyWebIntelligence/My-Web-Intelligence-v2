@@ -15,7 +15,7 @@ from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import date, datetime, timedelta, timezone
 from os import path
-from typing import Callable, Dict, List, Literal, Optional, Union
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 from urllib.parse import urlparse, urljoin, quote, unquote
 
 import aiohttp
@@ -3058,24 +3058,25 @@ def add_expression(land: model.Land, url: str,
         - Returns existing expression if URL already exists in the land.
         - Returns False for non-crawlable URLs (PDFs, images, etc.).
         - Returns False for an address of `removedexpression` in this land
-          (removed, or purged and kept as an exclusion), checked after
-          normalization. Only a restoration lifts it.
+          (removed, or purged and kept as an exclusion) and for its
+          variants, both compared after normalization. Only a restoration
+          lifts it. A page the land already holds is returned, even when a
+          variant of it was removed.
     """
     from mwi.url_normalizer import normalize_url
     raw_url = url
     url = normalize_url(url)
-    # An address removed from this land stays out of it, whichever route
-    # brings it back (search, import, link, normalization): the trash and
-    # exclusion register of migration 018 holds it in its stored form.
-    if _removed_from_land(land, url):
-        return False
     if is_crawlable(url):
-        domain_name = get_domain_name(url)
-        domain = model.Domain.get_or_create(name=domain_name)[0]
         expression = model.Expression.get_or_none(
             model.Expression.url == url,
             model.Expression.land == land)
         if expression is None:
+            # An address removed from this land stays out of it, whichever
+            # route brings it back (search, import, link, normalization).
+            if _removed_from_land(land, url):
+                return False
+            domain_name = get_domain_name(url)
+            domain = model.Domain.get_or_create(name=domain_name)[0]
             expression = model.Expression.create(
                 land=land,
                 domain=domain,
@@ -3086,12 +3087,47 @@ def add_expression(land: model.Land, url: str,
     return False
 
 
+class _RemovedForms:
+    """The normalized addresses of `removedexpression`, as read through one
+    connection under one set of rules: row ids by (land id, address)."""
+
+    def __init__(self, connection: Any, rules: str) -> None:
+        self.connection = connection
+        self.rules = rules
+        self.last = 0
+        self.rows: Dict[Tuple[int, str], List[int]] = {}
+
+
+_removed_forms: Optional[_RemovedForms] = None
+
+
 def _removed_from_land(land: model.Land, url: str) -> bool:
     """Tell whether the normalized `url` is an address removed from `land`
-    or excluded from it (`removedexpression`)."""
-    return model.RemovedExpression.select().where(
-        (model.RemovedExpression.land == land)
-        & (model.RemovedExpression.url == url)).exists()
+    or excluded from it (`removedexpression`).
+
+    The trash keeps the address the page had, normalized under the rules of
+    its day or not at all: it is compared on its form under the current
+    rules. Each row is normalized once. Ids only grow (AUTOINCREMENT), so a
+    call reads the rows added since the last one, by any process; a match is
+    read again in the base, since a restoration deletes its row.
+    """
+    global _removed_forms
+    from mwi.url_normalizer import _get_rules, normalize_url
+    trash = model.RemovedExpression
+    connection, rules = model.DB.connection(), repr(_get_rules())
+    forms = _removed_forms
+    if (forms is None or forms.connection is not connection
+            or forms.rules != rules):
+        forms = _removed_forms = _RemovedForms(connection, rules)
+    for row_id, land_id, stored in (
+            trash.select(trash.id, trash.land, trash.url)
+            .where(trash.id > forms.last).order_by(trash.id).tuples()):
+        forms.rows.setdefault(
+            (land_id, normalize_url(stored)), []).append(row_id)
+        forms.last = row_id
+    ids = forms.rows.get((land.id, url))
+    return bool(ids) and trash.select().where(
+        (trash.land == land) & trash.id.in_(ids)).exists()
 
 
 def _note_removed_link(land: model.Land, url: str) -> None:

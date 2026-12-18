@@ -2080,7 +2080,7 @@ Le verbe recrée la table et ses déclencheurs s'ils manquent, reconstruit l'ind
 
 ## Retirer, restaurer et purger des pages
 
-La migration 018 donne une corbeille à chaque corpus. Un retrait archive les pages avec ce qui en dépend, puis les supprime ; leur adresse ne revient ni par la collecte, ni par une recherche, ni par un import, ni par un lien. D'abord l'aperçu (MyWebAPI le fait par `POST /lands/{name}/remove/preview`), puis le retrait sur l'empreinte de l'aperçu :
+La migration 018 donne une corbeille à chaque corpus. Un retrait archive les pages avec ce qui en dépend, puis les supprime ; leur adresse ne revient ni par la collecte, ni par une recherche, ni par un import, ni par un lien, pas plus qu'une variante que `url_normalization` ramène à la même forme. D'abord l'aperçu (MyWebAPI le fait par `POST /lands/{name}/remove/preview`), puis le retrait sur l'empreinte de l'aperçu :
 
 ```bash
 uv run python mywi.py land remove --name MyLand --ids 3,8 --expect 0123456789abcdef

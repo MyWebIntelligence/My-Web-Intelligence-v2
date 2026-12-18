@@ -2045,7 +2045,7 @@ The verb recreates the table and its triggers when they are missing, rebuilds th
 
 ## Remove, restore and purge pages
 
-Migration 018 gives every land a trash. A removal archives the pages with what depends on them, then deletes them; their address cannot come back by a crawl, a search, an import or a link. Preview first (MyWebAPI does it with `POST /lands/{name}/remove/preview`), then remove on the fingerprint of the preview:
+Migration 018 gives every land a trash. A removal archives the pages with what depends on them, then deletes them; their address cannot come back by a crawl, a search, an import or a link, nor can a variant of it that `url_normalization` brings to the same form. Preview first (MyWebAPI does it with `POST /lands/{name}/remove/preview`), then remove on the fingerprint of the preview:
 
 ```bash
 uv run python mywi.py land remove --name MyLand --ids 3,8 --expect 0123456789abcdef
