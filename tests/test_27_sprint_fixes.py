@@ -8,6 +8,8 @@ Covers:
 - D-5: `core.get_dryrun` accepts both --dryrun and --dry-run spellings
 """
 
+import json
+
 import pytest
 from datetime import datetime
 
@@ -107,6 +109,78 @@ class TestDomainCrawlErrFilter:
         core.crawl_domains(limit=0, http='404')
         touched = {u.split('//')[1].split('/')[0] for u in crawled}
         assert touched == {'only404.example'}
+
+
+class TestDomainCrawlKeepsHandEdits:
+    """A text of a domain corrected by hand (journal, entity `domain`) is kept."""
+
+    PAGE = ("<html><head><title>Site title</title>"
+            '<meta name="description" content="Site description"></head>'
+            "<body><p>Home.</p></body></html>")
+
+    def _edit(self, m, domain, **fields):
+        for field, value in fields.items():
+            setattr(domain, field, value)
+        domain.save()
+        m.Journal.create(
+            at=datetime.now(), actor_name="Iris", origin="api", action="update",
+            entity="domain", entity_id=domain.id, entity_label=domain.name,
+            detail=json.dumps({f: {"from": None, "to": v} for f, v in fields.items()}))
+
+    def _crawl(self, fresh_db, monkeypatch, fetch, **kwargs):
+        core = fresh_db["core"]
+
+        def offline(*a, **k):
+            raise core.requests.RequestException("offline")
+
+        monkeypatch.setattr(core, "_fetch_url_with_retry_and_timeout", fetch)
+        monkeypatch.setattr(core.requests, "get", offline)
+        return core.crawl_domains(**kwargs)
+
+    def test_only_the_edited_fields_are_kept(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        edited = m.Domain.create(name="edited.example")
+        self._edit(m, edited, title="Hand title", keywords=None)
+        plain = m.Domain.create(name="plain.example")
+
+        assert self._crawl(fresh_db, monkeypatch, lambda url, timeout=None: self.PAGE) == 2
+
+        edited, plain = (m.Domain.get_by_id(d.id) for d in (edited, plain))
+        assert (edited.title, edited.description, edited.keywords) == (
+            "Hand title", "Site description", None)
+        assert edited.http_status == "200" and edited.fetched_at is not None
+        assert plain.title == "Site title"
+
+    def test_a_failed_crawl_keeps_the_edit(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        domain = m.Domain.create(name="down.example", http_status="ERR_TRAFI",
+                                 fetched_at=datetime.now())
+        self._edit(m, domain, title="Hand title", description="Hand description")
+
+        self._crawl(fresh_db, monkeypatch, lambda url, timeout=None: None, http="ERR")
+
+        domain = m.Domain.get_by_id(domain.id)
+        assert (domain.title, domain.description) == ("Hand title", "Hand description")
+
+    def test_an_edit_made_during_the_fetch_is_kept(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        domain = m.Domain.create(name="slow.example")
+
+        def fetch(url, timeout=None):
+            self._edit(m, m.Domain.get_by_id(domain.id), title="Meanwhile")
+            return self.PAGE
+
+        self._crawl(fresh_db, monkeypatch, fetch)
+
+        assert m.Domain.get_by_id(domain.id).title == "Meanwhile"
+
+    def test_a_base_without_the_journal_is_crawled(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        domain = m.Domain.create(name="old.example")
+        m.Journal.drop_table()
+
+        assert self._crawl(fresh_db, monkeypatch, lambda url, timeout=None: self.PAGE) == 1
+        assert m.Domain.get_by_id(domain.id).title == "Site title"
 
 
 class TestTruncateHtmlBytes:

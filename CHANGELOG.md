@@ -372,6 +372,18 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   in UTC. `--by` and `--by-name` name who acted, in the trash and in the
   `journal` (origin `cli`, never the text).
 
+### Changed — `domain crawl` keeps the texts corrected by hand
+
+- `domain crawl` cleared the title, description and keywords of each domain
+  it read again (a domain never read, or one selected by `--http`). MyWebAPI
+  now lets a user correct these texts and records each correction in
+  `journal` (entity `domain`, action `update`, detail keyed by field). The
+  crawl keeps a corrected field, cleared ones included, and fills the others;
+  `http_status` and `fetched_at` are recorded as before. A correction made
+  while the page is being fetched is kept too.
+- A base older than migration 018 has no journal: nothing changes there.
+- Tests: `tests/test_27_sprint_fixes.py`.
+
 ### Added — settings show
 
 - **`settings show`** prints one JSON line,

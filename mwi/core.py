@@ -1160,6 +1160,30 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
     return None
 
 
+def _restore_hand_edits(domain: model.Domain) -> None:
+    """Put back the texts of a domain corrected by hand, before it is saved.
+
+    MyWebAPI writes one `journal` row per correction of a domain, whose
+    detail is keyed by the fields corrected. Those fields take their value
+    in the base, read now: a correction made during the fetch counts too.
+    The other fields keep what the crawl found. A base older than
+    migration 018 has no journal, hence no correction.
+    """
+    if not model.Journal.table_exists():
+        return
+    edits = model.Journal.select(model.Journal.detail).where(
+        (model.Journal.entity == 'domain') &
+        (model.Journal.entity_id == domain.id) &
+        (model.Journal.action == 'update'))
+    edited = {field for edit in edits for field in json.loads(edit.detail or '{}')}
+    if not edited:
+        return
+    stored = model.Domain.get_by_id(domain.id)
+    for field in ('title', 'description', 'keywords'):
+        if field in edited:
+            setattr(domain, field, getattr(stored, field))
+
+
 def crawl_domains(limit: int = 0, http: Optional[str] = None):
     """Crawl domains to retrieve metadata using a multi-strategy pipeline.
 
@@ -1182,6 +1206,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         - Extracts metadata using BeautifulSoup and Trafilatura.
         - Updates domain.fetched_at, domain.http_status, and metadata fields.
         - Sets custom error codes (ERR_TRAFI, ERR_ARCHIVE, etc.) for failures.
+        - Keeps a title, description or keywords corrected by hand.
     """
     domains_query = model.Domain.select()
     if limit > 0:
@@ -1375,6 +1400,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
             domain.title = None  # Set to None as per the initial request
 
         try:
+            _restore_hand_edits(domain)
             domain.save()
         except Exception as e_save:
             print(f"CRITICAL: Failed to save domain {domain.name}: {e_save}")

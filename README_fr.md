@@ -1176,6 +1176,8 @@ uv run python mywi.py domain crawl --http=404
 uv run python mywi.py domain crawl --http=ERR   # relancer tous les domaines en échec
 ```
 
+Un titre, une description ou des mots-clés corrigés à la main dans MyWebAPI (une ligne de `journal` sur le domaine) sont gardés : le crawl remplit les autres champs et consigne le statut HTTP.
+
 ---
 
 ## Exporter les données
