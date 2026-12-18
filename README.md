@@ -2053,7 +2053,7 @@ uv run python mywi.py land restore --name MyLand --ids 7
 uv run python mywi.py land purge --name MyLand
 ```
 
-A removal is all or nothing; it is refused when a page changed since the preview, or when the base lacks the cascades of migration 018. A restoration takes trash entries one by one and gives back excerpts, paragraphs, media, state, provenance and links; an entry is refused, its archive kept, after the retention (`trash_retention_days`, 30 days), when its address is back, or when a tag of its excerpts is gone or renamed. `land purge` empties the expired archives (with `--ids`, the named ones now); the address stays excluded.
+A removal is all or nothing; it is refused when a page changed since the preview, or when the base lacks the cascades of migration 018. A restoration takes trash entries one by one and gives back excerpts, paragraphs, media, state, provenance and links; an entry is refused, its archive kept, after the retention (`trash_retention_days`, 30 days), when its address is back (since the removal, under the form `url_normalization` gives it, included), or when a tag of its excerpts is gone or renamed. `land purge` empties the expired archives (with `--ids`, the named ones now); the address stays excluded.
 
 ## Show the effective settings
 

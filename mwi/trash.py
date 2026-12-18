@@ -28,6 +28,7 @@ from typing import Any
 import settings
 
 from . import core, model
+from .url_normalizer import normalize_url
 
 Row = dict[str, Any]
 
@@ -374,8 +375,9 @@ def restore(args: core.Namespace, now: datetime.datetime | None = None) -> int:
 
     Returns:
         int: 1 when at least one page came back, 0 when none did. A page
-        refused (expired, purged, address present, tag gone or renamed,
-        column unknown) keeps its archive; the counts are printed.
+        refused (expired, purged, address present or come back since under
+        its current form, tag gone or renamed, column unknown) keeps its
+        archive; the counts are printed.
     """
     now = now or utc_now()
     con = model.DB.connection()
@@ -408,12 +410,12 @@ def restore(args: core.Namespace, now: datetime.datetime | None = None) -> int:
 def _put_back(con: sqlite3.Connection, args: core.Namespace, land_id: int,
               entry: int, now: datetime.datetime, report: Row) -> None:
     found = con.execute(
-        'SELECT url, payload, expires_at, schema_level, original_id'
+        'SELECT url, payload, expires_at, schema_level, original_id, removed_at'
         ' FROM removedexpression WHERE id = ? AND land_id = ?',
         (entry, land_id)).fetchone()
     if found is None:
         raise Refused('not in the trash of this land')
-    url, payload, expires_at, level, original_id = found
+    url, payload, expires_at, level, original_id, removed_at = found
     if payload is None:
         raise Refused('purged')
     if now >= datetime.datetime.strptime(str(expires_at), STAMP):
@@ -436,6 +438,7 @@ def _put_back(con: sqlite3.Connection, args: core.Namespace, land_id: int,
             raise Refused('tag "%s" is gone or renamed' % tag['name'])
     if resolve(con, land_id, url) is not None:
         raise Refused('the address is already in the land')
+    _check_variant(con, land_id, url, removed_at)
     original = content['expression'][0]
     numbers = {'expression': {original['id']: insert(con, 'expression',
                                                      original)}}
@@ -475,6 +478,27 @@ def _put_back(con: sqlite3.Connection, args: core.Namespace, land_id: int,
             {'id': ident, 'links': links, 'waiting': waiting})
     report['links'] += links
     report['waiting'] += waiting
+
+
+def _check_variant(con: sqlite3.Connection, land_id: int, url: Any,
+                   removed_at: Any) -> None:
+    """Refuse a restoration whose page came back, since its removal, under
+    the form the current rules give its address: the land would hold it twice.
+
+    A page that was there before the removal does not refuse: the land held
+    both, and a removal made by mistake must stay reversible.
+    """
+    form = normalize_url(url)
+    if form == url:
+        return
+    since = datetime.datetime.strptime(str(removed_at), STAMP).replace(
+        tzinfo=datetime.timezone.utc)
+    # `expression.created_at` is in local time, the trash in UTC (O2).
+    if con.execute('SELECT 1 FROM expression WHERE land_id = ? AND url = ?'
+                   ' AND created_at > ?',
+                   (land_id, form,
+                    stamp(since.astimezone()))).fetchone():
+        raise Refused('the address is already in the land, as %s' % form)
 
 
 def purge(args: core.Namespace, now: datetime.datetime | None = None) -> int:

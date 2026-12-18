@@ -238,6 +238,49 @@ class TestVariantOfARemovedAddress:
         assert trash.restore(args(ids=str(entries(m)[0].id)), now=NOW) == 1
         assert core.add_expression(land, self.NEW).url == self.NEW
 
+    @staticmethod
+    def present(m, land, created_at):
+        """The page at NEW, put in the land at that (local) time."""
+        return m.Expression.create(
+            land=land, domain=m.Domain.get(m.Domain.name == 'x.org'),
+            url=TestVariantOfARemovedAddress.NEW, created_at=created_at)
+
+    @staticmethod
+    def local(moment):
+        """`created_at` is in local time, the dates of the trash in UTC."""
+        return moment.replace(tzinfo=datetime.timezone.utc) \
+            .astimezone().replace(tzinfo=None)
+
+    def test_a_page_come_back_since_refuses_the_restoration(self, removed,
+                                                            capsys):
+        m, land = removed
+        since = NOW + datetime.timedelta(minutes=1)
+        page = self.present(m, land, self.local(since))
+        entry = entries(m)[0]
+        assert trash.restore(args(ids=str(entry.id)), now=since) == 0
+        assert ('Refused #%d: the address is already in the land, as %s'
+                % (entry.id, self.NEW)) in capsys.readouterr().out
+        assert entries(m)[0].payload is not None
+        assert [e.id for e in m.Expression.select().where(
+            m.Expression.url.contains('t.example'))] == [page.id]
+        # The way out: remove the page come back, then restore.
+        remove(m, land, page)
+        assert trash.restore(args(ids=str(entry.id)), now=since) == 1
+
+    def test_two_forms_held_together_before_can_be_undone(self, removed):
+        # A removal made by mistake stays reversible: the land had both.
+        m, land = removed
+        self.present(m, land, self.local(NOW - datetime.timedelta(minutes=1)))
+        assert trash.restore(args(ids=str(entries(m)[0].id)), now=NOW) == 1
+        assert m.Expression.select().where(
+            m.Expression.url.contains('t.example')).count() == 2
+
+    def test_the_page_of_another_land_does_not_refuse(self, removed):
+        m, land = removed
+        other = m.Land.create(name='o', description='d')
+        self.present(m, other, self.local(NOW + datetime.timedelta(minutes=1)))
+        assert trash.restore(args(ids=str(entries(m)[0].id)), now=NOW) == 1
+
     def test_a_removal_after_a_first_read_is_seen(self, corpus, monkeypatch):
         m, land, p = corpus
         self.rules(monkeypatch)

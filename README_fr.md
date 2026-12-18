@@ -2088,7 +2088,7 @@ uv run python mywi.py land restore --name MyLand --ids 7
 uv run python mywi.py land purge --name MyLand
 ```
 
-Un retrait se fait en entier ou pas du tout ; il est refusé si une page a changé depuis l'aperçu, ou si la base n'a pas les cascades de la migration 018. Une restauration reprend les entrées une à une et rend extraits, paragraphes, médias, état, provenance et liens ; une entrée est refusée, son archive gardée, après la rétention (`trash_retention_days`, 30 jours), si son adresse est revenue, ou si une étiquette de ses extraits a disparu ou changé de nom. `land purge` vide les archives échues (avec `--ids`, celles qui sont nommées, aussitôt) ; l'adresse reste exclue.
+Un retrait se fait en entier ou pas du tout ; il est refusé si une page a changé depuis l'aperçu, ou si la base n'a pas les cascades de la migration 018. Une restauration reprend les entrées une à une et rend extraits, paragraphes, médias, état, provenance et liens ; une entrée est refusée, son archive gardée, après la rétention (`trash_retention_days`, 30 jours), si son adresse est revenue (y compris, depuis le retrait, sous la forme que lui donne `url_normalization`), ou si une étiquette de ses extraits a disparu ou changé de nom. `land purge` vide les archives échues (avec `--ids`, celles qui sont nommées, aussitôt) ; l'adresse reste exclue.
 
 ## Afficher les réglages effectifs
 

@@ -257,6 +257,11 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   still returned when a duplicate of it was removed. The links refused this
   way are counted by the crawl, and `land addurl` names the reason.
 - Each row of the trash is normalized once per process and set of rules.
+- `land restore` refuses an entry, its archive kept, when its page came back
+  since the removal under the form the current rules give its address:
+  `Refused #7: the address is already in the land, as <url>`. Remove that
+  page first to take the archive instead. A page that was in the land before
+  the removal does not refuse: the removal of a duplicate stays reversible.
 - Tests: `tests/test_65_trash.py::TestVariantOfARemovedAddress`.
 
 ### Fixed — `land normalize` gives no page an address of the trash
