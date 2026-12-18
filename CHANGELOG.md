@@ -79,6 +79,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - A domain read in the stored HTML (`heuristic update --html`) is kept. An address
   without host is left as it is and counted.
 
+### Added — `land malformed`, addresses cut by a bad link
+
+- **`land malformed --name LAND --dry-run TRUE`** lists the pages whose address
+  holds `)(`, `](`, `)[` or `javascript:`, or more opening than closing
+  parentheses, each with one reason: read, protected, seed, cited or unused.
+  `--expect FINGERPRINT` sends the unused ones to the trash (`land restore`).
+- Links are never deleted. A page still cited stays; `land consolidate` rebuilds
+  the links of the pages that cite it.
+
 ### Fixed — `land export --type=corpus` takes a page without title or text
 
 - A page without title or without text stopped the export with a `TypeError`,

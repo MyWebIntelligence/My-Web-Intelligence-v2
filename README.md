@@ -2104,6 +2104,17 @@ uv run python mywi.py land redomain --name MyLand --expect 0123456789abcdef
 
 The dry run writes nothing and prints the fingerprint of its plan. The second command applies that plan or nothing. A domain read in the stored HTML is kept, and so is the domain of an address without host; the report counts both, and the pages that would lose the name of their account. If the run is cut, give the same command again: what the journal says done is not done twice. Former domains left without a page stay in the `domain` table.
 
+## Clear malformed addresses
+
+A link badly cut in a page leaves an address such as `https://a.org/x)(b`. List them, then send to the trash those that nothing holds:
+
+```bash
+uv run python mywi.py land malformed --name MyLand --dry-run TRUE --report malformed.csv
+uv run python mywi.py land malformed --name MyLand --expect 0123456789abcdef
+```
+
+An address is kept when its page was read, coded, corrected or assigned, when it was given at depth 0, or when a page cites it; the report gives the reason. No link is deleted: run `land consolidate` on the citing pages to rebuild theirs, after which an address left uncited can go. The second command is refused when a reason changed since the dry run. `land restore` brings the pages back.
+
 ## Show the effective settings
 
 | Command | Description |

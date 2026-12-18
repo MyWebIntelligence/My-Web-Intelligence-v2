@@ -302,3 +302,110 @@ class TestRedomain:
     def test_unknown_land(self, land, capsys):
         assert upkeep.redomain(args(name='absent', dry_run='TRUE')) == 0
         assert 'Refused: ' in capsys.readouterr().out
+
+
+class TestMalformed:
+
+    BAD = 'https://a.org/%s)(b'
+
+    @pytest.fixture()
+    def corpus(self, land):
+        """Malformed addresses: one unused, one coded, one cited, one read,
+        one given by hand; and a well formed one, unused too."""
+        m, lnd = land
+        p = {key: page(m, lnd, self.BAD % key)
+             for key in ('unused', 'coded', 'cited')}
+        p['read'] = page(m, lnd, self.BAD % 'read', readable='texte')
+        p['seed'] = page(m, lnd, self.BAD % 'seed', depth=0)
+        p['sound'] = page(m, lnd, 'https://a.org/c_(d)')
+        tag = m.Tag.create(land=lnd, name='t', sorting=0, color='#000000')
+        m.TaggedContent.create(tag=tag, expression=p['coded'], text='x',
+                               from_char=0, to_char=1)
+        m.ExpressionLink.create(source=p['read'], target=p['cited'])
+        return m, lnd, p
+
+    def test_every_address_has_its_reason(self, corpus, capsys, tmp_path):
+        m, _, p = corpus
+        target = tmp_path / 'm.csv'
+        count = m.Expression.select().count()
+        r = preview(capsys, upkeep.malformed, report=str(target))
+        assert {key: r[key] for key in ('malformed', 'removable', 'read',
+                                        'protected', 'seed', 'cited')} == {
+            'malformed': 5, 'removable': 1, 'read': 1, 'protected': 1,
+            'seed': 1, 'cited': 1}
+        assert (r['shown'][0]['page_id'], r['shown'][0]['decision']) == (
+            p['unused'].id, 'remove')
+        assert m.Expression.select().count() == count
+        with open(target, newline='', encoding='utf-8') as handle:
+            rows = {int(x['page_id']): x for x in csv.DictReader(handle)}
+        assert rows[p['cited'].id]['reason'] == 'cited'
+        assert rows[p['cited'].id]['cited_by'] == '1'
+
+    @pytest.mark.parametrize('address,bad', [
+        ('https://a.org/x](y', True), ('https://a.org/x)[y', True),
+        ('https://a.org/(x', True), ('javascript:void(0)', True),
+        ('https://a.org/(x)', False), ('https://a.org/x)', False)])
+    def test_the_signs_of_a_malformed_address(self, land, capsys, address,
+                                              bad):
+        page(*land, address)
+        assert preview(capsys, upkeep.malformed)['malformed'] == bad
+
+    def test_only_the_unused_go_and_they_go_to_the_trash(self, corpus,
+                                                         capsys):
+        m, lnd, p = corpus
+        plan = preview(capsys, upkeep.malformed)['plan']
+        assert upkeep.malformed(args(expect=plan, by_name='Ana')) == 1
+        assert report(capsys)[0]['removed'] == 1
+        assert {e.id for e in m.Expression.select()} == {
+            p[key].id for key in ('coded', 'cited', 'read', 'seed', 'sound')}
+        assert m.ExpressionLink.select().count() == 1
+        entry = m.RemovedExpression.get()
+        assert (entry.url, entry.removed_by_name) == (p['unused'].url, 'Ana')
+        assert upkeep.trash.restore(args(ids=str(entry.id))) == 1
+        assert m.Expression.get_or_none(
+            m.Expression.url == p['unused'].url) is not None
+
+    @pytest.mark.parametrize('change', ['coded', 'cited', 'assigned'])
+    def test_a_page_protected_since_refuses_everything(self, corpus, capsys,
+                                                       change):
+        m, lnd, p = corpus
+        page(m, lnd, self.BAD % 'second')
+        plan = preview(capsys, upkeep.malformed)['plan']
+        if change == 'coded':
+            m.TaggedContent.create(tag=m.Tag.get(), expression=p['unused'],
+                                   text='x', from_char=0, to_char=1)
+        elif change == 'cited':
+            m.ExpressionLink.create(source=p['sound'], target=p['unused'])
+        else:
+            m.ExpressionState.create(expression=p['unused'], assigned_to='u')
+        count = m.Expression.select().count()
+        assert upkeep.malformed(args(expect=plan)) == 0
+        assert 'changed since the preview' in capsys.readouterr().out
+        assert m.Expression.select().count() == count
+        assert m.RemovedExpression.select().count() == 0
+
+    def test_a_plan_is_required(self, corpus, capsys):
+        m, _, _ = corpus
+        assert upkeep.malformed(args()) == 0
+        assert '--expect' in capsys.readouterr().out
+        assert m.RemovedExpression.select().count() == 0
+
+    def test_another_land_is_not_touched(self, corpus, capsys):
+        m, _, _ = corpus
+        other = m.Land.create(name='autre', description='d')
+        kept = page(m, other, self.BAD % 'unused')
+        upkeep.malformed(args(
+            expect=preview(capsys, upkeep.malformed)['plan']))
+        assert m.Expression.get_or_none(
+            m.Expression.id == kept.id) is not None
+
+    def test_a_base_without_cascades_is_refused(self, corpus, capsys,
+                                                monkeypatch):
+        plan = preview(capsys, upkeep.malformed)['plan']
+
+        def lacking(con):
+            raise upkeep.trash.Refused('this base lacks the cascades')
+
+        monkeypatch.setattr(upkeep.trash, 'check_keys', lacking)
+        assert upkeep.malformed(args(expect=plan)) == 0
+        assert 'cascades' in capsys.readouterr().out

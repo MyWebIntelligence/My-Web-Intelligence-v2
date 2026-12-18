@@ -9,6 +9,7 @@ computes again is another one.
 Each verb prints one machine line, `Report: {json}`, last; `--report PATH`
 also writes every row as CSV.
 """
+import contextlib
 import csv
 import hashlib
 import json
@@ -16,6 +17,8 @@ import sqlite3
 from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import urlsplit
+
+from peewee import fn
 
 from . import core, model, trash
 
@@ -316,4 +319,103 @@ def redomain(args: core.Namespace) -> int:
                 for (old, new), n in top],
         **({} if dry else {'moved': moved, 'already_moved': len(done),
                            'skipped': skipped})})
+    return 1
+
+
+# --- land malformed ---------------------------------------------------------
+
+SHOWN = 50  # addresses shown on screen; the file holds every one
+MALFORMED_COLUMNS = ('page_id', 'address', 'reason', 'cited_by', 'decision')
+# The order is the rule: an address has the first reason that fits.
+KEPT = ('read', 'protected', 'seed', 'cited')
+
+
+def _malformed_rows(land: model.Land) -> list:
+    """Every malformed address of the land, with what is made of it.
+
+    Malformed: `)(`, `](`, `)[` or `javascript:` in the address, or more
+    opening than closing parentheses. Only a page that was never read,
+    that no researcher touched (`model.protected`), that no one asked for
+    (depth 0) and that no page cites is `unused`, hence removable.
+    """
+    page = model.Expression
+    cited = (model.ExpressionLink
+             .select(fn.COUNT(model.ExpressionLink.source))
+             .where(model.ExpressionLink.target == page.id))
+    opened, closed = (fn.LENGTH(page.url)
+                      - fn.LENGTH(fn.REPLACE(page.url, mark, ''))
+                      for mark in '()')
+    signs = opened > closed
+    for sign in (')(', '](', ')[', 'javascript:'):
+        signs |= page.url.contains(sign)
+    rows = []
+    for r in (page
+              .select(page.id, page.url, page.depth,
+                      page.readable.is_null(False).alias('was_read'),
+                      model.protected().alias('held'),
+                      cited.alias('cited_by'))
+              .where((page.land == land) & signs)
+              .order_by(page.id).dicts()):
+        reason = ('read' if r['was_read'] else 'protected' if r['held']
+                  else 'seed' if r['depth'] == 0
+                  else 'cited' if r['cited_by'] else 'unused')
+        rows.append({'page_id': r['id'], 'address': r['url'],
+                     'reason': reason, 'cited_by': r['cited_by'],
+                     'decision': 'keep' if reason in KEPT else 'remove'})
+    return rows
+
+
+def malformed(args: core.Namespace) -> int:
+    """Examine the malformed addresses of a land, send the unused ones to
+    the trash.
+
+    Removing a target is not removing a link: no link to a page still cited
+    is touched, and the page stays. `land consolidate` rebuilds the links of
+    the citing pages; an address it leaves uncited becomes removable.
+
+    A dry run gives every address its reason and prints the fingerprint of
+    the removal. A real run needs it in `expect`, and computes reasons and
+    fingerprint again inside the write transaction: an address coded or
+    cited since refuses the whole removal. Removed pages go to the trash
+    (`land restore`), and their address stays out of the land.
+
+    Args:
+        args: `name` (land), `dry_run`, `expect` (fingerprint), `report`
+            (CSV path), `by` and `by_name`.
+
+    Returns:
+        int: 1 when the plan was shown or applied; 0 with the reason when the
+        land is unknown, the base lacks its cascades, or the addresses are
+        not those of the preview.
+    """
+    con = model.DB.connection()
+    dry = core.get_dryrun(args)
+    now = trash.utc_now()
+    try:
+        land = _land(args)
+        expect = getattr(args, 'expect', None)
+        if not dry and not expect:
+            raise Refused('give the fingerprint of the dry run with --expect')
+        with contextlib.nullcontext() if dry else trash.transaction(con):
+            rows = _malformed_rows(land)
+            pages = trash.impact(con, land.id, [
+                r['page_id'] for r in rows if r['decision'] == 'remove'])
+            plan = trash.fingerprint(pages)
+            if not dry:
+                if expect != plan:
+                    raise Refused('the addresses changed since the preview'
+                                  ' (fingerprint %s): preview again' % plan)
+                trash.archive_pages(con, args, land.id, pages, now)
+    except (Refused, trash.Refused) as exc:
+        print('Refused: %s' % exc)
+        return 0
+    _write_csv(args, MALFORMED_COLUMNS, rows)
+    reasons = Counter(r['reason'] for r in rows)
+    _report({
+        'dry_run': dry, 'plan': plan, 'malformed': len(rows),
+        'removable': reasons['unused'],
+        **{reason: reasons[reason] for reason in KEPT},
+        'shown': sorted(rows, key=lambda r: (r['decision'] == 'keep',
+                                             r['page_id']))[:SHOWN],
+        **({} if dry else {'removed': len(pages)})})
     return 1

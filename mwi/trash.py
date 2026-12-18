@@ -306,8 +306,7 @@ def remove(args: core.Namespace, now: datetime.datetime | None = None) -> int:
     con = model.DB.connection()
     try:
         land, ids = _start(args)
-        with raw_text(con), transaction(con):
-            check_keys(con)
+        with transaction(con):
             pages = impact(con, land.id, ids)
             absent = sorted(set(ids) - {page['id'] for page in pages})
             if absent:
@@ -317,15 +316,25 @@ def remove(args: core.Namespace, now: datetime.datetime | None = None) -> int:
                 raise Refused('the pages changed since the preview'
                               ' (fingerprint %s): preview again'
                               % fingerprint(pages))
-            retention = getattr(settings, 'trash_retention_days', 30)
-            level = schema_level(con)
-            for page in pages:
-                _archive(con, args, land.id, page, now, retention, level)
+            archive_pages(con, args, land.id, pages, now)
     except Refused as exc:
         print('Refused: %s' % exc)
         return 0
     print('Removed: %d' % len(pages))
     return 1
+
+
+def archive_pages(con: sqlite3.Connection, args: core.Namespace,
+                  land_id: int, pages: Iterable[Row],
+                  now: datetime.datetime) -> None:
+    """Archive then delete the pages `impact` counted, in the caller's
+    transaction. Raises `Refused` when the base lacks its cascades."""
+    with raw_text(con):
+        check_keys(con)
+        retention = getattr(settings, 'trash_retention_days', 30)
+        level = schema_level(con)
+        for page in pages:
+            _archive(con, args, land_id, page, now, retention, level)
 
 
 def _archive(con: sqlite3.Connection, args: core.Namespace, land_id: int,
