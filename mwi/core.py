@@ -4288,6 +4288,31 @@ def prune_orphan_expressions(land: model.Land, *, dry_run: bool = False,
     return deleted, []
 
 
+def store_media_analysis(media: model.Media, result: dict) -> bool:
+    """Write the result of `MediaAnalyzer.analyze_image` on its media.
+
+    A failure goes to `analysis_error`, a success clears the former one. When
+    no byte came (`file_size` absent or None), the measures already taken
+    stay: a network cut is not a measure.
+
+    Args:
+        media: The Media row, saved here.
+        result: The fields measured, and 'error' (None when it went well).
+
+    Returns:
+        bool: True when the analysis failed.
+    """
+    error = result.get('error')
+    if error is None or result.get('file_size') is not None:
+        for field, value in result.items():
+            if field != 'error' and hasattr(media, field):
+                setattr(media, field, value)
+    media.analyzed_at = model.datetime.datetime.now()
+    media.analysis_error = error
+    media.save()
+    return error is not None
+
+
 async def medianalyse_land(land: model.Land,
                            depth: Optional[int] = None,
                            minrel: Optional[int] = None) -> dict:
@@ -4304,7 +4329,7 @@ async def medianalyse_land(land: model.Land,
             Expression.relevance >= minrel (sprint-multilang, B1).
 
     Returns:
-        dict: A dictionary containing analysis results with processed count.
+        dict: The counts 'processed' and, among them, 'failed'.
 
     Notes:
         - Processes media from all expressions in the land asynchronously.
@@ -4318,6 +4343,7 @@ async def medianalyse_land(land: model.Land,
     from .media_analyzer import MediaAnalyzer
 
     processed_count = 0
+    failed_count = 0
 
     async with aiohttp.ClientSession() as session:
         analyzer = MediaAnalyzer(session, {
@@ -4342,13 +4368,7 @@ async def medianalyse_land(land: model.Land,
         for media in medias:
             print(f'Analyse de {media.url}')
             result = await analyzer.analyze_image(media.url)
-
-            for field, value in result.items():
-                if hasattr(media, field):
-                    setattr(media, field, value)
-
-            media.analyzed_at = model.datetime.datetime.now()
-            media.save()
+            failed_count += store_media_analysis(media, result)
             processed_count += 1
 
-    return {'processed': processed_count}
+    return {'processed': processed_count, 'failed': failed_count}

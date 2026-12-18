@@ -141,7 +141,7 @@ def test_land_consolidate_and_medianalyse(fresh_db, monkeypatch):
         return (2, 0)
 
     async def _fake_medianalyse_land(land_obj, depth=None, minrel=None):
-        return {"processed": 0}
+        return {"processed": 0, "failed": 0}
 
     monkeypatch.setattr(controller.core, "consolidate_land", _fake_consolidate_land)
     monkeypatch.setattr(controller.core, "medianalyse_land", _fake_medianalyse_land)

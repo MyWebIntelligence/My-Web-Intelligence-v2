@@ -1559,6 +1559,24 @@ protected after a crawl or `land readable` selected it keeps its text:
   and the README examples no longer offer a model slug its provider has
   retired.
 
+### Fixed — a failed media analysis is recorded and erases no measure
+
+- `land medianalyse` lost the reason of a failure: the file passed for
+  analyzed, without a measure nor an error. It now writes `analysis_error`,
+  as `land reanalyze` did, and a later success clears it.
+- A download that brings no byte keeps the measures already taken
+  (dimensions, size, hashes, colours): both verbs overwrote them with NULL.
+- A timeout, which carries no text, is recorded by its name
+  (`TimeoutError`) instead of an empty error.
+- Both verbs print a new last line, `[medianalyse] <n> failed` and
+  `[reanalyze] <n> failed`. The existing lines and exit codes do not change.
+
+### Added — `land reanalyze --suppress --expect=N`
+
+- Deletes what `land preview_deletion` counted: nothing is analyzed again,
+  and nothing is deleted (exit `1`) when the non-conforming media are no
+  longer `N`. Without `--expect`, the command does what it did.
+
 ## [2.0.0] - 2026-11-25
 
 ### BREAKING — read this first if an automation suddenly stops working

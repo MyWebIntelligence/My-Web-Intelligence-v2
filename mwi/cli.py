@@ -383,7 +383,10 @@ def command_input():
     parser.add_argument('--expect',
                         type=str,
                         help='For land remove: fingerprint of the preview; the '
-                             'removal is refused when the pages changed since.',
+                             'removal is refused when the pages changed since. For '
+                             'land reanalyze --suppress: the count of land '
+                             'preview_deletion; nothing is analyzed again, and the '
+                             'deletion is refused when the count changed since.',
                         default=None)
     parser.add_argument('--by',
                         type=str,

@@ -1112,7 +1112,7 @@ uv run python mywi.py land preview_deletion --name=LAND_NAME [--minwidth=N] [--m
 
 # Re-analyze media (never-analyzed / errored first);
 # --suppress deletes non-conforming media AFTER confirmation, --force without it
-uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress [--force]]
+uv run python mywi.py land reanalyze --name=LAND_NAME [--limit=N] [--minwidth=N] [--minheight=N] [--maxsize=MB] [--suppress [--force] [--expect=N]]
 ```
 
 With `--suppress`, the question comes after the re-analysis, which counts
@@ -1122,6 +1122,16 @@ the media to delete: `This will DELETE <n> non-conforming media from land
 the question and reads nothing on stdin. `land reanalyze` reads no
 `--dry-run`: `land preview_deletion` with the same criteria counts the
 analyzed media that fail them, as measured before the re-analysis.
+
+To delete exactly what the preview counted, give its count: `--suppress
+--expect=N` analyzes nothing again, and deletes nothing (exit `1`) when the
+non-conforming media are no longer `N`.
+
+`land medianalyse` and `land reanalyze` end with a count of failures
+(`[medianalyse] 3 failed`, `[reanalyze] 3 failed`), each reason kept in
+`analysis_error`. A download that brings nothing erases no measure already
+taken; a later success clears the reason. A video or an audio file always
+counts as a failure: only images are measured.
 
 Criteria defaults come from `settings.media_min_width`, `media_min_height`
 and `media_max_file_size`. A width, height or file size that stays unknown

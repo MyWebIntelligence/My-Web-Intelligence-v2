@@ -594,6 +594,7 @@ class LandController:
             result = loop.run_until_complete(
                 core.medianalyse_land(land, depth=depth, minrel=minrel))
             print(f"Analyse terminée : {result['processed']} médias traités")
+            print(f"[medianalyse] {result['failed']} failed")
             return 1
         except Exception as e:
             print(f"Erreur lors de l'analyse : {str(e)}")
@@ -828,15 +829,21 @@ class LandController:
         question. A media whose dimensions stay unknown (a video, an audio
         file) is kept.
 
+        With --expect=N, --suppress deletes what `land preview_deletion`
+        counted: nothing is analyzed again, and nothing is deleted when the
+        non-conforming media are no longer N.
+
         Args:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional: 'minwidth',
                 'minheight', 'maxsize', 'suppress', 'force' (skip the
                 confirmation of --suppress), 'limit' (max number of media
-                re-analyzed in this run).
+                re-analyzed in this run), 'expect' (count of the preview, with
+                'suppress' only).
 
         Returns:
-            int: 1 on success, 0 if land not found or deletion not confirmed.
+            int: 1 on success, 0 if land not found, deletion not confirmed, or
+                another count than the one expected.
         """
         core.check_args(args, 'name')
         land = model.Land.get_or_none(model.Land.name == args.name)
@@ -846,6 +853,17 @@ class LandController:
         min_width, min_height, max_file_size = LandController._media_filter_criteria(args)
         suppress = bool(getattr(args, 'suppress', False))
         limit = core.get_arg_option('limit', args, set_type=int, default=0)
+        # Read here, not by get_arg_option: a value that is no number must refuse,
+        # never pass for an absent option and delete without a count.
+        expect = getattr(args, 'expect', None)
+        if expect is not None:
+            if not suppress:
+                print('--expect goes with --suppress')
+                return 0
+            if not str(expect).isdecimal():
+                print('--expect takes the count of land preview_deletion')
+                return 0
+            expect = int(expect)
 
         from .media_analyzer import MediaAnalyzer
 
@@ -859,7 +877,7 @@ class LandController:
             medias = medias.limit(limit)
 
         async def process():
-            count = 0
+            count = failed = 0
             async with aiohttp.ClientSession() as session:
                 analyzer = MediaAnalyzer(session, {
                     'user_agent': settings.user_agent,
@@ -876,19 +894,16 @@ class LandController:
                 for media in medias:
                     print(f'Reanalyzing media #{media.id}: {media.url}')
                     result = await analyzer.analyze_image(str(media.url))
-                    for field, value in result.items():
-                        if hasattr(media, field) and field != 'error':
-                            setattr(media, field, value)
-                    media.analyzed_at = model.datetime.datetime.now()
-                    media.analysis_error = result.get('error') if 'error' in result else None
-                    media.save()
+                    failed += core.store_media_analysis(media, result)
                     count += 1
-            return count
+            return count, failed
 
-        # asyncio.run creates a fresh loop (Proactor is the Windows default
-        # since Python 3.8), avoiding 'Event loop is closed' on reuse.
-        processed = asyncio.run(process())
-        print(f'[reanalyze] {processed} media re-analyzed')
+        if expect is None:
+            # asyncio.run creates a fresh loop (Proactor is the Windows default
+            # since Python 3.8), avoiding 'Event loop is closed' on reuse.
+            processed, failed = asyncio.run(process())
+            print(f'[reanalyze] {processed} media re-analyzed')
+            print(f'[reanalyze] {failed} failed')
 
         if not suppress:
             return 1
@@ -897,6 +912,10 @@ class LandController:
                      LandController._media_base_query(land)
                      .where(model.Media.analyzed_at.is_null(False))
                      if not media.is_conforming(min_width, min_height, max_file_size)]
+        if expect is not None and len(to_delete) != expect:
+            print(f'[reanalyze] {len(to_delete)} non-conforming media, {expect} expected: '
+                  'nothing deleted')
+            return 0
         if not to_delete:
             print('[reanalyze] No non-conforming media to delete')
             return 1

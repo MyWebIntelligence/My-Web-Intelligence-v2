@@ -119,6 +119,11 @@ LLM_VALIDATE_COUNTS = re.compile(
     r"completion_tokens=(\d+)$", re.MULTILINE)
 SEORANK_STOPPED = re.compile(
     r"^\[seorank\] stopped after (\d+) consecutive failures$", re.MULTILINE)
+# --- lines added by C4g (AD2, AD3) --------------------------------------------
+MEDIA_FAILED = re.compile(r"^\[(medianalyse|reanalyze)\] (\d+) failed$", re.MULTILINE)
+MEDIA_UNEXPECTED = re.compile(
+    r"^\[reanalyze\] (\d+) non-conforming media, (\d+) expected: nothing deleted$",
+    re.MULTILINE)
 
 
 def _land(env, name, lang="fr"):
@@ -551,6 +556,23 @@ class TestResultLines:
         out = capsys.readouterr().out
 
         assert RESULT_LITERALS[kind] in out, out
+
+
+class TestMediaLines:
+    """The lines added by C4g, after the ones the service already reads."""
+
+    def test_the_failures_close_both_reports(self, fresh_db, monkeypatch, capsys):
+        _medianalyse(fresh_db, monkeypatch)
+        assert MEDIA_FAILED.findall(capsys.readouterr().out) == [("medianalyse", "0")]
+        _media_reanalyze(fresh_db, monkeypatch)
+        assert MEDIA_FAILED.findall(capsys.readouterr().out) == [("reanalyze", "0")]
+
+    def test_another_count_than_the_preview_is_said(self, fresh_db, monkeypatch, capsys):
+        _media_land(fresh_db, "result_unexpected")
+        fresh_db["controller"].LandController.reanalyze(fresh_db["core"].Namespace(
+            name="result_unexpected", minwidth=200, minheight=200, suppress=True,
+            expect="4"))
+        assert MEDIA_UNEXPECTED.findall(capsys.readouterr().out) == [("1", "4")]
 
 
 # Each verb is run on a land that does not exist, with what it checks before

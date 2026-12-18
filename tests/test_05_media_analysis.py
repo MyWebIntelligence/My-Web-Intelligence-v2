@@ -5,6 +5,8 @@ import random
 import string
 from datetime import datetime
 
+import pytest
+
 
 def rand_name(prefix="land"):
     """Generate random land name for tests."""
@@ -82,7 +84,7 @@ class TestMediaAnalysis:
         # Patch on controller.core: the module reference the controller
         # actually resolves (fresh_db can return stale module objects).
         async def mock_medianalyse(land_obj, depth=None, minrel=None):
-            return {"processed": 1, "errors": 0}
+            return {"processed": 1, "failed": 0}
 
         monkeypatch.setattr(controller.core, "medianalyse_land", mock_medianalyse)
 
@@ -108,7 +110,7 @@ class TestMediaAnalysis:
         async def mock_medianalyse(land_obj, depth=None, minrel=None):
             received["depth"] = depth
             received["minrel"] = minrel
-            return {"processed": 0}
+            return {"processed": 0, "failed": 0}
 
         monkeypatch.setattr(controller.core, "medianalyse_land", mock_medianalyse)
 
@@ -668,6 +670,144 @@ class TestMediaMaintenanceVerbs:
         assert f"https://{name}.example/clip.mp4" in urls
         assert f"https://{name}.example/clip.mp3" in urls
         assert f"https://{name}.example/small.jpg" not in urls  # measured, too small
+
+
+class TestMediaAnalysisFailures:
+    """A failed analysis is recorded and erases no measure (phase C, C4g)."""
+
+    URL = "https://failures.example/one.jpg"
+
+    def _land(self, env, **media):
+        controller, model, core = env["controller"], env["model"], env["core"]
+        name = rand_name("mediaf")
+        controller.LandController.create(
+            core.Namespace(name=name, desc="Test land", lang=["fr"]))
+        land = model.Land.get(model.Land.name == name)
+        domain = model.Domain.create(name=f"{name}.example")
+        page = model.Expression.create(
+            land=land, domain=domain, url=f"https://{name}.example/page",
+            fetched_at=datetime.now())
+        row = model.Media.create(expression=page, url=self.URL, type="img", **media)
+        return name, row
+
+    def _run(self, env, verb, name):
+        args = env["core"].Namespace(name=name, depth=None, minrel=None)
+        return getattr(env["controller"].LandController, verb)(args)
+
+    def _analyzer(self, monkeypatch, result):
+        class FakeAnalyzer:
+            def __init__(self, session, config):
+                pass
+
+            async def analyze_image(self, url):
+                return dict(result)
+
+        import mwi.media_analyzer as media_analyzer_module
+        monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", FakeAnalyzer)
+
+    @pytest.mark.parametrize("verb", ["medianalyse", "reanalyze"])
+    def test_a_failure_is_recorded_and_counted(self, fresh_db, monkeypatch, capsys, verb):
+        name, row = self._land(fresh_db)
+        self._analyzer(monkeypatch, {"error": "refused", "width": None, "file_size": None})
+        assert self._run(fresh_db, verb, name) == 1
+        media = fresh_db["model"].Media.get_by_id(row.id)
+        assert media.analysis_error == "refused"
+        assert media.analyzed_at is not None
+        assert f"[{verb}] 1 failed" in capsys.readouterr().out.splitlines()
+
+    @pytest.mark.parametrize("verb", ["medianalyse", "reanalyze"])
+    def test_a_failed_download_keeps_the_measures(self, fresh_db, monkeypatch, verb):
+        name, row = self._land(fresh_db, width=800, height=600, file_size=1234,
+                               image_hash="h", analyzed_at=datetime.now())
+        self._analyzer(monkeypatch, {"error": "refused", "width": None, "height": None,
+                                     "file_size": None, "image_hash": None})
+        self._run(fresh_db, verb, name)
+        media = fresh_db["model"].Media.get_by_id(row.id)
+        assert (media.width, media.height, media.file_size, media.image_hash) == (
+            800, 600, 1234, "h")
+        assert media.analysis_error == "refused"
+
+    @pytest.mark.parametrize("verb", ["medianalyse", "reanalyze"])
+    def test_a_success_clears_the_former_failure(self, fresh_db, monkeypatch, capsys, verb):
+        name, row = self._land(fresh_db, analysis_error="refused",
+                               analyzed_at=datetime.now())
+        self._analyzer(monkeypatch, {"error": None, "width": 800, "height": 600,
+                                     "file_size": 1234})
+        self._run(fresh_db, verb, name)
+        media = fresh_db["model"].Media.get_by_id(row.id)
+        assert (media.width, media.analysis_error) == (800, None)
+        assert f"[{verb}] 0 failed" in capsys.readouterr().out.splitlines()
+
+    def test_an_exception_without_text_is_named(self):
+        import asyncio
+
+        from mwi.media_analyzer import MediaAnalyzer
+
+        class Session:
+            def get(self, url):
+                raise asyncio.TimeoutError()
+
+        result = asyncio.run(MediaAnalyzer(Session(), {}).analyze_image(self.URL))
+        assert result["error"] == "TimeoutError"
+
+
+class TestSuppressWithExpect:
+    """--expect=N: the deletion applies to what the preview counted (C4g, AD3)."""
+
+    _make = TestMediaMaintenanceVerbs._make_land_with_media
+
+    @pytest.fixture
+    def land(self, fresh_db, monkeypatch):
+        class NoAnalyzer:
+            def __init__(self, session, config):
+                raise AssertionError("no media is analyzed again")
+
+        import mwi.media_analyzer as media_analyzer_module
+        monkeypatch.setattr(media_analyzer_module, "MediaAnalyzer", NoAnalyzer)
+        return self._make(fresh_db)[0]
+
+    def _reanalyze(self, env, name, **options):
+        return env["controller"].LandController.reanalyze(env["core"].Namespace(
+            name=name, minwidth=200, minheight=200, **options))
+
+    def test_deletes_the_expected_count_without_analysis(self, fresh_db, land, capsys):
+        assert self._reanalyze(fresh_db, land, suppress=True, expect=1) == 1
+        urls = {str(m.url) for m in fresh_db["model"].Media.select()}
+        assert urls == {f"https://{land}.example/big.jpg",
+                        f"https://{land}.example/pending.jpg"}
+        out = capsys.readouterr().out
+        assert "[reanalyze] 1 non-conforming media deleted" in out
+        assert "re-analyzed" not in out
+
+    @pytest.mark.parametrize("expect", [0, 2])
+    def test_another_count_deletes_nothing(self, fresh_db, land, capsys, expect):
+        before = fresh_db["model"].Media.select().count()
+        assert self._reanalyze(fresh_db, land, suppress=True, expect=expect,
+                               force=True) == 0
+        assert fresh_db["model"].Media.select().count() == before
+        assert (f"[reanalyze] 1 non-conforming media, {expect} expected: nothing deleted"
+                in capsys.readouterr().out)
+
+    def test_expect_without_suppress_is_refused(self, fresh_db, land, capsys):
+        assert self._reanalyze(fresh_db, land, expect=1) == 0
+        assert "--expect goes with --suppress" in capsys.readouterr().out
+
+    def test_a_value_that_is_no_count_is_refused(self, fresh_db, land, capsys):
+        before = fresh_db["model"].Media.select().count()
+        assert self._reanalyze(fresh_db, land, suppress=True, expect="3f9a") == 0
+        assert fresh_db["model"].Media.select().count() == before
+        assert "--expect takes the count" in capsys.readouterr().out
+
+    def test_a_bare_option_is_refused(self, monkeypatch, capsys):
+        """Read as absent, a bare --expect would delete without any count."""
+        import sys
+
+        from mwi import cli
+        monkeypatch.setattr(sys, "argv", [
+            "mywi.py", "land", "reanalyze", "--name=x", "--suppress", "--expect"])
+        with pytest.raises(SystemExit):
+            cli.command_input()
+        assert "--expect: expected one argument" in capsys.readouterr().err
 
 
 class TestImageHashIsCryptographic:

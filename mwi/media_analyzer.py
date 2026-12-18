@@ -199,7 +199,8 @@ class MediaAnalyzer:
                     self._extract_exif(img, result)
 
         except Exception as e:
-            result['error'] = str(e)
+            # A timeout carries no text: an empty message would read as no error.
+            result['error'] = str(e) or type(e).__name__
 
         return result
 
