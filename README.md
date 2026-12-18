@@ -2095,6 +2095,15 @@ uv run python mywi.py land resolution --name MyLand --limit 5000 --report resolu
 
 Nothing is written to the database. Each platform of the heuristics table that hosts a page of the land has its line: pages, with and without HTML, read, named by their HTML, and changed by it. The rate over the pages read says how often the HTML helps; the rate over all the pages says how much the land would change. `--limit` bounds the pages whose HTML is read. The last line, `Report: {...}`, is the same report as JSON.
 
+Recompute the domains of one land from its addresses, once the heuristics table changed. Back up the database first:
+
+```bash
+uv run python mywi.py land redomain --name MyLand --dry-run TRUE --report plan.csv
+uv run python mywi.py land redomain --name MyLand --expect 0123456789abcdef
+```
+
+The dry run writes nothing and prints the fingerprint of its plan. The second command applies that plan or nothing. A domain read in the stored HTML is kept, and so is the domain of an address without host; the report counts both, and the pages that would lose the name of their account. If the run is cut, give the same command again: what the journal says done is not done twice. Former domains left without a page stay in the `domain` table.
+
 ## Show the effective settings
 
 | Command | Description |

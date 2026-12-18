@@ -258,14 +258,14 @@ def schema_level(con: sqlite3.Connection) -> str:
 
 def journal(con: sqlite3.Connection, args: core.Namespace, now: str,
             action: str, land_id: int, entity_id: int, label: Any,
-            detail: Row) -> None:
+            detail: Row, entity: str = 'expression') -> None:
     """Record the act in the history of the corpus, never the text."""
     con.execute(
         'INSERT INTO journal (at, actor_id, actor_name, origin, action, entity,'
         ' entity_id, entity_label, land_id, detail, correlation_id)'
-        " VALUES (?, ?, ?, 'cli', ?, 'expression', ?, %s, ?, ?, ?)" % slot(label),
+        " VALUES (?, ?, ?, 'cli', ?, ?, ?, %s, ?, ?, ?)" % slot(label),
         (now, getattr(args, 'by', None), getattr(args, 'by_name', None) or 'cli',
-         action, entity_id, label, land_id,
+         action, entity, entity_id, label, land_id,
          json.dumps(detail, sort_keys=True), os.environ.get('MWIAPI_REQUEST_ID')))
 
 

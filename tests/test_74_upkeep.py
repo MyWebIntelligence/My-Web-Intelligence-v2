@@ -136,3 +136,169 @@ class TestResolution:
     def test_refusals(self, land, capsys, kw):
         assert upkeep.resolution(args(**kw)) == 0
         assert 'Refused: ' in capsys.readouterr().out
+
+
+def domains(m, lnd):
+    return {e.url: e.domain.name for e in m.Expression.select()
+            .where(m.Expression.land == lnd)}
+
+
+def preview(capsys, verb, **kw):
+    assert verb(args(dry_run='TRUE', **kw)) == 1
+    return report(capsys)[0]
+
+
+class TestRedomain:
+
+    @pytest.fixture()
+    def corpus(self, land):
+        """Two pages filed under another domain, one well filed, one whose
+        domain was read in its HTML, one without host; and in another land,
+        a page with the same address, filed under the same wrong domain."""
+        m, lnd = land
+        page(m, lnd, 'https://a.org/1', 'old.org')
+        page(m, lnd, 'https://x.com/Ana/status/1', 'old.org')
+        page(m, lnd, 'https://b.org/1', 'b.org')
+        page(m, lnd, 'https://www.youtube.com/watch?v=1',
+             core.domain_from_url('https://www.youtube.com/@Ana'),
+             html=channel('Ana'))
+        page(m, lnd, 'pas une adresse', 'old.org')
+        other = m.Land.create(name='autre', description='d')
+        page(m, other, 'https://a.org/1', 'old.org')
+        return m, lnd, other
+
+    def test_a_dry_run_says_everything_and_writes_nothing(self, corpus,
+                                                          capsys, tmp_path):
+        m, lnd, _ = corpus
+        before, target = domains(m, lnd), tmp_path / 'p.csv'
+        changes = m.DB.connection().total_changes
+        r = preview(capsys, upkeep.redomain, report=str(target))
+        assert (r['pages'], r['to_move'], r['kept_html'], r['refused']) == (
+            5, 2, 1, 1)
+        assert {'old': 'old.org', 'new': 'a.org', 'pages': 1} in r['top']
+        assert domains(m, lnd) == before
+        assert m.DB.connection().total_changes == changes
+        with open(target, newline='', encoding='utf-8') as handle:
+            rows = list(csv.DictReader(handle))
+        assert [x['decision'] for x in rows] == ['move', 'move', 'kept_html',
+                                                 'refused']
+
+    def test_the_plan_is_applied_to_this_land_only(self, corpus, capsys):
+        m, lnd, other = corpus
+        ids = [e.id for e in m.Expression.select().order_by(m.Expression.id)]
+        plan = preview(capsys, upkeep.redomain)['plan']
+        assert upkeep.redomain(args(expect=plan, by_name='Ana')) == 1
+        r, _ = report(capsys)
+        assert (r['moved'], r['skipped']) == (2, 0)
+        after = domains(m, lnd)
+        assert after['https://a.org/1'] == 'a.org'
+        assert after['https://b.org/1'] == 'b.org'
+        assert after['pas une adresse'] == 'old.org'
+        assert domains(m, other) == {'https://a.org/1': 'old.org'}
+        assert ids == [e.id for e in
+                       m.Expression.select().order_by(m.Expression.id)]
+        entry = m.Journal.get(m.Journal.action == 'redomain')
+        assert (entry.entity, entry.actor_name) == ('land', 'Ana')
+
+    def test_only_the_domain_of_a_page_changes(self, corpus, capsys):
+        m, lnd, _ = corpus
+        moved = m.Expression.get(m.Expression.url == 'https://a.org/1')
+        m.Paragraph.create(expression=moved, domain=moved.domain, text='un',
+                           para_index=0, text_hash='h')
+        m.ExpressionLink.create(source=moved, target=moved.id + 1)
+        rows = 'SELECT * FROM expression WHERE id = ?'
+        con = m.DB.connection()
+        names = [c[0] for c in con.execute(rows, (moved.id,)).description]
+        before = con.execute(rows, (moved.id,)).fetchone()
+        upkeep.redomain(args(
+            expect=preview(capsys, upkeep.redomain)['plan']))
+        after = con.execute(rows, (moved.id,)).fetchone()
+        assert [n for n, a, b in zip(names, before, after) if a != b] == [
+            'domain_id']
+        assert m.Paragraph.select().where(
+            m.Paragraph.expression == moved).count() == 1
+        assert m.ExpressionLink.select().count() == 1
+
+    def test_a_plan_is_required(self, corpus, capsys):
+        m, lnd, _ = corpus
+        before = domains(m, lnd)
+        assert upkeep.redomain(args()) == 0
+        assert '--expect' in capsys.readouterr().out
+        assert domains(m, lnd) == before
+
+    @pytest.mark.parametrize('change', ['added', 'gone', 'moved'])
+    def test_an_outdated_plan_moves_nothing(self, corpus, capsys, change):
+        m, lnd, _ = corpus
+        plan = preview(capsys, upkeep.redomain)['plan']
+        first = m.Expression.get(m.Expression.url == 'https://a.org/1')
+        if change == 'added':
+            page(m, lnd, 'https://c.org/1', 'old.org')
+        elif change == 'gone':
+            first.delete_instance()
+        else:
+            first.domain = m.Domain.create(name='ailleurs.org')
+            first.save()
+        before = domains(m, lnd)
+        assert upkeep.redomain(args(expect=plan)) == 0
+        assert 'changed since the preview' in capsys.readouterr().out
+        assert domains(m, lnd) == before
+
+    def test_the_plan_of_another_land_moves_nothing(self, corpus, capsys):
+        m, _, other = corpus
+        plan = preview(capsys, upkeep.redomain)['plan']
+        assert upkeep.redomain(args(name='autre', expect=plan)) == 0
+        assert domains(m, other) == {'https://a.org/1': 'old.org'}
+
+    def interrupted(self, m, lnd, capsys, monkeypatch):
+        """A run cut after its first batch of two pages, out of five."""
+        for n in range(5):
+            page(m, lnd, 'https://c%d.org/' % n, 'old.org')
+        monkeypatch.setattr(upkeep, 'BATCH', 2)
+        plan = preview(capsys, upkeep.redomain)['plan']
+        journal, calls = upkeep.trash.journal, []
+
+        def cut(*a, **kw):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            journal(*a, **kw)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(upkeep.trash, 'journal', cut)
+            with pytest.raises(KeyboardInterrupt):
+                upkeep.redomain(args(expect=plan))
+        capsys.readouterr()
+        return plan
+
+    def left(self, m):
+        return (m.Expression.select().join(m.Domain)
+                .where(m.Domain.name == 'old.org').count())
+
+    def test_a_run_cut_between_two_batches_resumes(self, land, capsys,
+                                                   monkeypatch):
+        m, lnd = land
+        plan = self.interrupted(m, lnd, capsys, monkeypatch)
+        assert self.left(m) == 3  # the second batch was undone whole
+        assert upkeep.redomain(args(expect=plan)) == 1
+        r, _ = report(capsys)
+        assert (r['already_moved'], r['moved'], self.left(m)) == (2, 3, 0)
+        # Asked once more, it has nothing left to do and says so.
+        assert upkeep.redomain(args(expect=plan)) == 1
+        assert report(capsys)[0]['moved'] == 0
+
+    def test_a_resumption_does_not_slide_to_another_plan(self, land, capsys,
+                                                         monkeypatch):
+        m, lnd = land
+        plan = self.interrupted(m, lnd, capsys, monkeypatch)
+        page(m, lnd, 'https://new.org/', 'old.org')
+        assert upkeep.redomain(args(expect=plan)) == 0
+        assert self.left(m) == 4
+
+    def test_pages_that_lose_their_account_are_counted(self, land, capsys):
+        m, lnd = land
+        page(m, lnd, 'https://www.youtube.com/watch?v=1', 'youtube.com/@Ana')
+        assert preview(capsys, upkeep.redomain)['less_precise'] == 1
+
+    def test_unknown_land(self, land, capsys):
+        assert upkeep.redomain(args(name='absent', dry_run='TRUE')) == 0
+        assert 'Refused: ' in capsys.readouterr().out

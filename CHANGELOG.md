@@ -67,6 +67,18 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   all the pages. Samples carry an address without its query and no text.
   `--limit` bounds the pages whose HTML is read, not those counted.
 
+### Added — `land redomain`, domains recomputed from addresses
+
+- **`land redomain --name LAND --dry-run TRUE`** lists the pages whose stored
+  domain is not the one their address gives, with the former and the new one, and
+  prints the fingerprint of the plan. `--expect FINGERPRINT` applies that plan and
+  no other: a page added, gone or changed since refuses the whole run.
+- Pages are written by batches of 500, each with its line in `journal`. A run cut
+  between two batches resumes with the same `--expect`. Only `expression.domain_id`
+  changes: texts, excerpts, paragraphs and links are not touched.
+- A domain read in the stored HTML (`heuristic update --html`) is kept. An address
+  without host is left as it is and counted.
+
 ### Fixed — `land export --type=corpus` takes a page without title or text
 
 - A page without title or without text stopped the export with a `TypeError`,

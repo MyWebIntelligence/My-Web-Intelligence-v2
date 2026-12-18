@@ -193,8 +193,8 @@ def command_input():
                         default=None)
     parser.add_argument('--report',
                         type=str,
-                        help='For land resolution: write every row of the '
-                             'report to PATH (CSV).',
+                        help='For land resolution|redomain: write every row '
+                             'of the report to PATH (CSV).',
                         default=None)
     parser.add_argument('--link-profile',
                         type=str,
@@ -400,17 +400,18 @@ def command_input():
                              'preview_deletion; nothing is analyzed again, and the '
                              'deletion is refused when the count changed since. '
                              'For land delete: the count its dry run prints, under '
-                             'the same rule.',
+                             'the same rule. For land redomain: the fingerprint of '
+                             'its dry run.',
                         default=None)
     parser.add_argument('--by',
                         type=str,
-                        help='For land remove|restore|purge: opaque id of the '
+                        help='For land remove|restore|purge|redomain: opaque id of the '
                              'account acting, written to the trash and journal.',
                         default=None)
     parser.add_argument('--by-name',
                         type=str,
                         dest='by_name',
-                        help='For land remove|restore|purge: name of the '
+                        help='For land remove|restore|purge|redomain: name of the '
                              'account acting (journal, citation).',
                         default=None)
     parser.add_argument('--db',
@@ -571,6 +572,7 @@ def dispatch(args):
             'purge':    trash.purge,
             # Upkeep of a land: measure, then repair what was previewed.
             'resolution': upkeep.resolution,
+            'redomain': upkeep.redomain,
             # Nested commands for LLM features
             'llm': {
                 'validate': LandController.llm_validate,
