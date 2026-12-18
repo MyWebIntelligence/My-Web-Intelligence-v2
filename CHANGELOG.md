@@ -57,6 +57,16 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   missing, empty or malformed file exports nothing: never the whole land.
   `--path` given to another export type is refused.
 
+### Added — `land resolution`, what stored HTML adds to a domain
+
+- **`land resolution --name LAND [--limit N] [--report PATH]`** counts, platform
+  by platform, the pages whose domain the stored HTML would name better than
+  the address does. It writes nothing. Every page of a listed platform is in the
+  denominator, with or without HTML: a platform without HTML keeps its line, and
+  its rate is unknown, not zero. Two rates are given, over the pages read and over
+  all the pages. Samples carry an address without its query and no text.
+  `--limit` bounds the pages whose HTML is read, not those counted.
+
 ### Fixed — `land export --type=corpus` takes a page without title or text
 
 - A page without title or without text stopped the export with a `TypeError`,

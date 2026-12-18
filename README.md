@@ -2085,6 +2085,16 @@ uv run python mywi.py land purge --name MyLand
 
 A removal is all or nothing; it is refused when a page changed since the preview, or when the base lacks the cascades of migration 018. A restoration takes trash entries one by one and gives back excerpts, paragraphs, media, state, provenance and links; an entry is refused, its archive kept, after the retention (`trash_retention_days`, 30 days), when its address is back (since the removal, under the form `url_normalization` gives it, included), or when a tag of its excerpts is gone or renamed. `land purge` empties the expired archives (with `--ids`, the named ones now); the address stays excluded.
 
+## Measure, then repair, the domains of a land
+
+A page gets its domain from its address. On some platforms the address does not name the account; the stored HTML sometimes does. Measure what it would add before running `heuristic update --html`:
+
+```bash
+uv run python mywi.py land resolution --name MyLand --limit 5000 --report resolution.csv
+```
+
+Nothing is written to the database. Each platform of the heuristics table that hosts a page of the land has its line: pages, with and without HTML, read, named by their HTML, and changed by it. The rate over the pages read says how often the HTML helps; the rate over all the pages says how much the land would change. `--limit` bounds the pages whose HTML is read. The last line, `Report: {...}`, is the same report as JSON.
+
 ## Show the effective settings
 
 | Command | Description |

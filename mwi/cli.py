@@ -14,7 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
-from . import settings_view, trash
+from . import settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -190,6 +190,11 @@ def command_input():
                         help='For land normalize: write the old_id->new_id '
                              'mapping to PATH (CSV). Produced in --dry-run '
                              'too, where it describes the plan.',
+                        default=None)
+    parser.add_argument('--report',
+                        type=str,
+                        help='For land resolution: write every row of the '
+                             'report to PATH (CSV).',
                         default=None)
     parser.add_argument('--link-profile',
                         type=str,
@@ -564,6 +569,8 @@ def dispatch(args):
             'remove':   trash.remove,
             'restore':  trash.restore,
             'purge':    trash.purge,
+            # Upkeep of a land: measure, then repair what was previewed.
+            'resolution': upkeep.resolution,
             # Nested commands for LLM features
             'llm': {
                 'validate': LandController.llm_validate,
