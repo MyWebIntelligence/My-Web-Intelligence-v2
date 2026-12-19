@@ -69,6 +69,20 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   calls and an estimate of the tokens.
 - Both only read the base. The codes go to their own file, never to the sheet.
 
+### Added — `land linkreference` and `land linkbench`, a bench on one's own land
+
+- **`land linkreference --sheet PATH --expect SHA256 --codes JSON --reference PATH`**
+  freezes the settled codes of a link study in one file: the links with their
+  code, stratum and half, the stored HTML of their pages, the addresses of the
+  closed network. An existing file is refused. Links left undetermined, and those
+  whose page moved or lost its HTML, are counted out with their reason.
+- **`land linkbench --reference PATH --expect SHA256 --partition tuning|decision`**
+  replays one extraction (`--variant`, `--profile`) on one half of that file,
+  offline, with the functions of the body link bench: counts, precision and
+  recall per stratum, then weighted with their interval. An undefined rate is
+  null, and a stratum without a link in that half makes the weighted rates null.
+- The reference set of `benchmarks/body_links/` and its figures are not touched.
+
 ### Added — `land resolution`, what stored HTML adds to a domain
 
 - **`land resolution --name LAND [--limit N] [--report PATH]`** counts, platform

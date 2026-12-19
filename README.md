@@ -2126,6 +2126,17 @@ The unit is an ordered pair of pages of the land. The sheet holds the evidence o
 
 `linkcode` refuses a sheet whose fingerprint is not `--expect`. With `--method=llm`, `--dry-run TRUE` counts the calls (two per link) and estimates the tokens of the prompts, without any call. A real run requires `--max-calls`, which covers the retries: a link without a readable answer is tried three times at most, then reported `not_coded`.
 
+### Measure an extraction on the links that were coded
+
+| Command | Description |
+|---------|-------------|
+| `uv run python mywi.py land linkreference --name LAND --sheet PATH --expect SHA256 --codes JSON --reference PATH [--manifest PATH]` | Freeze the settled codes of a study as a reference set, in a file of its own |
+| `uv run python mywi.py land linkbench --name LAND --reference PATH --expect SHA256 --partition tuning\|decision [--variant current\|md\|html\|md+html\|raw] [--profile citation\|citation+reco\|all] [--report PATH] [--manifest PATH]` | Replay one extraction on one half of that set, offline |
+
+`--codes` is a JSON object: `sheet_sha256`, `minrel` (that of the draw), `strata` (the population of each) and `codes`, one `{"place": ..., "cites": ...}` per item of the sheet. A link is expected in the network when it was read `EDITORIAL` and `yes`. The file holds the HTML of the pages and the addresses of the land: two runs on it see the same material, whatever happened to the base since. A published file is never replaced, and `linkbench` refuses one whose fingerprint is not `--expect`.
+
+Rates are given per stratum first, then weighted by what each stratum stands for. An undefined rate is `null`, never zero: nothing kept, nothing expected, or a stratum without a link in that half. Each half is weighted by its own size, so the links left out are assumed to be like the others. Tune on `tuning`; keep `decision` for the last measure.
+
 ## Show the effective settings
 
 | Command | Description |

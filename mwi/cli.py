@@ -14,7 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
-from . import link_study, settings_view, trash, upkeep
+from . import link_bench, link_study, settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -195,18 +195,48 @@ def command_input():
                         type=str,
                         help='For land resolution|redomain|malformed: write every row '
                              'of the report to PATH (CSV). For land linkcode: write '
-                             'the codes there.',
+                             'the codes there. For land linkbench: the outcome of '
+                             'each link.',
                         default=None)
     parser.add_argument('--sheet',
                         type=str,
                         help='For land linkdraw: CSV to write, the frozen sample; '
                              'an existing file is refused. For land linkcode: the '
-                             'sample to code.',
+                             'sample to code. For land linkreference: the sample '
+                             'the codes are those of.',
                         default=None)
     parser.add_argument('--manifest',
                         type=str,
                         help='For land linkdraw: JSON to write, the protocol, the '
-                             'counts of each stratum and the fingerprints.',
+                             'counts of each stratum and the fingerprints. For land '
+                             'linkreference and land linkbench: their results.',
+                        default=None)
+    parser.add_argument('--codes',
+                        type=str,
+                        help='For land linkreference: JSON of the settled codes of '
+                             'the sheet, with the population of each stratum.',
+                        default=None)
+    parser.add_argument('--reference',
+                        type=str,
+                        help='For land linkreference: file to write, the frozen '
+                             'reference set; an existing file is refused. For land '
+                             'linkbench: the reference set to measure on.',
+                        default=None)
+    parser.add_argument('--variant',
+                        type=str,
+                        help='For land linkbench: extraction to replay, '
+                             'current (default, that of the crawl), md, html, '
+                             'md+html or raw.',
+                        default=None)
+    parser.add_argument('--profile',
+                        type=str,
+                        help='For land linkbench: link kinds that count as kept, '
+                             'citation (default), citation+reco or all.',
+                        default=None)
+    parser.add_argument('--partition',
+                        type=str,
+                        help='For land linkbench: half of the reference set to '
+                             'measure on, tuning or decision. Required.',
                         default=None)
     parser.add_argument('--seed',
                         type=int,
@@ -424,8 +454,9 @@ def command_input():
                              'deletion is refused when the count changed since. '
                              'For land delete: the count its dry run prints, under '
                              'the same rule. For land redomain and land malformed: '
-                             'the fingerprint of the dry run. For land linkcode: '
-                             'the fingerprint of the sheet.',
+                             'the fingerprint of the dry run. For land linkcode and '
+                             'land linkreference: that of the sheet. For land '
+                             'linkbench: that of the reference set.',
                         default=None)
     parser.add_argument('--by',
                         type=str,
@@ -601,6 +632,9 @@ def dispatch(args):
             # Study of link coding: a frozen sample, then its codes.
             'linkdraw': link_study.linkdraw,
             'linkcode': link_study.linkcode,
+            # Its settled codes as a reference set, and the bench on it.
+            'linkreference': link_bench.linkreference,
+            'linkbench': link_bench.linkbench,
             # Nested commands for LLM features
             'llm': {
                 'validate': LandController.llm_validate,
