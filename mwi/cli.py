@@ -14,7 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
-from . import settings_view, trash, upkeep
+from . import link_study, settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -194,7 +194,29 @@ def command_input():
     parser.add_argument('--report',
                         type=str,
                         help='For land resolution|redomain|malformed: write every row '
-                             'of the report to PATH (CSV).',
+                             'of the report to PATH (CSV). For land linkcode: write '
+                             'the codes there.',
+                        default=None)
+    parser.add_argument('--sheet',
+                        type=str,
+                        help='For land linkdraw: CSV to write, the frozen sample; '
+                             'an existing file is refused. For land linkcode: the '
+                             'sample to code.',
+                        default=None)
+    parser.add_argument('--manifest',
+                        type=str,
+                        help='For land linkdraw: JSON to write, the protocol, the '
+                             'counts of each stratum and the fingerprints.',
+                        default=None)
+    parser.add_argument('--seed',
+                        type=int,
+                        help='For land linkdraw: seed of the draw (default: 42).',
+                        default=None)
+    parser.add_argument('--max-calls',
+                        type=int,
+                        dest='max_calls',
+                        help='For land linkcode --method=llm: requests sent to '
+                             'OpenRouter at most, retries included. Required.',
                         default=None)
     parser.add_argument('--link-profile',
                         type=str,
@@ -285,7 +307,8 @@ def command_input():
                         nargs='?')
     parser.add_argument('--method',
                         type=str,
-                        help='Similarity method (default: cosine)',
+                        help='Similarity method (default: cosine). For land '
+                             'linkcode: rules (default, free) or llm (paid)',
                         nargs='?')
     parser.add_argument('--backend',
                         type=str,
@@ -401,7 +424,8 @@ def command_input():
                              'deletion is refused when the count changed since. '
                              'For land delete: the count its dry run prints, under '
                              'the same rule. For land redomain and land malformed: '
-                             'the fingerprint of the dry run.',
+                             'the fingerprint of the dry run. For land linkcode: '
+                             'the fingerprint of the sheet.',
                         default=None)
     parser.add_argument('--by',
                         type=str,
@@ -574,6 +598,9 @@ def dispatch(args):
             'resolution': upkeep.resolution,
             'redomain': upkeep.redomain,
             'malformed': upkeep.malformed,
+            # Study of link coding: a frozen sample, then its codes.
+            'linkdraw': link_study.linkdraw,
+            'linkcode': link_study.linkcode,
             # Nested commands for LLM features
             'llm': {
                 'validate': LandController.llm_validate,

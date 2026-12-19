@@ -2115,6 +2115,17 @@ uv run python mywi.py land malformed --name MyLand --expect 0123456789abcdef
 
 An address is kept when its page was read, coded, corrected or assigned, when it was given at depth 0, or when a page cites it; the report gives the reason. No link is deleted: run `land consolidate` on the citing pages to rebuild theirs, after which an address left uncited can go. The second command is refused when a reason changed since the dry run. `land restore` brings the pages back.
 
+### Study how the links are coded
+
+| Command | Description |
+|---------|-------------|
+| `uv run python mywi.py land linkdraw --name LAND --limit N --sheet PATH [--manifest PATH] [--seed N] [--minrel N]` | Freeze a stratified sample: up to `N` links (1 to 1000) among those of the text, as many among those found in the page only |
+| `uv run python mywi.py land linkcode --name LAND --sheet PATH --expect SHA256 [--method rules\|llm] [--max-calls N] [--dry-run TRUE] [--report PATH]` | Code that sample by the rules (default, no network) or by the model of the settings |
+
+The unit is an ordered pair of pages of the land. The sheet holds the evidence of each link (anchor, paragraph, place in the page), the order to read them in, the links to read twice (a fifth of each stratum) and the half kept for the decision; it never holds a prediction. A link without evidence is left out, counted with its reason, and replaced by the next one of the draw. The same base and the same `--seed` (default 42) give the same file, and a larger `--limit` holds the smaller sample. Both verbs only read the base and end with a `Report: {...}` line.
+
+`linkcode` refuses a sheet whose fingerprint is not `--expect`. With `--method=llm`, `--dry-run TRUE` counts the calls (two per link) and estimates the tokens of the prompts, without any call. A real run requires `--max-calls`, which covers the retries: a link without a readable answer is tried three times at most, then reported `not_coded`.
+
 ## Show the effective settings
 
 | Command | Description |

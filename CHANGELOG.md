@@ -57,6 +57,18 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   missing, empty or malformed file exports nothing: never the whole land.
   `--path` given to another export type is refused.
 
+### Added — `land linkdraw` and `land linkcode`, a study of link coding
+
+- **`land linkdraw --name LAND --limit N --sheet PATH`** freezes a seeded
+  sample of the links of a land, stratified by place (in the text, in the page
+  only), with its manifest: populations, exclusions and their reasons, links
+  read twice, half kept for the decision, fingerprints.
+- **`land linkcode --sheet PATH --expect SHA256`** codes that sample by the
+  rules of `link_precode`, or by the model of the settings under a required
+  `--max-calls` that covers the retries. `--dry-run TRUE` gives the number of
+  calls and an estimate of the tokens.
+- Both only read the base. The codes go to their own file, never to the sheet.
+
 ### Added — `land resolution`, what stored HTML adds to a domain
 
 - **`land resolution --name LAND [--limit N] [--report PATH]`** counts, platform
