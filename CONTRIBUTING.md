@@ -90,9 +90,8 @@ being paid down, and they do not fail the build.
 - Ensure existing tests pass before submitting PR: `make test` must stay green on `master`
 - Target >85% code coverage for new code
 - Use pytest fixtures from `tests/conftest.py`
-- If you touch link extraction or classification, also run the offline
-  benchmark: `make bench-cache MWI_BENCH_SOURCE_DB=/path/to/mwi.db` once,
-  then `make bench-links` and `make bench-determinism`
+- If you touch link extraction or classification, also measure it on a link study
+  of your own land: `land linkreference`, then `land linkbench`
 - For HTTP-based tests, prefer `aioresponses` for `aiohttp`,
   and `unittest.mock.patch` at the call site for the other boundaries
   (`requests`, `trafilatura`, subprocess) — see existing tests `17–25` as examples.

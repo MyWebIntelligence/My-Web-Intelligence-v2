@@ -1,9 +1,8 @@
 """Body-links benchmark: replay the extractor against a frozen gold set.
 
 Sprint body-links, T0. Read-only and offline by construction: the benchmark
-opens a *bench corpus* (a small SQLite built once by
-``scripts/build_bench_cache.py``), never an MWI database, and never imports the
-ORM. Two runs on the same inputs produce byte-identical outputs.
+opens a *bench corpus* (a small SQLite file), never an MWI database, and never
+imports the ORM. Two runs on the same inputs produce byte-identical outputs.
 
 Estimator
 ---------
@@ -26,7 +25,11 @@ stays valid when the extractor changes: changing the extractor changes the
 prediction, never the stratum.
 
 Usage:
-    python -m mwi.benchmark_body_links --corpus CORPUS.sqlite --gold GOLD.csv
+    python -m mwi.benchmark_body_links --corpus CORPUS.sqlite --gold GOLD.csv \
+        --out-dir OUT
+
+``land linkreference`` and ``land linkbench`` run the same estimator on the link
+study of one's own land.
 """
 import argparse
 import csv
@@ -53,7 +56,7 @@ from . import body_links, link_context
 
 SCHEMA_VERSION = 1
 
-# Gold schema — order is the contract; see benchmarks/body_links/README.md.
+# Gold schema — order is the contract.
 GOLD_COLUMNS = (
     'source_url', 'target_url', 'place_group', 'place_code', 'cites', 'gold',
     'place_agreement', 'cites_agreement', 'stratum', 'stratum_sample_n',
@@ -176,9 +179,7 @@ def load_gold(path: str) -> Tuple[List[GoldRow], str]:
 def open_corpus(path: str) -> sqlite3.Connection:
     """Open the bench corpus read-only. Writes raise OperationalError."""
     if not os.path.exists(path):
-        raise SystemExit('Bench corpus not found: {}\n'
-                         'Build it once: make bench-cache '
-                         'MWI_BENCH_SOURCE_DB=/path/to/mwi.db'.format(path))
+        raise SystemExit('Bench corpus not found: {}'.format(path))
     uri = 'file:{}?mode=ro'.format(path.replace('?', '%3f').replace('#', '%23'))
     return sqlite3.connect(uri, uri=True)
 
@@ -598,15 +599,9 @@ def write_perf(out_dir: str, counters: Counters, wall_clock: float) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description='Body-links benchmark.')
-    parser.add_argument('--corpus',
-                        default=os.environ.get(
-                            'MWI_BENCH_DB',
-                            'benchmarks/body_links/cache/bench_corpus_v1.sqlite'))
-    parser.add_argument('--gold',
-                        default=os.environ.get(
-                            'MWI_BENCH_GOLD',
-                            'benchmarks/body_links/gold_v1.csv'))
-    parser.add_argument('--out-dir', default='benchmarks/body_links/out')
+    parser.add_argument('--corpus', required=True)
+    parser.add_argument('--gold', required=True)
+    parser.add_argument('--out-dir', required=True)
     parser.add_argument('--extractor', choices=VARIANTS, default='current')
     parser.add_argument('--link-profile', choices=sorted(PROFILES),
                         default='citation')

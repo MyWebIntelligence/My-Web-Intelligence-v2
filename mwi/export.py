@@ -38,7 +38,7 @@ DEFAULT_LINK_PROFILE = 'citation'
 # Which structural kinds belong to an exported network. `citation` is the
 # default: body plus reference blocks — the links attributable to the text's
 # author. Reference blocks stay IN: the ground truth counts them as citations
-# (place_group EDITORIAL in gold_v1, an older naming), and excluding them
+# (place group EDITORIAL, an older naming), and excluding them
 # converts genuine citations into losses. Overridable via settings.link_profiles.
 # Similarity methods carried by the pseudolinks export. 'verbatim' is the
 # rigorously-identical-text pairing (decision D-2), kept separate from

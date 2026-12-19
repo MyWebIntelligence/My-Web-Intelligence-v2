@@ -54,6 +54,14 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **A network exported earlier with `--minrel` above `0` may hold pairs that
   this version leaves out.** Export it again before comparing.
 
+### Removed — the link reference set shipped with the code
+
+- **`benchmarks/body_links/`, its two build scripts and `make bench-cache`,
+  `bench-links`, `bench-determinism` are gone.** To measure the extraction, use
+  `land linkreference` and `land linkbench` on a study of your own land.
+- `python -m mwi.benchmark_body_links` now requires `--corpus`, `--gold` and
+  `--out-dir`; `MWI_BENCH_DB` and `MWI_BENCH_GOLD` are no longer read.
+
 ### Changed — similarities: `--maxpairs` keeps the best pairs
 
 - `embedding similarity` stopped at the first `--maxpairs` pairs met, in page
@@ -145,7 +153,6 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   offline, with the functions of the body link bench: counts, precision and
   recall per stratum, then weighted with their interval. An undefined rate is
   null, and a stratum without a link in that half makes the weighted rates null.
-- The reference set of `benchmarks/body_links/` and its figures are not touched.
 
 ### Added — `settings check`, one request to one provider
 

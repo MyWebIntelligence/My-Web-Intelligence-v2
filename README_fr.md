@@ -1747,7 +1747,6 @@ Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `
 | `make test-apis` | Tests conditionnés par `MWI_SERPAPI_API_KEY`, `MWI_SEORANK_API_KEY`, `MWI_OPENROUTER_API_KEY` |
 | `make test-integration` | Tests de bout en bout lents (réseau) |
 | `make lint` / `make lint-all` / `make typecheck` | flake8 classe bugs / flake8 complet / mypy — les trois bloquent la CI |
-| `make bench-cache` / `make bench-links` / `make bench-determinism` | Banc hors ligne des liens du corps (voir [`benchmarks/body_links/README.md`](benchmarks/body_links/README.md)) |
 | `make image` / `make image-check` | Construire l'image du conteneur, puis la contrôler (uid, contenu de `/app`, réglages, CLI) ; les deux demandent Docker |
 | `make test-01` … `make test-05` | Raccourcis par fichier |
 | `make check` | `test-quick` + `test-cov` (recommandé pour la CI) |
