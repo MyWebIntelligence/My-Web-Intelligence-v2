@@ -853,7 +853,7 @@ class Export:
         second fiche that is never crawled (relevance NULL): the closed network
         drops the edge, while the raw-HTML pass, which resolves through the
         tolerant 3-key ladder, finds the same link and files it raw-only.
-        Measured on land `airegulation` (export 2026-09-20): 3 298 body edges,
+        Measured on a research corpus (export 2026-09-20): 3 298 body edges,
         90 % of them by trailing slash alone.
 
         Every ExpressionLink row whose source qualifies but whose target does

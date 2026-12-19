@@ -109,7 +109,7 @@ setopt interactive_comments 2>/dev/null || true
 cd /chemin/vers/MyWebIntelligencePython
 
 # Le projet de recherche (fil rouge)
-LAND="airegulation"
+LAND="regulation_ia"
 
 # Lire l'emplacement des données depuis settings.py (override possible via MYWI_DATA_DIR)
 DATA=$(uv run python -c "import os, settings; print(os.path.abspath(os.path.expanduser(os.environ.get('MYWI_DATA_DIR', settings.data_location))))")
@@ -188,7 +188,7 @@ de pages crawlées et d'analyses, isolée des autres projets de la base. Trois d
 
 | Paramètre | Valeur ici | Justification méthodologique |
 |---|---|---|
-| `--name` | `airegulation` | Identifiant stable, sans espaces (réutilisé dans toutes les commandes) |
+| `--name` | `regulation_ia` | Identifiant stable, sans espaces (réutilisé dans toutes les commandes) |
 | `--lang` | `en` | Le terrain est le web **anglophone** : la langue du Land pilote le stemmer et le tokeniseur du score de pertinence (15 langues Snowball), et les pages détectées dans une autre langue verront leur pertinence forcée à 0 |
 | `--fullhtml` | `TRUE` | **Non négociable pour ce design** : le corpus apparié exige de conserver le HTML brut de chaque page pour rejouer les deux procédures d'extraction *offline* sur les mêmes documents |
 
@@ -211,7 +211,7 @@ uv run python mywi.py land create --name=$LAND --desc="$DESC" --lang=en --fullht
 **Sortie attendue** :
 
 ```text
-Land "airegulation" created (fullhtml=enabled)
+Land "regulation_ia" created (fullhtml=enabled)
 ```
 
 On vérifie immédiatement la fiche du Land :
@@ -422,7 +422,7 @@ SEEDS="https://artificialintelligenceact.eu/,https://digital-strategy.ec.europa.
 
 uv run python mywi.py land addurl --land=$LAND --urls="$SEEDS"
 # Variante fichier : une URL par ligne dans seeds_q1.txt, puis :
-#   uv run python mywi.py land addurl --land=airegulation --path=seeds_q1.txt
+#   uv run python mywi.py land addurl --land=regulation_ia --path=seeds_q1.txt
 ```
 
 **Les 7 autres requêtes** suivent le même schéma — chacune produira sa propre ligne
@@ -536,7 +536,7 @@ uv run python mywi.py land list --name=$LAND
 **Sortie indicative** (corpus complet, 8 requêtes, profondeur 6) :
 
 ```text
-airegulation - (Jun 10 2026 14:30)
+regulation_ia - (Jun 10 2026 14:30)
     Controverse sur la régulation de l'IA dans le web anglophone (2023-2026)...
     12 terms in land dictionary [artificial intelligence, ai act, ...]
     14620 expressions in land (1820 remaining to crawl)
@@ -738,7 +738,7 @@ uv run python mywi.py land readable --name=$LAND --merge=smart_merge
 **Sortie indicative** :
 
 ```text
-🚀 Starting readable pipeline for land: airegulation
+🚀 Starting readable pipeline for land: regulation_ia
 🔧 Merge strategy: smart_merge
 🔄 Processing URL: https://artificialintelligenceact.eu/
 ...
@@ -1132,7 +1132,7 @@ uv run python mywi.py land preview_deletion --name=$LAND --minwidth=200 --minhei
 uv run python mywi.py land reanalyze --name=$LAND --limit=500
 # Variante destructive — supprime les non-conformes APRÈS confirmation pipée (périmètre validé en
 # preview_deletion d'abord !) :
-#   echo "Y" | uv run python mywi.py land reanalyze --name=airegulation --suppress --minwidth=200 --minheight=200
+#   echo "Y" | uv run python mywi.py land reanalyze --name=regulation_ia --suppress --minwidth=200 --minheight=200
 ```
 
 <a id="sec12"></a>
@@ -1226,16 +1226,16 @@ uv run python mywi.py embedding similarity --name=$LAND --method=cosine --thresh
 
 ```bash
 # Gros corpus (> 50 000 paragraphes) : LSH approché, plafonné
-uv run python mywi.py embedding similarity --name=airegulation --method=cosine_lsh \
+uv run python mywi.py embedding similarity --name=regulation_ia --method=cosine_lsh \
     --threshold=0.85 --lshbits=20 --topk=15 --minrel=1 --maxpairs=5000000
 
 # Relations logiques (accord/désaccord entre argumentaires) : NLI
-uv run python mywi.py embedding similarity --name=airegulation --method=nli \
+uv run python mywi.py embedding similarity --name=regulation_ia --method=nli \
     --backend=faiss --topk=50 --minrel=1 --maxpairs=2000000
 
 # Tout remettre à zéro pour ce Land (paragraphes + embeddings + similarités)
 # Demande de taper 'Y' avant suppression ; --force la saute (pour les scripts)
-uv run python mywi.py embedding reset --name=airegulation
+uv run python mywi.py embedding reset --name=regulation_ia
 ```
 
 ```bash
@@ -1408,7 +1408,7 @@ SELECT
 | Verdicts de qualification | `expression.relevance`, `validllm`, `validmodel` | §8 |
 | Zone structurelle de chaque lien et règle appliquée | `expressionlink.kind`, `kind_rule`, `origin` | §7.1 |
 | Correspondance des identifiants après fusion d'URLs | CSV de `land normalize --mapping-out` | §6 |
-| Exports horodatés pour dépôt | `data/export_land_airegulation_*` → dépôt de votre choix | §15 |
+| Exports horodatés pour dépôt | `data/export_land_regulation_ia_*` → dépôt de votre choix | §15 |
 
 Le corpus est prêt pour l'analyse : construction des deux réseaux
 (Procédures A et B), annotation des entités en double codage, puis les tests H1/H2/H3 (QAP,
@@ -1426,56 +1426,56 @@ uv run python mywi.py search check
 uv run python mywi.py embedding check
 
 # §2-3 — Projet
-uv run python mywi.py land create --name=airegulation --desc="..." --lang=en --fullhtml=TRUE
-uv run python mywi.py land addterm --land=airegulation --terms="artificial intelligence, AI act, ..."
-uv run python mywi.py land relemm --name=airegulation   # rattrapage : Land non-fr créé avant juin 2026
+uv run python mywi.py land create --name=regulation_ia --desc="..." --lang=en --fullhtml=TRUE
+uv run python mywi.py land addterm --land=regulation_ia --terms="artificial intelligence, AI act, ..."
+uv run python mywi.py land relemm --name=regulation_ia   # rattrapage : Land non-fr créé avant juin 2026
 
 # §4 — Graines (×8 requêtes)
-uv run python mywi.py search run --land=airegulation --query='"EU AI Act" enforcement implementation' \
+uv run python mywi.py search run --land=regulation_ia --query='"EU AI Act" enforcement implementation' \
     --limit=50 --strategy=parallel --language=en
-uv run python mywi.py land urlist --name=airegulation --query='...' --engine=google --lang=en \
+uv run python mywi.py land urlist --name=regulation_ia --query='...' --engine=google --lang=en \
     --datestart=2023-06-01 --dateend=2026-05-31 --timestep=month
-uv run python mywi.py land addurl --land=airegulation --urls="https://...,https://..."
-uv run python mywi.py search list  --land=airegulation
-uv run python mywi.py search usage --land=airegulation
+uv run python mywi.py land addurl --land=regulation_ia --urls="https://...,https://..."
+uv run python mywi.py search list  --land=regulation_ia
+uv run python mywi.py search usage --land=regulation_ia
 
 # §5 — Crawl (profondeur bornée à 6, puis rattrapage)
-uv run python mywi.py land crawl --name=airegulation --depth=0      # … répéter jusqu'à --depth=6
-uv run python mywi.py land crawl --name=airegulation --retry-status=403,429
-uv run python mywi.py land list  --name=airegulation
+uv run python mywi.py land crawl --name=regulation_ia --depth=0      # … répéter jusqu'à --depth=6
+uv run python mywi.py land crawl --name=regulation_ia --retry-status=403,429
+uv run python mywi.py land list  --name=regulation_ia
 
 # §6 — Normalisation (backup + dry-run d'abord !)
-uv run python mywi.py land normalize --name=airegulation --dry-run --verbose
-uv run python mywi.py land normalize --name=airegulation
+uv run python mywi.py land normalize --name=regulation_ia --dry-run --verbose
+uv run python mywi.py land normalize --name=regulation_ia
 uv run python mywi.py db fix_archive_domains
 
 # §7 — Texte éditorial
-uv run python mywi.py land readable --name=airegulation --merge=smart_merge
+uv run python mywi.py land readable --name=regulation_ia --merge=smart_merge
 
 # §8 — Qualification et nettoyage
-uv run python mywi.py land llm validate --name=airegulation --limit=200
-uv run python mywi.py land delete --name=airegulation --maxrel=1     # confirmation 'Y'
+uv run python mywi.py land llm validate --name=regulation_ia --limit=200
+uv run python mywi.py land delete --name=regulation_ia --maxrel=1     # confirmation 'Y'
 
 # §9-11 — Enrichissements
 uv run python mywi.py domain crawl --limit=500
 uv run python mywi.py heuristic update
-uv run python mywi.py land seorank --name=airegulation
-uv run python mywi.py land medianalyse --name=airegulation --minrel=1
-uv run python mywi.py land media_stats --name=airegulation
-uv run python mywi.py land preview_deletion --name=airegulation --minwidth=200 --minheight=200
+uv run python mywi.py land seorank --name=regulation_ia
+uv run python mywi.py land medianalyse --name=regulation_ia --minrel=1
+uv run python mywi.py land media_stats --name=regulation_ia
+uv run python mywi.py land preview_deletion --name=regulation_ia --minwidth=200 --minheight=200
 
 # §12-13 — Consolidation et sémantique
-uv run python mywi.py land consolidate --name=airegulation --depth=0
+uv run python mywi.py land consolidate --name=regulation_ia --depth=0
 # (consolidate respecte validllm='non' ; --llm=true rejoue la gate OpenRouter ; --issuecrawl = mode controverse)
-uv run python mywi.py embedding generate --name=airegulation
-uv run python mywi.py embedding similarity --name=airegulation --method=cosine --threshold=0.85 --minrel=1
+uv run python mywi.py embedding generate --name=regulation_ia
+uv run python mywi.py embedding similarity --name=regulation_ia --method=cosine --threshold=0.85 --minrel=1
 
 # §14-15 — Exports
-uv run python mywi.py tag export --name=airegulation --type=matrix --minrel=1
-uv run python mywi.py land export --name=airegulation --type=pagecsv  --minrel=1
-uv run python mywi.py land export --name=airegulation --type=nodegexf --minrel=1
-uv run python mywi.py land export --name=airegulation --type=corpus   --minrel=1
-uv run python mywi.py land export --name=airegulation --type=htmldump --minrel=1
+uv run python mywi.py tag export --name=regulation_ia --type=matrix --minrel=1
+uv run python mywi.py land export --name=regulation_ia --type=pagecsv  --minrel=1
+uv run python mywi.py land export --name=regulation_ia --type=nodegexf --minrel=1
+uv run python mywi.py land export --name=regulation_ia --type=corpus   --minrel=1
+uv run python mywi.py land export --name=regulation_ia --type=htmldump --minrel=1
 # (+ fullpagecsv, nodecsv, pagegexf, mediacsv, nodelinkcsv, pseudolinks, pseudolinkspage, pseudolinksdomain, nodesjson, pagesjson)
 ```
 

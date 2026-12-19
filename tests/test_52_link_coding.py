@@ -23,7 +23,7 @@ from mwi.url_normalizer import normalize_url
 
 lc._RETRY_BASE_DELAY = 0  # pas de sleep dans les tests
 
-PROJECT = {"name": "airegulation", "description": "AI regulation & governance",
+PROJECT = {"name": "climat", "description": "Climate & governance",
            "keywords": "AI Act, governance"}
 JUDGES = ["j/one", "j/two", "j/three"]     # panel de record = 3 juges (nettoyage 10/07)
 

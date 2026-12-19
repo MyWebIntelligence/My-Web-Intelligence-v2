@@ -2,7 +2,7 @@
 
 Locks the contract of ``mwi.link_context.iter_markdown_link_tokens`` /
 ``extract_markdown_links`` (and the ``core.extract_md_links`` wrapper) against
-the two bug families found by the airegulation audits:
+the two bug families found by the audits of a research corpus:
 
 - Family A — URL corruption: A1 greedy overflow, A2 paren truncation,
   A3 autolink blindness, A4 image contamination.

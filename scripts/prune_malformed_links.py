@@ -21,9 +21,9 @@ ALWAYS back up first, through SQLite (a plain copy can miss the WAL):
     sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 
 Usage:
-    python scripts/prune_malformed_links.py --land=airegulation --dry-run
-    python scripts/prune_malformed_links.py --land=airegulation --apply [--vacuum]
-    python scripts/prune_malformed_links.py --db=/abs/copy.db --land=airegulation --apply
+    python scripts/prune_malformed_links.py --land=climat --dry-run
+    python scripts/prune_malformed_links.py --land=climat --apply [--vacuum]
+    python scripts/prune_malformed_links.py --db=/abs/copy.db --land=climat --apply
 """
 
 import argparse

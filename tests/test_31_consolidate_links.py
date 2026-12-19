@@ -10,7 +10,7 @@ Proves, end-to-end through ``core.consolidate_land`` on a real test DB:
 
 The optional real-corpus check (``TestRealCorpusSample``) is skipped unless
 ``MWI_AUDIT_DB`` points at a consolidated land DB — run it manually on the
-airegulation clone after DATA-1.
+clone of a research corpus.
 """
 
 import asyncio
@@ -208,7 +208,7 @@ class TestRealCorpusSample:
     """Opt-in: scan a consolidated land DB for residual corruption.
 
     Skipped unless ``MWI_AUDIT_DB`` points at a SQLite file (run manually on
-    the airegulation clone after ``land consolidate``).
+    a clone of a research corpus, after ``land consolidate``).
     """
 
     def test_no_corrupted_node_with_inbound_edge(self):

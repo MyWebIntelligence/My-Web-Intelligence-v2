@@ -1834,7 +1834,7 @@ already right. Tests: `tests/test_02_land_management.py::TestLandPruneOrphans`.
   `.../page/` towards the corpus page `.../page` lands on a second record,
   never crawled (relevance NULL). The closed network dropped the edge; the
   raw-HTML pass, which resolves through the tolerant 3-key matching, found the
-  same link and filed it raw-only. Measured on land `airegulation`: 3 455 body
+  same link and filed it raw-only. Measured on a research corpus: 3 455 body
   edges of the whole-page network, one third of the body network, 90 % of them
   by trailing slash alone.
 - **The option.** `--resolve-twins=TRUE` (`nodelinkcsv` only) re-attaches every
@@ -2162,7 +2162,7 @@ NAV 8, META_REFTOOL 7, DATA_LISTING 3, TOC 2, NOMAJ 2, EDIT 2, META_BOILER 1.
 ### Added — Body-links benchmark and stratified gold set (sprint body-links, T0)
 
 - **Ground truth** `benchmarks/body_links/gold_v1.csv` (1543 coded links of the
-  `airegulation` land, 13 columns) plus `benchmarks/body_links/README.md`
+  research corpus, 13 columns) plus `benchmarks/body_links/README.md`
   documenting provenance, the labelling function, and the limits of validity.
   Projected by `scripts/build_gold_v1.py` from a frozen 3-judge coding campaign;
   the file is versioned and immutable (a new labelling function yields `gold_v2`).

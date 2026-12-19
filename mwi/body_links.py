@@ -3,7 +3,7 @@
 Sprint body-links, T2. Historically the crawl read links from Trafilatura's
 *markdown* serialisation only, while the *HTML* output of the very same call --
 already computed for media extraction -- was thrown away. Measured on the gold
-set of the ``airegulation`` land, of the 123 editorial citations the extractor
+set of a research corpus, of the 123 editorial citations the extractor
 missed, the markdown leg recovers 6 and the HTML leg 26; widening that leg with
 ``favor_recall`` recovers 33 more, for 0.002 of precision.
 

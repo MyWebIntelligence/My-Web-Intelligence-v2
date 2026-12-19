@@ -115,7 +115,7 @@ link_dom_html_max_chars = 4000  # troncature de expressionlink.dom_html
 # sortie markdown de Trafilatura et de sa sortie HTML — cette derniere etait
 # deja calculee pour les medias et n'etait jamais lue pour les liens.
 # favor_recall elargit la frontiere du corps sur la SEULE jambe HTML : mesure
-# sur le jeu de verite airegulation, +33 citations recuperees pour -0,002 de
+# sur un jeu de verite code a la main, +33 citations recuperees pour -0,002 de
 # precision. Jamais applique a la jambe markdown, qui alimente
 # expression.readable (pertinence, gate LLM, embeddings, export corpus) :
 # l'y appliquer injecterait du boilerplate dans tous les corpus existants.

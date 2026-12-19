@@ -241,7 +241,7 @@ class TestShellScripts:
         assert result.returncode != 0
         assert not missing.exists()
 
-    @pytest.mark.parametrize('args', [[], ['airegulation', 'many']],
+    @pytest.mark.parametrize('args', [[], ['climat', 'many']],
                              ids=['no land name', 'rounds not a number'])
     def test_crawl_loop_requires_a_land_name(self, tmp_path, args):
         result, calls = self._bash(tmp_path, 'crawl_robuste.sh', args,
@@ -252,11 +252,11 @@ class TestShellScripts:
         assert calls == [], 'python was called: %s' % calls[:3]
 
     def test_crawl_loop_runs_the_given_land(self, tmp_path):
-        result, calls = self._bash(tmp_path, 'crawl_robuste.sh', ['airegulation', '2'],
+        result, calls = self._bash(tmp_path, 'crawl_robuste.sh', ['climat', '2'],
                                    fakes=('python', 'sleep'))
 
         assert result.returncode == 0, result.stderr
-        assert calls == ['mywi.py land crawl --name=airegulation --depth=0 --limit=100'] * 2
+        assert calls == ['mywi.py land crawl --name=climat --depth=0 --limit=100'] * 2
 
     def test_no_script_recommends_a_plain_copy(self):
         """A plain `cp` of a WAL database can miss committed rows: none is advised."""
