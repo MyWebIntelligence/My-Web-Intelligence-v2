@@ -20,7 +20,6 @@ import csv
 import datetime
 import json
 import re
-from textwrap import dedent
 from typing import Any, Dict, List, Optional, Set, Tuple
 import unicodedata
 from lxml import etree
@@ -93,8 +92,9 @@ class Export:
                 raw-HTML link network files (*fullhtml.csv) instead of the
                 MyWI ones. Ignored otherwise.
             link_profile: which structural link kinds belong to the exported
-                network (sprint body-links). Unknown names fall back to the
-                default rather than raising mid-export.
+                network (sprint body-links). An unknown name raises
+                ValueError before anything is written: a network exported
+                under another profile than the one asked is a wrong result.
             method: for pseudolinks, restrict the export to one similarity
                 method. None (default) exports them all. Unknown names fall
                 back to all with a warning. NEVER interpolated into SQL: it is
@@ -122,9 +122,8 @@ class Export:
         self.ids = ids
         profiles = _link_profiles()
         if link_profile not in profiles:
-            print(f"Unknown link profile '{link_profile}', "
-                  f"falling back to '{DEFAULT_LINK_PROFILE}'")
-            link_profile = DEFAULT_LINK_PROFILE
+            raise ValueError('Unknown link profile "%s" [%s]'
+                             % (link_profile, ', '.join(profiles)))
         self.link_profile = link_profile
 
     def _kind_clause(self) -> Optional[str]:
@@ -1523,7 +1522,7 @@ class Export:
             JOIN expression AS e1 ON e1.id = p1.expression_id
             JOIN expression AS e2 ON e2.id = p2.expression_id
             WHERE e1.land_id = ?
-              AND e1.relevance >= ?
+              AND MIN(e1.relevance, e2.relevance) >= ?
               AND e2.land_id = e1.land_id
               AND s.method IN (%s)
             -- O05: the score ties constantly, and since D-2 the SAME pair can
@@ -1571,7 +1570,7 @@ class Export:
             JOIN expression AS e1 ON e1.id = p1.expression_id
             JOIN expression AS e2 ON e2.id = p2.expression_id
             WHERE e1.land_id = ?
-              AND e1.relevance >= ?
+              AND MIN(e1.relevance, e2.relevance) >= ?
               AND e2.land_id = e1.land_id
               AND s.method IN ('nli', 'cosine', 'cosine_lsh')
             GROUP BY
@@ -1627,7 +1626,7 @@ class Export:
             JOIN domain AS d1 ON d1.id = e1.domain_id
             JOIN domain AS d2 ON d2.id = e2.domain_id
             WHERE e1.land_id = ?
-              AND e1.relevance >= ?
+              AND MIN(e1.relevance, e2.relevance) >= ?
               AND e2.land_id = e1.land_id
               AND e1.domain_id != e2.domain_id
               AND s.method IN ('nli', 'cosine', 'cosine_lsh')
@@ -2059,6 +2058,7 @@ class Export:
             'description': 'e.description',
             'readable': 'e.readable',
             'domain': 'd.name',
+            'published_at': 'e.published_at',
         }
         sql = """
             SELECT
@@ -2152,33 +2152,26 @@ class Export:
 
         Notes:
             Uses Dublin Core metadata standard for digital resources.
-            Populated fields: Title, Description, Identifier, Publisher, Source.
+            Populated fields: Title, Date (day of publication, when known),
+            Description, Identifier, Publisher, Source.
             Empty fields included for completeness: Creator, Contributor, Coverage,
-            Date, Subject, Type, Format, Language, Relation, Rights.
-            Wrapped in YAML-style triple-dash delimiters.
+            Subject, Type, Format, Language, Relation, Rights.
+            Wrapped in YAML-style triple-dash delimiters. Values are written as
+            JSON strings, which YAML reads: a quote or a line break in a title
+            does not break the header.
         """
-        metadata = """\
-            ---
-            Title: "{title}"
-            Creator: ""
-            Contributor: ""
-            Coverage: ""
-            Date: ""
-            Description: "{description}"
-            Subject: ""
-            Type: ""
-            Format: ""
-            Identifier: "{id}"
-            Language: ""
-            Publisher: "{domain}"
-            Relation: ""
-            Rights: ""
-            Source: "{url}"
-            ---
-        """.format(title=row.get('title') or '', description=row.get('description') or '',
-                   id=row.get('id'), domain=row.get('domain'), url=row.get('url'))
-
-        return dedent(metadata)
+        fields = {
+            'Title': row.get('title'), 'Creator': '', 'Contributor': '',
+            'Coverage': '', 'Date': str(row.get('published_at') or '')[:10],
+            'Description': row.get('description'), 'Subject': '', 'Type': '',
+            'Format': '', 'Identifier': row.get('id'), 'Language': '',
+            'Publisher': row.get('domain'), 'Relation': '', 'Rights': '',
+            'Source': row.get('url'),
+        }
+        lines = ['%s: %s' % (name, json.dumps('' if value is None else str(value),
+                                              ensure_ascii=False))
+                 for name, value in fields.items()]
+        return '\n'.join(['---', *lines, '---', ''])
 
     def write_htmldump(self, filename) -> int:
         """Export raw HTML archives as a zip with one .html per expression.

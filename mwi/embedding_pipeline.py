@@ -4,6 +4,7 @@ Embedding pipeline: paragraph splitting, embeddings generation, similarity compu
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -577,7 +578,8 @@ def compute_paragraph_similarities(
         top_k: Optional limit on similarity pairs per source paragraph.
         lsh_bits: Number of LSH bits for cosine_lsh method.
         minrel: Minimum expression relevance filter.
-        max_pairs: Maximum total similarity pairs to compute.
+        max_pairs: Maximum total similarity pairs to keep: the best ones.
+            They are held in memory until the end of the run.
 
     Returns:
         Number of similarity pairs inserted.
@@ -648,6 +650,61 @@ def compute_paragraph_similarities(
     return total
 
 
+class _PairWriter:
+    """Write the pairs of a run, and under a cap only the best ones.
+
+    Without a cap the pairs go to the base as they come, in batches. With
+    one, the best are held in memory until the end: the verbatim pairs
+    first, then the highest scores, the lowest numbers between equals. The
+    order of the paragraphs decides nothing.
+    """
+
+    _BATCH = 5000
+
+    def __init__(self, method: str, max_pairs: int | None) -> None:
+        self.method = method
+        self.cap = max_pairs or None
+        self.seen = 0
+        self.held: List[Tuple[bool, float, int, int]] = []
+
+    def add(self, source: int, target: int, score: float | None = None) -> None:
+        """Offer a pair; without a score, its two texts are identical."""
+        pair = (score is None, 1.0 if score is None else score, -source, -target)
+        self.seen += 1
+        if self.cap is None:
+            self.held.append(pair)
+            if len(self.held) >= self._BATCH:
+                self._flush()
+        elif len(self.held) < self.cap:
+            heapq.heappush(self.held, pair)
+        else:
+            heapq.heappushpop(self.held, pair)
+
+    def close(self) -> int:
+        """Write what is held; the number of pairs written by the run."""
+        if self.cap is None:
+            self._flush()
+            return self.seen
+        kept = len(self.held)
+        if self.seen > kept:
+            print(f"{kept} best pairs kept out of {self.seen} (--maxpairs)")
+        self.held.sort(reverse=True)
+        self._flush()
+        return kept
+
+    def _flush(self) -> None:
+        for start in range(0, len(self.held), self._BATCH):
+            _flush_similarity_inserts([
+                {'source_paragraph': -source, 'target_paragraph': -target,
+                 'score': score, 'score_raw': 1.0, 'method': METHOD_VERBATIM}
+                if verbatim else
+                {'source_paragraph': -source, 'target_paragraph': -target,
+                 'score': score, 'method': self.method}
+                for verbatim, score, source, target
+                in self.held[start:start + self._BATCH]])
+        self.held = []
+
+
 def _compute_similarities_bruteforce(
     data: List[Tuple[int, int, str, List[float]]], thr: float, meth: str,
     top_k: int | None, max_pairs: int | None
@@ -659,14 +716,13 @@ def _compute_similarities_bruteforce(
         thr: Minimum similarity threshold.
         meth: Method name to store.
         top_k: Optional limit on pairs per source paragraph.
-        max_pairs: Optional maximum total pairs limit.
+        max_pairs: Optional cap on the pairs kept, the best ones.
 
     Returns:
         Number of similarity pairs created.
     """
     n = len(data)
-    count = 0
-    batch_inserts = []
+    pairs = _PairWriter(meth, max_pairs)
     # Optional top-k limiter per source paragraph
     for i in range(n):
         pid_i, expr_i, hash_i, vec_i = data[i]
@@ -688,35 +744,11 @@ def _compute_similarities_bruteforce(
             candidates.sort(key=lambda x: x[0], reverse=True)
             candidates = candidates[:top_k]
         for pid_j in verbatim:
-            batch_inserts.append({
-                'source_paragraph': pid_i,
-                'target_paragraph': pid_j,
-                'score': 1.0,
-                'score_raw': 1.0,
-                'method': METHOD_VERBATIM,
-            })
-            count += 1
-            if max_pairs and count >= max_pairs:
-                _flush_similarity_inserts(batch_inserts)
-                return count
+            pairs.add(pid_i, pid_j)
         for score, pid_j in candidates:
-            batch_inserts.append({
-                'source_paragraph': pid_i,
-                'target_paragraph': pid_j,
-                'score': score,
-                'method': meth,
-            })
-            count += 1
-            if max_pairs and count >= max_pairs:
-                _flush_similarity_inserts(batch_inserts)
-                return count
-        # Flush periodically to reduce memory
-        if len(batch_inserts) >= 5000:
-            _flush_similarity_inserts(batch_inserts)
-            batch_inserts = []
+            pairs.add(pid_i, pid_j, score)
 
-    _flush_similarity_inserts(batch_inserts)
-    return count
+    return pairs.close()
 
 
 def _compute_similarities_lsh(
@@ -731,7 +763,7 @@ def _compute_similarities_lsh(
         meth: Method name to store.
         top_k: Optional limit on pairs per source paragraph.
         lsh_bits: Number of hash bits for bucketization.
-        max_pairs: Optional maximum total pairs limit.
+        max_pairs: Optional cap on the pairs kept, the best ones.
 
     Returns:
         Number of similarity pairs created.
@@ -769,8 +801,7 @@ def _compute_similarities_lsh(
     for item in data:
         buckets[signature(item[3])].append(item)
 
-    count = 0
-    batch_inserts = []
+    pairs = _PairWriter(meth, max_pairs)
     # For each bucket, do local brute-force with optional top-k
     for sig, items in buckets.items():
         m = len(items)
@@ -794,34 +825,11 @@ def _compute_similarities_lsh(
                 candidates.sort(key=lambda x: x[0], reverse=True)
                 candidates = candidates[:top_k]
             for pid_j in verbatim:
-                batch_inserts.append({
-                    'source_paragraph': pid_i,
-                    'target_paragraph': pid_j,
-                    'score': 1.0,
-                    'score_raw': 1.0,
-                    'method': METHOD_VERBATIM,
-                })
-                count += 1
-                if max_pairs and count >= max_pairs:
-                    _flush_similarity_inserts(batch_inserts)
-                    return count
+                pairs.add(pid_i, pid_j)
             for score, pid_j in candidates:
-                batch_inserts.append({
-                    'source_paragraph': pid_i,
-                    'target_paragraph': pid_j,
-                    'score': score,
-                    'method': meth,
-                })
-                count += 1
-                if max_pairs and count >= max_pairs:
-                    _flush_similarity_inserts(batch_inserts)
-                    return count
-            if len(batch_inserts) >= 5000:
-                _flush_similarity_inserts(batch_inserts)
-                batch_inserts = []
+                pairs.add(pid_i, pid_j, score)
 
-    _flush_similarity_inserts(batch_inserts)
-    return count
+    return pairs.close()
 
 
 def _flush_similarity_inserts(rows: List[Dict]):

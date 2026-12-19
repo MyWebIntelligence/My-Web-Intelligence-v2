@@ -487,7 +487,8 @@ def run_semantic_similarity(
             uses settings.similarity_top_k.
         minrel: Minimum relevance score filter for expressions. If None, includes
             all paragraphs.
-        max_pairs: Maximum number of paragraph pairs to process. If None,
+        max_pairs: Maximum number of paragraph pairs to process, the closest
+            ones; the verbatim pairs are not counted. If None,
             processes all candidate pairs.
 
     Returns:
@@ -523,12 +524,13 @@ def run_semantic_similarity(
 
     # Build candidate pairs (i<j to avoid duplicates)
     pairs_idx: List[Tuple[int, int]] = []
+    closeness: Dict[Tuple[int, int], float] = {}
     verbatim_rows: List[Dict] = []
     seen: Set[Tuple[int, int]] = set()
     for i, (pid_i, expr_i, vec_i, text_i) in enumerate(data):
-        neighbor_ids, _ = idx.query(vec_i, top_k + 1)  # includes self at rank 0
+        neighbor_ids, scores = idx.query(vec_i, top_k + 1)  # includes self at rank 0
         added = 0
-        for nbr in neighbor_ids:
+        for nbr, score in zip(neighbor_ids, scores):
             if nbr == i:
                 continue
             pid_j, expr_j, _, text_j = data[nbr]
@@ -552,6 +554,7 @@ def run_semantic_similarity(
                     })
                     continue
                 pairs_idx.append((a, b))
+                closeness[(a, b)] = score
                 added += 1
                 if added >= top_k:
                     break
@@ -560,8 +563,12 @@ def run_semantic_similarity(
                 f"  • Recall progress: {i + 1}/{len(data)} paragraphs, candidate "
                 f"pairs={len(pairs_idx)}",
                 flush=True)
-        if max_pairs and len(pairs_idx) >= max_pairs:
-            break
+    if max_pairs and len(pairs_idx) > max_pairs:
+        # The closest pairs, not the first paragraphs of the land.
+        print(f"{max_pairs} closest pairs kept out of {len(pairs_idx)} (--maxpairs)",
+              flush=True)
+        pairs_idx.sort(key=lambda pair: (-closeness[pair], pair))
+        del pairs_idx[max_pairs:]
 
     # The model is loaded before anything is deleted: without one, every pair
     # would be stored as neutral in the place of the relations already computed.
@@ -622,8 +629,6 @@ def run_semantic_similarity(
             else:
                 print(f"  • NLI progress: {processed}/{total_pairs}", flush=True)
             last_report = processed
-        if max_pairs and total >= max_pairs:
-            break
 
     _flush_similarities(to_insert)
     # Final summary

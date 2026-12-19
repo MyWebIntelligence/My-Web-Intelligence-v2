@@ -167,7 +167,8 @@ def command_input():
                         help='For land crawl: crawl the pages of this search query of '
                              'the land only (its results, then the pages they link to, '
                              'level by level down to --max-depth, in one run). '
-                             'Not with --depth.',
+                             'Not with --depth. For search delete: the query to delete; '
+                             'its pages stay.',
                         default=None)
     parser.add_argument('--max-depth',
                         type=int,
@@ -460,13 +461,13 @@ def command_input():
                         default=None)
     parser.add_argument('--by',
                         type=str,
-                        help='For land remove|restore|purge|redomain|malformed: '
+                        help='For land remove|restore|purge|redomain|malformed, search delete: '
                              'opaque id of the account acting, written to the trash and journal.',
                         default=None)
     parser.add_argument('--by-name',
                         type=str,
                         dest='by_name',
-                        help='For land remove|restore|purge|redomain|malformed: '
+                        help='For land remove|restore|purge|redomain|malformed, search delete: '
                              'name of the account acting (journal, citation).',
                         default=None)
     parser.add_argument('--db',
@@ -656,6 +657,7 @@ def dispatch(args):
         'search': {
             'run':   SearchController.run,
             'list':  SearchController.list,
+            'delete': SearchController.delete,
             'usage': SearchController.usage,
             'check': SearchController.check,
         },

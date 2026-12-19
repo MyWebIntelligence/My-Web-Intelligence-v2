@@ -14,6 +14,8 @@ import aiohttp
 import settings
 from . import core
 from . import model
+from . import trash
+from .export import _link_profiles
 
 
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
@@ -2411,6 +2413,10 @@ class LandController:
                     return 0
                 link_profile = core.get_arg_option('link_profile', args,
                                                    set_type=str, default=None)
+                if link_profile and link_profile not in _link_profiles():
+                    print('Unknown link profile "%s" [%s]'
+                          % (link_profile, ', '.join(_link_profiles())))
+                    return 0
                 method = core.get_arg_option('method', args, set_type=str,
                                              default=None)
                 twins_raw = core.get_arg_option('resolve_twins', args,
@@ -3411,6 +3417,24 @@ class SearchController:
                   f'{sq.language:<4}  {sq.num_requested:>4}  '
                   f'{sq.num_collected:>4}  {sq.query}')
         return 1
+
+    # ------------------------------------------------------------------
+    # search delete
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def delete(args: 'core.Namespace') -> int:
+        """Delete a search query of a land and keep its pages.
+
+        Required CLI args: --land, --query-id. The act, and the query each
+        page came from, go to the journal (`trash.delete_query`).
+        """
+        land_name = getattr(args, 'land', None) or getattr(args, 'name', None)
+        query_id = core.get_arg_option('query_id', args, set_type=int, default=None)
+        if not land_name or query_id is None:
+            print('[search delete] --land and --query-id are required')
+            return 0
+        return trash.delete_query(args, land_name, query_id)
 
     # ------------------------------------------------------------------
     # search usage

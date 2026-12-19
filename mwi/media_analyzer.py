@@ -1,3 +1,4 @@
+import asyncio
 import io
 import hashlib
 import aiohttp
@@ -135,7 +136,43 @@ class MediaAnalyzer:
         """
         self.session = session
         self.settings = settings
-        self.max_size = self.settings.get('media_max_file_size', 10 * 1024 * 1024)
+        self.max_size = self.settings.get('max_file_size', 10 * 1024 * 1024)
+        self.timeout = aiohttp.ClientTimeout(
+            total=self.settings.get('download_timeout', 30))
+        self.retries = max(0, self.settings.get('max_retries', 2))
+
+    async def _download(self, url: str) -> bytes:
+        """Return the bytes of a media within the size and time limits.
+
+        Args:
+            url: Address of the media.
+
+        Returns:
+            The whole file.
+
+        Raises:
+            ValueError: If the server answers an error, or the file is over
+                the size limit. These answers are final: not asked again.
+            aiohttp.ClientError, asyncio.TimeoutError: If the network still
+                fails after `max_retries` more attempts.
+        """
+        for attempt in range(self.retries + 1):
+            try:
+                async with self.session.get(url, timeout=self.timeout) as response:
+                    # An error page is not the file: its bytes are neither
+                    # measured nor hashed, and the measures already taken stay.
+                    if response.status >= 400:
+                        raise ValueError(f"HTTP {response.status}")
+                    if response.content_length and response.content_length > self.max_size:
+                        raise ValueError(f"Taille dépassée ({response.content_length} bytes)")
+                    content = await response.read()
+                    if len(content) > self.max_size:
+                        raise ValueError(f"Taille réelle dépassée ({len(content)} bytes)")
+                    return content
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                if attempt == self.retries:
+                    raise
+        raise AssertionError('unreachable')  # pragma: no cover
 
     async def analyze_image(self, url: str) -> Dict[str, Any]:
         """Perform comprehensive image analysis.
@@ -168,38 +205,28 @@ class MediaAnalyzer:
         }
 
         try:
-            # Téléchargement avec limite de taille
-            async with self.session.get(url) as response:
-                # An error page is not the file: its bytes are neither measured
-                # nor hashed, and the measures already taken stay.
-                if response.status >= 400:
-                    raise ValueError(f"HTTP {response.status}")
-                if response.content_length and response.content_length > self.max_size:
-                    raise ValueError(f"Taille dépassée ({response.content_length} bytes)")
+            content = await self._download(url)
+            result['file_size'] = len(content)
 
-                content = await response.read()
-                if len(content) > self.max_size:
-                    raise ValueError(f"Taille réelle dépassée ({len(content)} bytes)")
+            # Empreinte CRYPTOGRAPHIQUE des octets, pas perceptuelle.
+            # Elle répond à « est-ce le MÊME FICHIER ? » : ré-encoder la
+            # même image à un autre niveau de compression donne un hash
+            # sans rapport. « Est-ce la MÊME IMAGE ? » est la question de
+            # `perceptual_hash` (dHash), calculée plus bas.
+            # Calculée AVANT Image.open : un média illisible par Pillow
+            # garde donc son image_hash.
+            result['image_hash'] = hashlib.sha256(content).hexdigest()
 
-                result['file_size'] = len(content)
-
-                # Empreinte CRYPTOGRAPHIQUE des octets, pas perceptuelle.
-                # Elle répond à « est-ce le MÊME FICHIER ? » : ré-encoder la
-                # même image à un autre niveau de compression donne un hash
-                # sans rapport. « Est-ce la MÊME IMAGE ? » est la question de
-                # `perceptual_hash` (dHash), calculée plus bas.
-                # Calculée AVANT Image.open : un média illisible par Pillow
-                # garde donc son image_hash.
-                result['image_hash'] = hashlib.sha256(content).hexdigest()
-
-                # Analyse avec PIL
-                with Image.open(io.BytesIO(content)) as img:
-                    # Empreinte PERCEPTUELLE (dHash) : « est-ce la même
-                    # image ? ». Calculée en premier pour qu'un échec plus
-                    # loin (couleurs, EXIF) ne la fasse pas perdre.
-                    result['perceptual_hash'] = perceptual_hash(img)
-                    self._analyze_image_properties(img, result)
+            # Analyse avec PIL
+            with Image.open(io.BytesIO(content)) as img:
+                # Empreinte PERCEPTUELLE (dHash) : « est-ce la même
+                # image ? ». Calculée en premier pour qu'un échec plus
+                # loin (couleurs, EXIF) ne la fasse pas perdre.
+                result['perceptual_hash'] = perceptual_hash(img)
+                self._analyze_image_properties(img, result)
+                if self.settings.get('extract_colors', True):
                     self._extract_colors(img, result)
+                if self.settings.get('extract_exif', True):
                     self._extract_exif(img, result)
 
         except Exception as e:
@@ -259,7 +286,7 @@ class MediaAnalyzer:
             dominant colors, computes percentages, and converts to web-safe
             palette. Updates result with 'dominant_colors' and 'websafe_colors'.
         """
-        n_colors = self.settings.get('media_n_dominant_colors', 5)
+        n_colors = self.settings.get('n_dominant_colors', 5)
         try:
             # Réduire la taille pour le traitement
             img = img.resize((100, 100)).convert('RGB')

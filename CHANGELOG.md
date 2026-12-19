@@ -45,6 +45,70 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   the replace deletes the row without the trigger that keeps the full text
   index in step, and the index is then damaged.
 
+### Changed — pseudolink exports: `--minrel` applies to both ends (a network changes)
+
+- `pseudolinks`, `pseudolinkspage` and `pseudolinksdomain` tested the
+  relevance of the first page of a pair only. Which page comes first depends
+  on the paragraph ids, so the same pair was kept or dropped according to the
+  order of collection. Both pages must now reach `--minrel`.
+- **A network exported earlier with `--minrel` above `0` may hold pairs that
+  this version leaves out.** Export it again before comparing.
+
+### Changed — similarities: `--maxpairs` keeps the best pairs
+
+- `embedding similarity` stopped at the first `--maxpairs` pairs met, in page
+  order: the first pages of the land filled the cap. `cosine_lsh` now keeps
+  the identical paragraphs, then the highest scores; `nli` keeps the closest
+  pairs found by the recall step. At equal scores the lowest paragraph ids
+  win, so two runs store the same pairs.
+- The pairs kept stay in memory until the end of a capped run. Without
+  `--maxpairs`, nothing changes.
+
+### Changed — an unknown `--linkprofile` is refused
+
+- `land export` fell back to the default profile after one line of text, and
+  wrote a network of another kind than the one asked. It now prints the known
+  profiles, writes nothing and exits `1`.
+
+### Added — `search delete`, a query leaves and its pages stay
+
+- `search delete --land=X --query-id=N [--by ID --by-name NAME]` deletes a
+  query of the history with its result lines. Every page it had brought
+  stays, and the journal keeps where it came from: one `origin.keep` line per
+  page (query text, search date, depth), one `query.remove` line for the act.
+- The query is taken out of the trash archives too: SQLite gives the id of a
+  deleted row to a later one, and a restored page would otherwise be tied to
+  a query that never found it.
+
+### Fixed — the media analysis reads its settings
+
+- `land medianalyse` ignored `media_max_file_size`,
+  `media_n_dominant_colors`, `media_download_timeout`, `media_max_retries`,
+  `media_extract_colors` and `media_extract_exif`: the values of the code
+  always applied. They are now read. A download is tried again on a network error only, never on an answer
+  of the server.
+
+### Fixed — the header of `land export --type=corpus`
+
+- A title holding a quotation mark or a line break made the header of the
+  file unreadable to a YAML reader, and `Date` stayed empty. Values are now
+  quoted, and `Date` holds the publication date when the page has one.
+
+### Fixed — `land restore` does not create a second copy of a page
+
+- A page collected again under another form of its address while the first was
+  in the trash (tracking parameters, trailing form) was restored beside it.
+  The restoration now compares the normalized addresses and refuses, naming
+  the page already there.
+
+### Changed — the image: maintained Node, three build stages
+
+- `mercury-parser` 2.2.1 runs on Node 24 instead of Node 18, no longer
+  maintained. Compilers, headers, npm and git stay in the build stages and
+  leave the image that runs.
+- `docker/searxng/docker-compose.yml` names one version of SearXNG by its
+  digest instead of `latest`.
+
 ### Added — exports of chosen pages and of sourced citations
 
 - **`land export --type=selectioncsv` and `fullselectioncsv`** export the

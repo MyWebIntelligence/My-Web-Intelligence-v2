@@ -594,6 +594,7 @@ uv run python mywi.py search run --land=DemoSearch \
 | `uv run python mywi.py search check` | Tableau configuré / non configuré par fournisseur |
 | `uv run python mywi.py search run --land=X --query=… [--limit=20] [--strategy=fallback\|parallel] [--language=fr] [--providers=searxng,brave]` | Exécute la recherche, dédoublonne les URLs **après normalisation d'URL** (les variantes d'une même page — trackers, ordre des paramètres, Wayback — sont fusionnées en un seul résultat : fournisseurs concaténés, meilleur rang conservé, titre et extrait complétés s'ils manquaient), insère les Expressions dans le Land. **`--limit` plafonne les résultats PAR FOURNISSEUR**, et non au total : avec `--strategy=parallel` et deux fournisseurs, vous pouvez obtenir jusqu'à `limit x providers` URLs distinctes (la liste fusionnée n'est jamais tronquée — la tronquer jetterait la triangulation pour laquelle `parallel` existe). Avec `fallback`, vous en obtenez au plus `limit`, fournies par le premier fournisseur qui répond. `SearchQuery.num_requested` stocke donc un chiffre par fournisseur. |
 | `uv run python mywi.py search list --land=X` | Liste les lignes `SearchQuery` passées d'un Land |
+| `uv run python mywi.py search delete --land=X --query-id=N` | Supprime une requête de l'historique ; ses pages restent, et le journal garde la requête d'où vient chacune |
 | `uv run python mywi.py search usage --land=X` | Rapport d'usage agrégé par fournisseur (appels, erreurs, statut, quota) |
 
 Chaque `search run` écrit une ligne `searchquery` : les fournisseurs demandés
@@ -1995,7 +1996,7 @@ uv run python mywi.py embedding similarity \
 - `--topk` : ne garder que les K meilleurs voisins par paragraphe (limite l'éventail des voisins par source).
 - `--threshold` : seuil de cosinus ; le relever réduit le nombre de paires.
 - `--minrel` : filtre les paragraphes selon la pertinence de l'expression (écarte le contenu de faible valeur).
-- `--maxpairs` : plafond strict du nombre de paires écrites en base.
+- `--maxpairs` : plafond strict du nombre de paires écrites en base. Les meilleures sont gardées (paragraphes identiques, puis scores les plus hauts pour `cosine_lsh`, paires les plus proches pour `nli`), en mémoire jusqu'à la fin du traitement.
 
 Suggestions de réglage :
 - Commencer avec `--lshbits=20`, `--topk=10–20`, `--threshold=0.85`, `--minrel=1`.

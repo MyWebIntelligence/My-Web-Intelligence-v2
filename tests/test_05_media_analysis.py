@@ -744,7 +744,7 @@ class TestMediaAnalysisFailures:
         from mwi.media_analyzer import MediaAnalyzer
 
         class Session:
-            def get(self, url):
+            def get(self, url, **_options):
                 raise asyncio.TimeoutError()
 
         result = asyncio.run(MediaAnalyzer(Session(), {}).analyze_image(self.URL))
@@ -771,7 +771,7 @@ class TestMediaAnalysisFailures:
                 return False
 
         class _Session:
-            def get(self, url):
+            def get(self, url, **_options):
                 return _Resp()
 
         result = asyncio.run(
@@ -891,7 +891,7 @@ class TestImageHashIsCryptographic:
                 return False
 
         class _Session:
-            def get(self, url):
+            def get(self, url, **_options):
                 return _Resp()
 
         analyzer = MediaAnalyzer(_Session(), {})

@@ -1,6 +1,5 @@
 """Recodage des liens à quatre juges — moteur leaf (sprint recode-links, 2026-07-07).
 
-Implémente le sprint ``03_analyse/ART1_sprint-recodage-liens_2026-07-07.md`` (v1.2).
 Tire *n* arêtes de l'ensemble **fullhtml** ``A = body ∪ raw-only`` (frame gelé
 ``*_pageslinksfullhtml.csv``), ré-extrait la localisation DOM des arêtes raw-only
 depuis ``expression.html``, et fait recoder chaque arête sur **deux axes
@@ -641,7 +640,7 @@ FRAME_COLS = ["Source", "Target", "Weight", "weightbody", "weighthtml", "citatio
 # ``cites`` ne désigne JAMAIS autre chose que l'acte jugé ; ``in_body_mwi`` JAMAIS autre
 # chose que la localisation mécanique. Le 2×2 de H1 = body_extraction_mwi × panel_cites.
 # Retirées du schéma v1 : ``Weight`` (toujours vide), ``source_id``/``target_id``
-# (doublons de Source/Target). Décision Amar 12/09/2026 (03_analyse/ART1_variables_codage_*).
+# (doublons de Source/Target). Décision du 12/09/2026.
 FRAME_OUT = {"Source": "source_page_id", "Target": "target_page_id",
              "weightbody": "count_in_body", "weighthtml": "count_in_page",
              "citation": "in_body_mwi",

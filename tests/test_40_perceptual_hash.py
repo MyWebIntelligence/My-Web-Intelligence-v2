@@ -147,7 +147,7 @@ class TestPerceptualHashDegradations:
                 return False
 
         class _Session:
-            def get(self, url):
+            def get(self, url, **_options):
                 return _Resp()
 
         result = asyncio.new_event_loop().run_until_complete(
@@ -177,7 +177,7 @@ class TestPerceptualHashDegradations:
                 return False
 
         class _Session:
-            def get(self, url):
+            def get(self, url, **_options):
                 return _Resp()
 
         result = asyncio.new_event_loop().run_until_complete(

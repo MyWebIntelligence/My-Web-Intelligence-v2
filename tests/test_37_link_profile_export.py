@@ -103,14 +103,12 @@ class TestProfileFiltering:
         kinds = sorted(r[header.index('kind')] for r in rows[1:])
         assert kinds == ['body', 'body', 'reco', 'ref']
 
-    def test_unknown_profile_falls_back_without_raising(self, linked_land,
-                                                        tmp_path):
-        _export(linked_land['land'], tmp_path, 'e', profile='nonexistent')
+    def test_unknown_profile_is_refused_before_anything_is_written(
+            self, linked_land, tmp_path):
+        with pytest.raises(ValueError, match='nonexistent'):
+            _export(linked_land['land'], tmp_path, 'e', profile='nonexistent')
 
-        rows = _rows(str(tmp_path / 'e_pageslinks.csv'))
-        header = rows[0]
-        kinds = sorted(r[header.index('kind')] for r in rows[1:])
-        assert kinds == ['body', 'body', 'ref']
+        assert not list(tmp_path.glob('e_*'))
 
     def test_domain_links_follow_the_same_profile(self, linked_land, tmp_path):
         """Otherwise pageslinks and domainlinks describe two different graphs."""

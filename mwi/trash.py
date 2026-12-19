@@ -492,22 +492,99 @@ def _put_back(con: sqlite3.Connection, args: core.Namespace, land_id: int,
 def _check_variant(con: sqlite3.Connection, land_id: int, url: Any,
                    removed_at: Any) -> None:
     """Refuse a restoration whose page came back, since its removal, under
-    the form the current rules give its address: the land would hold it twice.
+    another form of its address: the land would hold it twice. Both are
+    compared on the form the current rules give them.
 
     A page that was there before the removal does not refuse: the land held
     both, and a removal made by mistake must stay reversible.
     """
     form = normalize_url(url)
-    if form == url:
-        return
     since = datetime.datetime.strptime(str(removed_at), STAMP).replace(
         tzinfo=datetime.timezone.utc)
     # `expression.created_at` is in local time, the trash in UTC (O2).
-    if con.execute('SELECT 1 FROM expression WHERE land_id = ? AND url = ?'
-                   ' AND created_at > ?',
-                   (land_id, form,
-                    stamp(since.astimezone()))).fetchone():
-        raise Refused('the address is already in the land, as %s' % form)
+    for (present,) in con.execute(
+            'SELECT url FROM expression WHERE land_id = ? AND created_at > ?',
+            (land_id, stamp(since.astimezone()))):
+        if normalize_url(present) == form:
+            raise Refused('the address is already in the land, as %s' % present)
+
+
+def delete_query(args: core.Namespace, land_name: str, query_id: int,
+                 now: datetime.datetime | None = None) -> int:
+    """Delete a search query and keep the pages it brought.
+
+    Its results and its provenance rows go with it. Each page it brought gets
+    a journal entry that says which query that was, the pages in the trash
+    included: their archive forgets the query, whose number SQLite may give
+    to another one.
+
+    Returns:
+        int: 1, with the count printed; 0 when the land or the query is
+        unknown, nothing written.
+    """
+    when = stamp(now or utc_now())
+    con = model.DB.connection()
+    land = model.Land.get_or_none(model.Land.name == land_name)
+    if land is None:
+        print('Refused: land "%s" not found' % land_name)
+        return 0
+    with transaction(con), raw_text(con):
+        found = rows(con, 'searchquery', 'id = ? AND land_id = ?',
+                     (query_id, land.id))
+        if not found:
+            query = None
+        else:
+            query = found[0]
+            origin = {'query': str(query['query']), 'query_id': query_id,
+                      'searched_at': str(query['created_at'])}
+            pages = con.execute(
+                'SELECT e.id, e.url, q.depth FROM expressionquery q'
+                ' JOIN expression e ON e.id = q.expression_id'
+                ' WHERE q.searchquery_id = ? ORDER BY e.id',
+                (query_id,)).fetchall()
+            pages += _forget_query(con, land.id, query_id)
+            for ident, url, depth in pages:
+                journal(con, args, when, 'origin.keep', land.id, ident, url,
+                        {**origin, 'depth': depth})
+            journal(con, args, when, 'query.remove', land.id, query_id,
+                    query['query'], {**origin, 'pages': len(pages)},
+                    entity='query')
+            con.execute('DELETE FROM searchquery WHERE id = ?', (query_id,))
+    if query is None:
+        print('Search query %d not found in land "%s"' % (query_id, land_name))
+        return 0
+    print('Query deleted: %d' % query_id)
+    print('Pages kept: %d' % len(pages))
+    return 1
+
+
+def _forget_query(con: sqlite3.Connection, land_id: int,
+                  query_id: int) -> list:
+    """Take a query out of the archives of a land; the pages concerned, as
+    (original number, address, depth)."""
+    pages = []
+    for (entry, ident, url) in con.execute(
+            'SELECT id, original_id, url FROM removedexpression'
+            ' WHERE land_id = ? AND payload IS NOT NULL ORDER BY id',
+            (land_id,)).fetchall():
+        content = decode(con.execute(
+            'SELECT payload FROM removedexpression WHERE id = ?',
+            (entry,)).fetchone()[0])
+        depths = [row['depth'] for row in content['expressionquery']
+                  if row['searchquery_id'] == query_id]
+        logs = [row for row in content['searchresultlog']
+                if row['search_query_id'] != query_id]
+        if not depths and len(logs) == len(content['searchresultlog']):
+            continue
+        content['searchresultlog'] = logs
+        content['expressionquery'] = [
+            row for row in content['expressionquery']
+            if row['searchquery_id'] != query_id]
+        con.execute('UPDATE removedexpression SET payload = ? WHERE id = ?',
+                    (encode(content), entry))
+        if depths:
+            pages.append((ident, url, depths[0]))
+    return pages
 
 
 def purge(args: core.Namespace, now: datetime.datetime | None = None) -> int:
