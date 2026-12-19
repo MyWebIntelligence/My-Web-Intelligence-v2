@@ -15,6 +15,7 @@ is replaced, and no test reaches Mercury, archive.org or a model.
 import asyncio
 import csv
 import datetime
+import sqlite3
 
 import pytest
 
@@ -355,6 +356,29 @@ def marked(tland):
     return tland, made
 
 
+def _correct_after_the_check(monkeypatch, module, m, page_id):
+    """Let another connection correct the page right after the protection
+    check of `module`, without waiting; the list returned says how it went."""
+    check, outcome = module._keeps_its_text, []
+
+    def checked(expression_id):
+        kept = check(expression_id)
+        other = sqlite3.connect(m.DB.database, timeout=0)
+        try:
+            other.execute("UPDATE expression SET readable = 'corrige'"
+                          " WHERE id = ?", (page_id,))
+            other.commit()
+            outcome.append("corrected")
+        except sqlite3.OperationalError as exc:
+            outcome.append(str(exc))
+        finally:
+            other.close()
+        return kept
+
+    monkeypatch.setattr(module, "_keeps_its_text", checked)
+    return outcome
+
+
 class TestMarkedWithoutText:
 
     def test_protected_pages_without_a_text_are_selected(self, marked):
@@ -422,6 +446,42 @@ class TestMarkedWithoutText:
 
         assert written is False
         assert m.Expression.get_by_id(page.id).readable == "Mon texte."
+
+    def test_a_correction_between_the_check_and_the_write_waits_its_turn(
+            self, tland, monkeypatch):
+        """The check and the write are one step for another writer: a
+        correction sent between the two waits, and the page is not lost."""
+        m, core = tland["model"], tland["core"]
+        from mwi import readable_pipeline
+        page = _page(tland, "race", fetched_at=_now(), readable="Mon texte.")
+        outcome = _correct_after_the_check(monkeypatch, readable_pipeline, m,
+                                           page.id)
+        update = readable_pipeline.ExpressionUpdate(
+            expression_id=page.id,
+            field_updates={"readable": (page.readable, "Un texte plus long.")},
+            media_additions=[], link_additions=[], update_reason="test")
+
+        written = run(readable_pipeline.MercuryReadablePipeline(
+            llm_enabled=False)._apply_updates(
+                page, update, core.get_land_dictionary(tland["land"])))
+
+        assert outcome == ["database is locked"]
+        assert written is True
+        assert m.Expression.get_by_id(page.id).readable == "Un texte plus long."
+
+    def test_the_crawl_holds_the_base_from_its_check_to_its_write(
+            self, tland, monkeypatch):
+        m, core = tland["model"], tland["core"]
+        page = _page(tland, "race", readable="Mon texte.")
+        outcome = _correct_after_the_check(monkeypatch, core, m, page.id)
+        page.readable, page.http_status = "Texte du crawl.", "200"
+
+        core._save_crawled(page, [m.Expression.http_status])
+
+        assert outcome == ["database is locked"]
+        stored = m.Expression.get_by_id(page.id)
+        assert (stored.readable, stored.http_status) == ("Texte du crawl.",
+                                                         "200")
 
     def test_a_page_marked_since_the_selection_without_a_text_is_written(
             self, tland):

@@ -88,6 +88,13 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   deleted row to a later one, and a restored page would otherwise be tied to
   a query that never found it.
 
+### Fixed — a text corrected during a crawl or an extraction
+
+- `land crawl` and `land readable` open the save of a page with `BEGIN
+  IMMEDIATE`: the base is held from the check of the correction mark to the
+  write. A correction sent between the two used to make the page fail with
+  `database is locked`; it now waits its turn. No corrected text was lost.
+
 ### Fixed — the media analysis reads its settings
 
 - `land medianalyse` ignored `media_max_file_size`,

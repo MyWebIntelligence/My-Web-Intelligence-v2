@@ -2245,9 +2245,10 @@ def _save_crawled(expression: model.Expression, written: list,
     `writes`, the media rows and the links of the new text, run in the same
     transaction after the check, media first: a page that keeps its text
     keeps its links and its media (C4d, K6). A page protected with no text
-    yet gets its first one.
+    yet gets its first one. IMMEDIATE: the base is held from the check on, so
+    that a correction sent meanwhile waits instead of failing this save.
     """
-    with model.DB.atomic():
+    with model.DB.atomic('IMMEDIATE'):
         if _keeps_its_text(expression.id):
             print(f"Page #{expression.id} protected since the selection,"
                   " its text is kept")

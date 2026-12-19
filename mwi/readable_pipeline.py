@@ -1104,8 +1104,10 @@ class MercuryReadablePipeline:
         # liens, trois étapes non protégées. Un échec après les DELETE laissait
         # une page datée `readable_at` sans liens ni médias. La préparation
         # (gate LLM incluse) est terminée à ce point : rien de réseau ne reste
-        # à cheval sur la transaction.
-        with model.DB.atomic():
+        # à cheval sur la transaction. IMMEDIATE : la base est tenue dès le
+        # contrôle de protection ; une correction envoyée entre le contrôle
+        # et l'écriture attend, au lieu de faire échouer la page.
+        with model.DB.atomic('IMMEDIATE'):
             return self._persist_updates(expression, update, verdict_columns)
 
     def _persist_updates(self,

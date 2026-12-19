@@ -550,23 +550,21 @@ class TestSwallowedLockErrors:
     """Three helpers catch every exception and carry on. A lock that hits
     them, then lets go, leaves a page counted as processed with a row
     missing: the lock is reported all the same. The lock is held around the
-    helper only, so nothing else fails."""
+    helper only, so nothing else fails. The save of a page holds the base from
+    its first statement (D1a): no other writer can lock its media rows any
+    more, so those two tests raise the error of SQLite themselves."""
 
     def test_a_lock_swallowed_by_media_extraction_is_reported(
             self, short_timeout_db, monkeypatch, capsys):
         m, core = short_timeout_db["model"], short_timeout_db["core"]
         _page(m, "lock_media")
         _serve(core, monkeypatch, PAGE_HTML)
-        real_create, raised = m.Media.create, []
+        raised = []
 
         def create_under_lock(**fields):
             """Wherever the content extraction writes its media row."""
-            with _write_lock(m.DB.database):
-                try:
-                    return real_create(**fields)
-                except OperationalError as exc:
-                    raised.append(exc)
-                    raise
+            raised.append(fields)
+            raise OperationalError("database is locked")
 
         monkeypatch.setattr(m.Media, "create", create_under_lock)
 
@@ -592,8 +590,7 @@ class TestSwallowedLockErrors:
         real_create = m.Media.create
 
         def create_under_lock(**fields):
-            with _write_lock(m.DB.database):
-                return real_create(**fields)
+            raise OperationalError("database is locked")
 
         monkeypatch.setattr(m.Media, "create", create_under_lock)
 
