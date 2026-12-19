@@ -2,7 +2,8 @@ version: "3.8"
 
 services:
   searxng:
-    image: searxng/searxng:latest
+    # Pinned: the version the installation was checked with. The digest decides.
+    image: searxng/searxng:2026.6.11-9d9d605b1@sha256:7ac3bd97b4a42de3e7e0a2b23306f2ef96280b992675d53232ccf7a343f31576
     container_name: mwi-searxng
     restart: unless-stopped
     ports:

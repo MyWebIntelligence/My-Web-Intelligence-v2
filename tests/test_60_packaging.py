@@ -209,6 +209,14 @@ class TestDockerfile:
         assert made, 'no instruction makes settings.py from settings-example.py'
         assert made[-1] > copy_all, 'settings.py must be made after `COPY . .`'
 
+    def test_build_tools_stay_out_of_the_image_that_runs(self):
+        """Compiler, git and npm belong to the stages the last one copies from."""
+        instructions = _instructions()
+        start = max(i for i, (keyword, _) in enumerate(instructions) if keyword == 'FROM')
+        runs = ' '.join(a for k, a in instructions[start:] if k == 'RUN')
+        found = [tool for tool in ('build-essential', 'npm ', ' git ', '-dev ') if tool in runs]
+        assert start > 0 and not found, found
+
     def test_shared_data_live_outside_root_home(self):
         """NLTK data and browsers are read by the account, not by root alone."""
         instructions = _instructions()
@@ -320,6 +328,11 @@ class TestSearxngCompose:
         required = [i for i in items
                     if re.fullmatch(r'SEARXNG_SECRET=\$\{SEARXNG_SECRET:\?[^}]+\}', i)]
         assert required, 'SEARXNG_SECRET is not required with a message: %s' % items
+
+    def test_the_version_is_fixed_by_its_digest(self):
+        """`latest` would change the answers of a search at the next pull."""
+        images = re.findall(r'^\s*image:\s*(\S+)', self.COMPOSE.read_text(encoding='utf-8'), re.M)
+        assert images and all(re.search(r'@sha256:[0-9a-f]{64}$', i) for i in images), images
 
     def test_port_is_published_on_loopback(self):
         ports = _yaml_lists(self.COMPOSE).get('services.searxng.ports', [])
