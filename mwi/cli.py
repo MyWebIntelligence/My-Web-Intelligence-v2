@@ -14,7 +14,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
-from . import link_bench, link_study, settings_view, trash, upkeep
+from . import link_bench, link_study, provider_check, settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
 
@@ -492,7 +492,8 @@ def command_input():
     parser.add_argument('--providers',
                         type=str,
                         help='Comma-separated whitelist of providers for `search run` '
-                             '(e.g. "searxng,brave"). Default: all configured.',
+                             '(e.g. "searxng,brave"), default all configured. For `settings '
+                             'check`, the one provider to ask, also openrouter or seorank.',
                         default=None,
                         nargs='?')
     args = parser.parse_args()
@@ -660,6 +661,7 @@ def dispatch(args):
         },
         'settings': {
             'show': settings_view.show,
+            'check': provider_check.check,
         },
     }
     controller = controllers.get(args.object)
@@ -676,10 +678,10 @@ def dispatch(args):
 
 
 # (object, verb) of the commands that run without the schema level check: the
-# two that bring a database to its level, and `search check` and `settings
-# show`, which read the settings and never open the database.
+# two that bring a database to its level, and `search check`, `settings show`
+# and `settings check`, which read the settings and never open the database.
 _NO_LEVEL_CHECK = {('db', 'setup'), ('db', 'migrate'), ('search', 'check'),
-                   ('settings', 'show')}
+                   ('settings', 'show'), ('settings', 'check')}
 
 
 def call(func, args):

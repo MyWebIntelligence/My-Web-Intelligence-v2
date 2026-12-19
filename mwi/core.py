@@ -707,6 +707,20 @@ def _mask_key(text: str, api_key: str) -> str:
     return text.replace(api_key, '***') if api_key else text
 
 
+def seorank_request_url(url: str, api_key: str) -> str:
+    """The address asked of SEO Rank for the page `url`: it holds the key."""
+    base_url = getattr(settings, 'seorank_api_base_url', '').strip()
+    if not base_url:
+        base_url = 'https://seo-rank.my-addr.com/api2/moz+sr+fb'
+
+    # Unwrap archive.org URLs to get the original URL that Google indexes
+    original_url = unwrap_archive_url(url)
+
+    # API expects the raw URL path; keep common URL separators unescaped
+    safe_url = quote(original_url, safe=':/?&=%')
+    return f"{base_url.rstrip('/')}/{api_key}/{safe_url}"
+
+
 def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
     """Call the SEO Rank API for a single URL with retry logic and return the JSON payload.
 
@@ -739,20 +753,11 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
           the type of the exception and the page, the key masked (`***`)
           wherever it could appear (C4f, Q5).
     """
-    base_url = getattr(settings, 'seorank_api_base_url', '').strip()
-    if not base_url:
-        base_url = 'https://seo-rank.my-addr.com/api2/moz+sr+fb'
-
     timeout = getattr(settings, 'seorank_timeout', 30)
     max_retries = getattr(settings, 'seorank_max_retries', 3)
     backoff_multiplier = getattr(settings, 'seorank_retry_backoff', 2.0)
 
-    # Unwrap archive.org URLs to get the original URL that Google indexes
-    original_url = unwrap_archive_url(url)
-
-    # API expects the raw URL path; keep common URL separators unescaped
-    safe_url = quote(original_url, safe=':/?&=%')
-    request_url = f"{base_url.rstrip('/')}/{api_key}/{safe_url}"
+    request_url = seorank_request_url(url, api_key)
     page = _mask_key(url, api_key)
 
     for attempt in range(1, max_retries + 1):

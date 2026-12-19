@@ -83,6 +83,19 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   null, and a stratum without a link in that half makes the weighted rates null.
 - The reference set of `benchmarks/body_links/` and its figures are not touched.
 
+### Added — `settings check`, one request to one provider
+
+- **`settings check --providers NAME`** asks one provider one question through
+  the address, key and model of the treatments: `openrouter`, `seorank`,
+  `searxng`, `brave`, `serper`, `serpapi` or `tavily`. One request, 10 seconds,
+  no retry, no database opened. The request may be billed: at most 16 tokens of
+  answer, one page, or one search.
+- The last line, `Report: {json}`, names the outcome: `ok`, `not_configured`,
+  `key_refused` (401, 403), `limit_reached` (402, 429), `timeout`, `unreachable`
+  or `unexpected_answer`. It never holds a key, an address, the text of an
+  exception or the body of an answer. `search check` and `settings show` still
+  ask nobody.
+
 ### Added — `land resolution`, what stored HTML adds to a domain
 
 - **`land resolution --name LAND [--limit N] [--report PATH]`** counts, platform
