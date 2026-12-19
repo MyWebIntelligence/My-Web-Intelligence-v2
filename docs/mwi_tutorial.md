@@ -23,11 +23,9 @@
 
 ---
 
-### Le fil rouge : l'étude « Does Extraction Level Matter? »
+### Le fil rouge : un corpus apparié
 
-Ce tutoriel simule la phase empirique de l'article *Does Extraction Level Matter? A Comparative
-Assessment of Page-Level and Body-Text-Level Hyperlink Networks for Controversy Mapping*
-(document de méthode de l'auteur, non publié dans ce dépôt). Le design est un **corpus apparié** : un seul corpus
+Ce tutoriel déroule la constitution d'un corpus de recherche. Le design est un **corpus apparié** : un seul corpus
 crawlé, traité par deux procédures d'extraction de liens — page entière (Procédure A) contre corps
 de texte éditorial (Procédure B) — pour mesurer ce que change le niveau d'extraction dans la
 cartographie d'une controverse.
@@ -48,8 +46,7 @@ organisées en 4 axes (2 requêtes par axe).
 Ce tutoriel déroule **la première requête (Q1, axe 1 — EU AI Act)** de bout en bout. Les 7 autres
 requêtes suivent exactement le même chemin (on montre comment les enchaîner en §4.6).
 
-> ⚠️ Les chaînes de requêtes exactes de l'étude sont publiées dans les *supplementary materials*
-> de l'article. Celles utilisées ici sont **illustratives** mais fidèles à l'axe visé.
+> ⚠️ Les chaînes de requêtes utilisées ici sont **illustratives**.
 
 ---
 
@@ -111,7 +108,7 @@ setopt interactive_comments 2>/dev/null || true
 # le préfixe `uv run ` des commandes de ce tutoriel.
 cd /chemin/vers/MyWebIntelligencePython
 
-# Le projet de recherche (fil rouge Art.1)
+# Le projet de recherche (fil rouge)
 LAND="airegulation"
 
 # Lire l'emplacement des données depuis settings.py (override possible via MYWI_DATA_DIR)
@@ -206,7 +203,7 @@ de pages crawlées et d'analyses, isolée des autres projets de la base. Trois d
 > contrainte d'unicité — c'est normal, passez à la suite.
 
 ```bash
-DESC="Controverse sur la régulation de l'IA dans le web anglophone (2023-2026) — corpus apparié pour la comparaison page-level vs body-text-level (Art.1, SSCR). Axes : régulation institutionnelle, risques sociétaux, gouvernance industrielle, propriété intellectuelle."
+DESC="Controverse sur la régulation de l'IA dans le web anglophone (2023-2026) — corpus apparié pour la comparaison page-level vs body-text-level. Axes : régulation institutionnelle, risques sociétaux, gouvernance industrielle, propriété intellectuelle."
 
 uv run python mywi.py land create --name=$LAND --desc="$DESC" --lang=en --fullhtml=TRUE
 ```
@@ -520,7 +517,7 @@ crawlées — c'est le bornage voulu.
 > avec `nohup … | tee crawl.log` pour survivre à une déconnexion.
 
 ```bash
-for d in 0 1 2 3 4 5 6; do          # profondeurs 0 à 6 incluses (design Art.1)
+for d in 0 1 2 3 4 5 6; do          # profondeurs 0 à 6 incluses (design apparié)
   echo ""
   echo "=== Vague de profondeur $d ==="
   uv run python mywi.py land crawl --name=$LAND --depth=$d
@@ -593,7 +590,7 @@ WHERE l.name = '$LAND' AND e.fetched_at IS NOT NULL;
 > 💡 **Lecture critique** : les pages crawlées **sans** HTML archivé sont celles où toute la
 > cascade a échoué (`raw_html=None`) — typiquement du Cloudflare Enterprise. Elles resteront dans
 > le corpus avec leur statut d'origine (403…), mais ne pourront pas alimenter la comparaison
-> appariée. Leur proportion est une statistique de validité à reporter dans l'article.
+> appariée. Leur proportion est une statistique de validité à reporter avec les résultats.
 
 ### 5.4 — Rattrapage ciblé : `--retry-status`
 
@@ -963,7 +960,7 @@ WHERE l.name = '$LAND' AND e.fetched_at IS NOT NULL AND e.relevance < 1;
 "
 ```
 
-> 💡 **Note de design** : dans l'étude Art.1, le corpus apparié doit rester *constant* entre les
+> 💡 **Note de design** : le corpus apparié doit rester *constant* entre les
 > deux procédures d'extraction — le nettoyage définit donc le **corpus qualifié** une fois pour
 > toutes, *avant* la construction des deux réseaux. Toute suppression ultérieure invaliderait la
 > comparaison (les deux réseaux ne partageraient plus le même ensemble de nœuds).
@@ -995,7 +992,7 @@ uv run python mywi.py heuristic update
 ```
 
 ```bash
-# Audit SQL : les entités web du corpus — le « M » de l'article (cible : 400-800)
+# Audit SQL : les entités web du corpus (cible : 400-800)
 sqlite3 -header -column "$DB" "
 SELECT d.name                                   AS domaine,
        COUNT(*)                                 AS pages,
@@ -1013,8 +1010,8 @@ LIMIT 20;
 
 > 💡 **Lecture critique** : repérez ici les concentrations suspectes. Si un seul domaine
 > (Wikipedia, un agrégateur) représente une part démesurée du corpus, c'est un biais de structure
-> à documenter dans l'article — voire un candidat à l'exclusion motivée. Le nombre total de
-> domaines distincts est l'estimation brute du **[M]** du papier (avant agrégation fine en
+> à documenter — voire un candidat à l'exclusion motivée. Le nombre total de
+> domaines distincts est l'estimation brute de leur effectif (avant agrégation fine en
 > entités web).
 
 <a id="sec10"></a>
@@ -1263,7 +1260,7 @@ GROUP BY ps.method;
 
 La couche de **codage qualitatif** : des tags hiérarchiques posés sur des extraits précis du texte
 éditorial (table `taggedcontent`, ancrage au caractère près sur `expression.readable`). Dans le
-protocole Art.1, c'est par cette couche que passe l'annotation des entités en 10 catégories
+protocole d'annotation, c'est par cette couche que passe l'annotation des entités en 10 catégories
 d'acteurs et en positions discursives (pro-régulation / pro-innovation / mixte / neutre) — réalisée
 en double codage aveugle dans l'interface graphique **MyWebClient**, puis exportée ici.
 
@@ -1368,7 +1365,7 @@ Dernière étape : produire **les chiffres qui rempliront les crochets `[N]`, `[
 document de méthode, et vérifier que toutes les traces de reproductibilité sont en place.
 
 ```bash
-# La fiche d'identité chiffrée du corpus — les valeurs de l'article
+# La fiche d'identité chiffrée du corpus
 # (-line affiche une ligne par indicateur, façon fiche)
 sqlite3 -line "$DB" "
 SELECT
@@ -1411,9 +1408,9 @@ SELECT
 | Verdicts de qualification | `expression.relevance`, `validllm`, `validmodel` | §8 |
 | Zone structurelle de chaque lien et règle appliquée | `expressionlink.kind`, `kind_rule`, `origin` | §7.1 |
 | Correspondance des identifiants après fusion d'URLs | CSV de `land normalize --mapping-out` | §6 |
-| Exports horodatés pour dépôt | `data/export_land_airegulation_*` → Zenodo (DOI réservé) | §15 |
+| Exports horodatés pour dépôt | `data/export_land_airegulation_*` → dépôt de votre choix | §15 |
 
-Le corpus est prêt pour la phase d'analyse de l'article : construction des deux réseaux
+Le corpus est prêt pour l'analyse : construction des deux réseaux
 (Procédures A et B), annotation des entités en double codage, puis les tests H1/H2/H3 (QAP,
 MRQAP, tau de Kendall) — hors périmètre de MWI, dans R ou Python, sur les exports produits ici.
 
