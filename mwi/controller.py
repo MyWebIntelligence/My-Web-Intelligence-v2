@@ -2167,7 +2167,11 @@ class LandController:
             title, content, outbound links, and media references. Updates
             expression metadata including HTTP status, fetch timestamp, and
             relevance scores. After the summary, the count of the links
-            refused towards a removed or excluded address, when there is one.
+            refused towards a removed or excluded address, when there is one,
+            then, with `--llm=true` or as soon as the gate was asked, one line
+            on its calls: `[crawl] llm calls=… yes=… no=… unreadable=… errors=…
+            budget_skipped=… prompt_tokens=… completion_tokens=…`. A page
+            costs one call at most, so 'limit' bounds them.
         """
         core.check_args(args, 'name')
         # C4d (Y2): the scope of a query crawl, refused before any write.
@@ -2241,6 +2245,9 @@ class LandController:
         if llm_gate is False:
             print('OpenRouter gate: off for this run (--llm=false)')
 
+        from . import llm_openrouter
+        gate_before = llm_openrouter.run_counts()
+
         loop = _get_event_loop()
         lock_errors: List[Any] = []
         report: Dict[str, int] = {}
@@ -2252,6 +2259,10 @@ class LandController:
         print("%d expressions processed (%d errors)" % results)
         if report.get('links_to_removed'):
             print('[crawl] %d link(s) to removed addresses' % report['links_to_removed'])
+        gate = {key: count - gate_before[key]
+                for key, count in llm_openrouter.run_counts().items()}
+        if llm_gate or any(gate.values()):
+            print('[crawl] llm ' + ' '.join(f'{key}={n}' for key, n in gate.items()))
         outcome = _lock_errors_outcome(len(lock_errors))
         return 0 if _nothing_succeeded(*results) else outcome
 

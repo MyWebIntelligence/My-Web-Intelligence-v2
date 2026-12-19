@@ -1,7 +1,8 @@
 import asyncio
 import json
+import re
 import threading
-from typing import Optional, List
+from typing import Dict, List, Optional
 
 import requests
 
@@ -20,6 +21,14 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 # reads it to split its summary (C4f, Q6); like `_call_count`, set on the
 # event loop only.
 last_no_verdict: Optional[str] = None
+
+# What became of the pages handed to the gate, per process: `land crawl` reads
+# the difference over its run. Set on the event loop only, like `_call_count`.
+outcomes = {"yes": 0, "no": 0, "unreadable": 0, "errors": 0, "budget_skipped": 0}
+
+# Words of a page sent to the model when `settings.openrouter_readable_max_words`
+# is absent.
+DEFAULT_MAX_WORDS = 1000
 
 # Tokens billed per process, read from each OpenRouter response: the measured
 # basis for costing a mass run. Locked because link_coding calls from threads.
@@ -256,14 +265,33 @@ def is_relevant_via_openrouter(land: model.Land, expression: model.Expression,
     except Exception as e:
         print(f"OpenRouter gate error for {expression.url}: {e}")
         _no_verdict('error')
+        outcomes['errors'] += 1
         return None
     return _gate_verdict(content, expression)
+
+
+def run_counts() -> Dict[str, int]:
+    """The calls, their outcomes and their tokens since the process started."""
+    return {"calls": _call_count, **outcomes, **usage_totals}
 
 
 def _no_verdict(reason: Optional[str]) -> None:
     """Record why the last call of the gate gave no verdict."""
     global last_no_verdict
     last_no_verdict = reason
+
+
+def first_words(text: str, count: int) -> str:
+    """The beginning of `text` up to its `count`-th word, layout kept.
+
+    A word is a run of characters without a blank. 0 (or any non-positive
+    value) means "no limit".
+    """
+    if count > 0:
+        for rank, word in enumerate(re.finditer(r'\S+', text), start=1):
+            if rank == count:
+                return text[:word.end()]
+    return text
 
 
 def budget_reached() -> bool:
@@ -297,17 +325,17 @@ def _gate_prompt(land: model.Land, expression: model.Expression,
     # Per-run safety cap on LLM calls; a positive value bounds the run.
     if budget_reached():
         print("OpenRouter budget reached for this run; skipping gate")
+        outcomes['budget_skipped'] += 1
         return None
 
     if issue_mode is None:
         issue_mode = getattr(settings, "openrouter_issue_mode", False)
 
-    readable_text = str(getattr(expression, "readable", "") or "")
-    if readable_text:
-        readable_text = readable_text[: settings.openrouter_readable_max_chars]
-    else:
-        # Fallback to a minimal context if readable is missing
-        readable_text = ""
+    # Two bounds on the text sent: its first words, then the characters.
+    readable_text = first_words(
+        str(getattr(expression, "readable", "") or ""),
+        getattr(settings, "openrouter_readable_max_words", DEFAULT_MAX_WORDS),
+    )[: settings.openrouter_readable_max_chars]
 
     prompt = build_relevance_prompt(land, expression, readable_text,
                                     issue_mode=issue_mode)
@@ -318,16 +346,19 @@ def _gate_prompt(land: model.Land, expression: model.Expression,
 
 def _gate_verdict(content: str,
                   expression: model.Expression) -> Optional[bool]:
-    """Turn the model's answer into True / False / None. Pure, no I/O."""
+    """Turn the model's answer into True / False / None, and count it. No I/O."""
     verdict = _normalize_yesno(content)
     if verdict == "non":
         print(f"OpenRouter gate verdict=NON for {expression.url}")
+        outcomes['no'] += 1
         return False
     if verdict == "oui":
         print(f"OpenRouter gate verdict=OUI for {expression.url}")
+        outcomes['yes'] += 1
         return True
     print(f"OpenRouter gate verdict=INCONNU for {expression.url}: '{content[:50]}...'")
     _no_verdict('unreadable')
+    outcomes['unreadable'] += 1
     return None
 
 
@@ -357,5 +388,6 @@ async def is_relevant_via_openrouter_async(
     except Exception as e:
         print(f"OpenRouter gate error for {expression.url}: {e}")
         _no_verdict('error')
+        outcomes['errors'] += 1
         return None
     return _gate_verdict(content, expression)

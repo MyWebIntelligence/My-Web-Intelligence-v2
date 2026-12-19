@@ -824,7 +824,12 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-dep
 > key and a model), a paid call per page. `--llm=false` turns it off for this
 > run, whatever the settings (the crawl prints `OpenRouter gate: off for this
 > run (--llm=false)`); without the option, or with `--llm=true`, the settings
-> decide, as before. `land readable` and `land consolidate` read an absent
+> decide, as before. A page costs one call at most, so `--limit` bounds the
+> calls of the run; the cap `openrouter_max_calls_per_run` bounds them too, and
+> the pages beyond it are fetched without a verdict. With `--llm=true`, or as
+> soon as the gate was asked, the crawl ends with one line:
+> `[crawl] llm calls=… yes=… no=… unreadable=… errors=… budget_skipped=…
+> prompt_tokens=… completion_tokens=…`. `land readable` and `land consolidate` read an absent
 > `--llm` as `false`.
 
 > **Controversy-analysis mode (`--issuecrawl`)** — when the OpenRouter gate is
@@ -2331,7 +2336,8 @@ Environment-configurable variables:
 - `MWI_OPENROUTER_API_KEY`
 - `MWI_OPENROUTER_MODEL` (e.g. `openai/gpt-4o-mini`, `deepseek/deepseek-v4-flash`)
 - `MWI_OPENROUTER_TIMEOUT` (default `15` seconds)
-- `MWI_OPENROUTER_MAX_CHARS` (default `12000`)
+- `MWI_OPENROUTER_MAX_WORDS` (default `1000`) — first words of a page sent to the model; `0`: no limit of words
+- `MWI_OPENROUTER_MAX_CHARS` (default `12000`) — second bound on the same text, in characters
 - `MWI_OPENROUTER_MAX_CALLS` (default `500`)
 - `MWI_OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`) — address of the API, read by every gate call; change it only for a compatible service or a local test double
 - `MWI_OPENROUTER_ISSUE_MODE` (default `false`) — global controversy-analysis mode for every gate call (`openrouter_issue_mode` in `settings.py`)
@@ -2358,7 +2364,7 @@ Behavior:
 - Saves `validllm` = `"oui"|"non"` (French) and `validmodel` = model slug.
   - Filtering: only processes expressions with no "oui/non" verdict where `readable` is NOT NULL and has length ≥ `openrouter_readable_min_chars`.
   - A page whose detected language is outside the land's languages is not sent and does not count against `--limit`; the summary line counts it apart (`hors langue`).
-  - Respects `openrouter_readable_min_chars` and `openrouter_readable_max_chars`.
+  - Respects `openrouter_readable_min_chars`, `openrouter_readable_max_words` and `openrouter_readable_max_chars`.
   - `--limit` is the budget of the run: the number of pages sent, one call each, without retry (absent or `0`: no limit). The run cap `openrouter_max_calls_per_run` bounds it too: at the first page the cap refuses, the run stops with one line, `OpenRouter budget reached for this run (openrouter_max_calls_per_run=N): K page(s) left without a call` (`K` counts the pages left within `--limit`, the language gate not applied to them).
   - If the verdict is `"non"`, the expression's `relevance` is set to `0`.
   - After the summary line, a line splits the pages sent and the tokens the service reported:

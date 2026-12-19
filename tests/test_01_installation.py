@@ -266,6 +266,7 @@ class TestSettingsTemplateEnvironment:
         ("MWI_OPENROUTER_TIMEOUT", "openrouter_timeout", 15),
         ("MWI_OPENROUTER_MIN_CHARS", "openrouter_readable_min_chars", 140),
         ("MWI_OPENROUTER_MAX_CHARS", "openrouter_readable_max_chars", 12000),
+        ("MWI_OPENROUTER_MAX_WORDS", "openrouter_readable_max_words", 1000),
         ("MWI_OPENROUTER_MAX_CALLS", "openrouter_max_calls_per_run", 500),
         ("MWI_NLI_TORCH_THREADS", "nli_torch_num_threads", 1),
         ("MWI_SIMILARITY_TOP_K", "similarity_top_k", 50),

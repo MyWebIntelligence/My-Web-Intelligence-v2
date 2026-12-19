@@ -39,6 +39,7 @@ NAMES: dict[str, Union[str, tuple[str, str]]] = {
     'MWI_OPENROUTER_TIMEOUT': 'openrouter_timeout',
     'MWI_OPENROUTER_MIN_CHARS': 'openrouter_readable_min_chars',
     'MWI_OPENROUTER_MAX_CHARS': 'openrouter_readable_max_chars',
+    'MWI_OPENROUTER_MAX_WORDS': 'openrouter_readable_max_words',
     'MWI_OPENROUTER_MAX_CALLS': 'openrouter_max_calls_per_run',
     'MWI_OPENROUTER_BASE_URL': 'openrouter_base_url',
     'MWI_SEORANK_API_BASE_URL': 'seorank_api_base_url',

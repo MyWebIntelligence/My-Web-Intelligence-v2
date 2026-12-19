@@ -78,6 +78,20 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   wrote a network of another kind than the one asked. It now prints the known
   profiles, writes nothing and exits `1`.
 
+### Changed — the relevance gate reads the first 1,000 words of a page
+
+- Every call of the OpenRouter gate (`land crawl`, `land readable`,
+  `land consolidate`, `land llm validate`) sends the first 1,000 words of the
+  page, where it sent its first 12,000 characters. The characters stay a second
+  bound. `MWI_OPENROUTER_MAX_WORDS` (`openrouter_readable_max_words`) sets the
+  number of words, `0` for none; a `settings.py` without it gets 1,000.
+- **A verdict may differ from one given on a longer excerpt.** The verdicts
+  stored are left as they are.
+- `land crawl` says what its gate did, with `--llm=true` or as soon as it was
+  asked: `[crawl] llm calls=… yes=… no=… unreadable=… errors=…
+  budget_skipped=… prompt_tokens=… completion_tokens=…`. `budget_skipped`
+  counts the pages fetched without a verdict beyond the cap of the run.
+
 ### Added — `land medianalyse` takes the images asked for, and no others
 
 - **Images only.** Sounds and videos are left out of `land medianalyse` and
