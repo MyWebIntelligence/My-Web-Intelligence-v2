@@ -8,6 +8,7 @@ waits for it. After the retention the archive is refused, then purged; the
 address stays excluded from the land.
 """
 import datetime
+import re
 
 import pytest
 
@@ -182,6 +183,112 @@ class TestRemove:
         m, land, p = corpus
         remove(m, land, p['A'])
         assert core.add_expression(land, 'https://x.org/A') is False
+
+
+class TestRemoveAList:
+    """`--path`: a list too long for an argument, by short transactions; the
+    protected pages are spared."""
+
+    @pytest.fixture()
+    def many(self, corpus):
+        m, land, p = corpus
+        dom = m.Domain.get()
+        for i in range(5):
+            p[i] = m.Expression.create(
+                land=land, domain=dom, url='https://x.org/%d' % i,
+                title='T%d' % i, readable='t', depth=1, relevance=0)
+            m.ExpressionLink.create(source=p['B'], target=p[i])
+        m.ExpressionLink.create(source=p[0], target=p[4])
+        return m, land, p
+
+    @staticmethod
+    def listed(tmp_path, pages, **kw):
+        path = tmp_path / 'pages.txt'
+        path.write_text(''.join('%s\n' % getattr(p, 'id', p) for p in pages))
+        return args(**{'path': str(path), 'expect': str(len(pages)), **kw})
+
+    @staticmethod
+    def two_by_two(monkeypatch):
+        for name, value in (('STEP', 2), ('HOLD', 0), ('PAUSE', 0)):
+            monkeypatch.setattr(trash, name, value)
+
+    def test_a_transaction_goes_on_while_it_is_short(
+            self, many, tmp_path, monkeypatch, capsys):
+        m, land, p = many
+        self.two_by_two(monkeypatch)
+        monkeypatch.setattr(trash, 'HOLD', 60)
+        assert trash.remove(self.listed(tmp_path, [p[i] for i in range(5)]),
+                            now=NOW) == 1
+        assert capsys.readouterr().out.count('progress') == 1
+
+    def test_removes_by_batches_and_tells_where_it_is(
+            self, many, tmp_path, monkeypatch, capsys):
+        m, land, p = many
+        self.two_by_two(monkeypatch)
+        chosen = self.listed(tmp_path, [p[i] for i in range(5)], by_name='Ana')
+        assert trash.remove(chosen, now=NOW) == 1
+        out = capsys.readouterr().out
+        assert [line for line in out.splitlines() if 'progress' in line] == [
+            'Removal progress: 2/5 pages', 'Removal progress: 4/5 pages',
+            'Removal progress: 5/5 pages']
+        assert 'Removed: 5' in out and 'Spared: 0' in out
+        assert len(entries(m)) == 5
+        assert m.Expression.select().count() == 3
+        # A link between two removed pages waits once, whatever their batches.
+        assert m.RemovedLink.select().count() == 6
+
+    def test_a_protected_page_is_spared(self, many, tmp_path, capsys):
+        m, land, p = many
+        m.ExpressionState.create(expression=p[1], to_review=1)
+        chosen = self.listed(tmp_path, [p['A'], p[0], p[1]])
+        assert trash.remove(chosen, now=NOW) == 1
+        out = capsys.readouterr().out
+        assert 'Removed: 1' in out and 'Spared: 2' in out
+        assert {e.original_id for e in entries(m)} == {p[0].id}
+
+    def test_a_page_above_the_threshold_since_is_spared(self, many, tmp_path, capsys):
+        m, land, p = many
+        m.Expression.update(relevance=3).where(m.Expression.id == p[0].id).execute()
+        chosen = self.listed(tmp_path, [p[0], p[1]], maxrel=0)
+        assert trash.remove(chosen, now=NOW) == 1
+        assert 'Spared: 1' in capsys.readouterr().out
+        assert {e.original_id for e in entries(m)} == {p[1].id}
+
+    def test_a_page_gone_since_is_counted(self, many, tmp_path, capsys):
+        m, land, p = many
+        assert trash.remove(self.listed(tmp_path, [p[0], 999999]), now=NOW) == 1
+        out = capsys.readouterr().out
+        assert 'Removed: 1' in out and 'Already gone: 1' in out
+
+    def test_a_stop_keeps_the_batches_done_and_loses_no_page(
+            self, many, tmp_path, monkeypatch):
+        m, land, p = many
+        self.two_by_two(monkeypatch)
+        archive, seen = trash._archive, []
+
+        def stopped(con, a, land_id, page, *rest):
+            if len(seen) == 3:
+                raise KeyboardInterrupt
+            seen.append(page['id'])
+            archive(con, a, land_id, page, *rest)
+        monkeypatch.setattr(trash, '_archive', stopped)
+        with pytest.raises(KeyboardInterrupt):
+            trash.remove(self.listed(tmp_path, [p[i] for i in range(5)]), now=NOW)
+        assert {e.original_id for e in entries(m)} == {p[0].id, p[1].id}
+        assert m.Expression.select().count() == 6
+
+    def test_another_count_than_the_one_seen_is_refused(self, many, tmp_path, capsys):
+        m, land, p = many
+        for expect in ('3', None):
+            chosen = self.listed(tmp_path, [p[0], p[1]], expect=expect)
+            assert trash.remove(chosen, now=NOW) == 0
+            assert 'Refused: ' in capsys.readouterr().out
+        assert not entries(m)
+
+    def test_ids_and_a_list_are_refused_together(self, many, tmp_path, capsys):
+        m, land, p = many
+        assert trash.remove(self.listed(tmp_path, [p[0]], ids='1'), now=NOW) == 0
+        assert 'not both' in capsys.readouterr().out and not entries(m)
 
 
 class TestVariantOfARemovedAddress:
@@ -451,6 +558,94 @@ class TestPurge:
         assert trash.purge(args(ids=str(entries(m)[0].id)), now=NOW) == 1
         assert entries(m)[0].payload is None
         assert m.Journal.select().where(m.Journal.action == 'purge').count() == 1
+
+
+class TestEmptyTheTrash:
+    """`land purge --all`: every archive, then the file given back its room."""
+
+    @staticmethod
+    def whole(expect, **kw):
+        return args(**{'all': True, 'expect': str(expect), 'vacuum': False, **kw})
+
+    @pytest.fixture()
+    def full(self, corpus, monkeypatch):
+        m, land, p = corpus
+        remove(m, land, p['A'])
+        remove(m, land, p['C'])
+        for name, value in (('STEP', 1), ('HOLD', 0), ('PAUSE', 0)):
+            monkeypatch.setattr(trash, name, value)
+        return m, land, p
+
+    def test_every_archive_goes_and_no_address_comes_back(self, full, capsys):
+        m, land, p = full
+        assert trash.purge(self.whole(2), now=NOW) == 1
+        out = capsys.readouterr().out
+        assert 'Purged: 2' in out
+        assert [x for x in out.splitlines() if 'progress' in x] == [
+            'Purge progress: 1/2 archives', 'Purge progress: 2/2 archives']
+        assert all(e.payload is None and e.purged_at for e in entries(m))
+        assert m.RemovedLink.select().count() == 0
+        for key in 'AC':
+            assert core.add_expression(land, 'https://x.org/%s' % key) is False
+
+    def test_the_trash_of_another_land_is_kept(self, full):
+        m, land, p = full
+        other = m.Land.create(name='o', description='d')
+        page = m.Expression.create(land=other, domain=m.Domain.get(),
+                                   url='https://x.org/z', depth=0)
+        ids = str(page.id)
+        expect = trash.fingerprint(
+            trash.impact(m.DB.connection(), other.id, [page.id]))
+        trash.remove(args(name='o', ids=ids, expect=expect), now=NOW)
+        assert trash.purge(self.whole(2), now=NOW) == 1
+        assert [e.payload is None for e in entries(m)] == [True, True, False]
+
+    @pytest.mark.parametrize('expect', ['3', None])
+    def test_another_count_than_the_one_seen_is_refused(self, full, expect, capsys):
+        m, land, p = full
+        assert trash.purge(args(all=True, expect=expect), now=NOW) == 0
+        assert 'Refused: ' in capsys.readouterr().out
+        assert all(e.payload for e in entries(m))
+
+    def test_all_and_ids_are_refused_together(self, full):
+        m, land, p = full
+        assert trash.purge(self.whole(2, ids='1'), now=NOW) == 0
+        assert all(e.payload for e in entries(m))
+
+    def test_the_file_shrinks_and_says_by_how_much(self, full, capsys):
+        m, land, p = full
+        m.DB.execute_sql('UPDATE removedexpression SET payload = zeroblob(3000000)')
+        assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
+        before, after = re.search(r'^Size: (\d+) -> (\d+)$', capsys.readouterr().out,
+                                  re.MULTILINE).groups()
+        assert int(before) > 6_000_000 > 2_000_000 > int(after)
+        assert m.DB.execute_sql('PRAGMA freelist_count').fetchone()[0] == 0
+        assert m.DB.execute_sql('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+    def test_the_text_index_is_merged_before_the_file_is_rewritten(self, full):
+        # Removed pages stay in the index as deletions until its parts merge.
+        m, land, p = full
+        parts = 'SELECT COUNT(DISTINCT segid) FROM expression_fts_idx'
+        assert m.DB.execute_sql(parts).fetchone()[0] > 1
+        assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
+        assert m.DB.execute_sql(parts).fetchone()[0] == 1
+
+    def test_a_base_without_text_index_is_compacted(self, full, capsys):
+        m, land, p = full
+        for trigger in ('ai', 'ad', 'au'):
+            m.DB.execute_sql('DROP TRIGGER IF EXISTS expression_fts_' + trigger)
+        m.DB.execute_sql('DROP TABLE expression_fts')
+        assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
+        assert 'Size: ' in capsys.readouterr().out
+
+    def test_without_room_to_compact_nothing_is_purged(self, full, monkeypatch, capsys):
+        m, land, p = full
+        usage = trash.shutil.disk_usage('.')
+        monkeypatch.setattr(trash.shutil, 'disk_usage',
+                            lambda _: usage._replace(free=1000))
+        assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 0
+        assert 'free' in capsys.readouterr().out
+        assert all(e.payload for e in entries(m))
 
 
 class TestCommandLine:

@@ -2082,9 +2082,15 @@ Migration 018 gives every land a trash. A removal archives the pages with what d
 uv run python mywi.py land remove --name MyLand --ids 3,8 --expect 0123456789abcdef
 uv run python mywi.py land restore --name MyLand --ids 7
 uv run python mywi.py land purge --name MyLand
+uv run python mywi.py land remove --name MyLand --path pages.txt --expect 58707 --maxrel 0
+uv run python mywi.py land purge --name MyLand --all --expect 58707 --vacuum
 ```
 
 A removal is all or nothing; it is refused when a page changed since the preview, or when the base lacks the cascades of migration 018. A restoration takes trash entries one by one and gives back excerpts, paragraphs, media, state, provenance and links; an entry is refused, its archive kept, after the retention (`trash_retention_days`, 30 days), when its address is back (since the removal, under the form `url_normalization` gives it, included), or when a tag of its excerpts is gone or renamed. `land purge` empties the expired archives (with `--ids`, the named ones now); the address stays excluded.
+
+For a long list, `--path` names a file of page numbers, one per line, and `--expect` says how many it holds. The removal then goes by short transactions, so that a correction or a tag written meanwhile does not wait more than a few seconds. Pages coded, corrected, to review or assigned when their turn comes are spared, and with `--maxrel` those whose relevance went above it since. Stopping it keeps what was done; run it again for the rest.
+
+`land purge --all` empties the whole trash of the land, expired or not; `--expect` gives the number of archives. With `--vacuum` the file is then compacted: nothing can be written to the base meanwhile, and it takes twice the size of the remaining data in free space, checked before anything is purged.
 
 ## Measure, then repair, the domains of a land
 

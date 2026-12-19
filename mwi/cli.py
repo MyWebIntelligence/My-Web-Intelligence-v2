@@ -103,7 +103,7 @@ def command_input():
                         type=str,
                         help='Path to local file containing URLs (land addurl) or '
                              'numbers, one per line (land export of a selection, tag '
-                             'export --type=citations)',
+                             'export --type=citations, land remove)',
                         nargs='?')
     parser.add_argument('--limit',
                         type=int,
@@ -446,10 +446,17 @@ def command_input():
                              '--minrel), trash entries for land restore and '
                              'land purge.',
                         default=None)
+    parser.add_argument('--all',
+                        action='store_true',
+                        default=False,
+                        help='For land purge: every archive of the trash, expired '
+                             'or not; --expect gives their number, --vacuum '
+                             'compacts the file afterwards.')
     parser.add_argument('--expect',
                         type=str,
                         help='For land remove: fingerprint of the preview; the '
-                             'removal is refused when the pages changed since. For '
+                             'removal is refused when the pages changed since (with '
+                             '--path, how many numbers the file holds). For '
                              'land reanalyze --suppress: the count of land '
                              'preview_deletion; nothing is analyzed again, and the '
                              'deletion is refused when the count changed since. '

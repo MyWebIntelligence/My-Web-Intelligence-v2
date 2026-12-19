@@ -21,8 +21,10 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
-from collections.abc import Iterable, Iterator
+import time
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import settings
@@ -60,6 +62,14 @@ SCOPE = {
     'paragraph': '"{}" IN (SELECT id FROM paragraph WHERE expression_id = ?)',
 }
 STAMP = '%Y-%m-%d %H:%M:%S.%f'
+# A long removal or purge lets the other writers in (a correction, a tag), who
+# wait 5 s at most. Its cost follows the links of the pages, not their number: 500
+# pages held a real base for 16 s. A transaction thus takes pages by STEP
+# until HOLD seconds went by; the pause outlasts the longest sleep of SQLite's
+# busy handler (0.1 s), without which a waiting writer misses the gap.
+STEP = 5
+HOLD = 0.5
+PAUSE = 0.12
 
 
 class Refused(ValueError):
@@ -292,6 +302,9 @@ def _start(args: core.Namespace, need_ids: bool = True) -> tuple:
 def remove(args: core.Namespace, now: datetime.datetime | None = None) -> int:
     """Archive then delete pages of a land, all or nothing.
 
+    With `path`, a file of numbers, the removal goes by short transactions
+    instead and spares the protected pages (`_remove_list`).
+
     Args:
         args: `name` (land), `ids` (page numbers, comma separated),
             `expect` (fingerprint of the preview), `by` and `by_name`.
@@ -304,6 +317,8 @@ def remove(args: core.Namespace, now: datetime.datetime | None = None) -> int:
     """
     now = now or utc_now()
     con = model.DB.connection()
+    if getattr(args, 'path', None):
+        return _remove_list(con, args, now)
     try:
         land, ids = _start(args)
         with transaction(con):
@@ -322,6 +337,86 @@ def remove(args: core.Namespace, now: datetime.datetime | None = None) -> int:
         return 0
     print('Removed: %d' % len(pages))
     return 1
+
+
+def _remove_list(con: sqlite3.Connection, args: core.Namespace,
+                 now: datetime.datetime) -> int:
+    """Archive then delete the pages a file names, by short transactions.
+
+    A page protected (`model.protected`) when its turn comes is spared, and
+    so is one whose relevance is no longer at most `maxrel`, when given:
+    what was chosen minutes ago may have been coded or scored since. A stop
+    keeps what was committed and gives back the transaction under way.
+
+    Args:
+        con: the connection of the base.
+        args: `name` (land), `path` (file of page numbers, one per line),
+            `expect` (how many it names), `maxrel`, `by` and `by_name`.
+        now: naive UTC time, the same for the whole removal.
+
+    Returns:
+        int: 1 once the whole list was read, with the pages removed, spared
+        and already gone; 0 when nothing was written.
+    """
+    maxrel = getattr(args, 'maxrel', None)
+    done = {'Removed': 0, 'Spared': 0, 'Already gone': 0}
+    try:
+        land, ids = _start(args, need_ids=False)
+        if ids:
+            raise Refused('give --ids or --path, not both')
+        listed = core.read_ids_file(args.path)
+        if listed is None:
+            raise Refused('no list of pages')
+        if str(getattr(args, 'expect', None)) != str(len(listed)):
+            raise Refused('the file names %d pages, %s expected'
+                          % (len(listed), getattr(args, 'expect', None)))
+
+        def take(step: list) -> None:
+            pages = impact(con, land.id, step)
+            spared = _spared(step, maxrel)
+            taken = [page for page in pages if page['id'] not in spared]
+            archive_pages(con, args, land.id, taken, now)
+            done['Removed'] += len(taken)
+            done['Spared'] += len(pages) - len(taken)
+            done['Already gone'] += len(step) - len(pages)
+
+        _by_turns(con, listed, take, 'Removal progress: %d/%d pages')
+    except Refused as exc:
+        print('Refused: %s' % exc)
+        return 0
+    for name, count in done.items():
+        print('%s: %d' % (name, count))
+    return 1
+
+
+def _by_turns(con: sqlite3.Connection, items: list,
+              act: Callable[[list], None], progress: str) -> None:
+    """Run `act` on a long list by short transactions, the other writers
+    served in between (`STEP`, `HOLD`, `PAUSE`); `progress` is printed after
+    each commit, with the items done and their number."""
+    start = 0
+    while start < len(items):
+        if start:
+            time.sleep(PAUSE)
+        with transaction(con):
+            limit = time.monotonic() + HOLD
+            while True:
+                step = items[start:start + STEP]
+                act(step)
+                start += len(step)
+                if start == len(items) or time.monotonic() >= limit:
+                    break
+        print(progress % (start, len(items)), flush=True)
+
+
+def _spared(ids: list, maxrel: int | None) -> set:
+    """The pages among `ids` that a removal by list leaves in the land."""
+    page = model.Expression
+    kept = model.protected()
+    if maxrel is not None:
+        kept |= page.relevance.is_null() | (page.relevance > maxrel)
+    return {found for (found,) in page.select(page.id).where(
+        page.id.in_(ids) & kept).tuples()}
 
 
 def archive_pages(con: sqlite3.Connection, args: core.Namespace,
@@ -591,7 +686,8 @@ def purge(args: core.Namespace, now: datetime.datetime | None = None) -> int:
     """Empty archives: the expired ones, or those named by `--ids`.
 
     The row stays, without its payload, and keeps the address out of the
-    land; the links waiting for the address are dropped.
+    land; the links waiting for the address are dropped. With `all`, every
+    archive of the land goes (`_empty`).
 
     Returns:
         int: 1, with the count printed; 0 when the land is unknown or a
@@ -599,6 +695,8 @@ def purge(args: core.Namespace, now: datetime.datetime | None = None) -> int:
     """
     now = now or utc_now()
     con = model.DB.connection()
+    if getattr(args, 'all', False):
+        return _empty(con, args, now)
     try:
         land, ids = _start(args, need_ids=False)
         if ids:
@@ -618,16 +716,111 @@ def purge(args: core.Namespace, now: datetime.datetime | None = None) -> int:
                 ' AND payload IS NOT NULL AND expires_at <= ? ORDER BY id',
                 (land.id, stamp(now))).fetchall()
         with raw_text(con), transaction(con):
-            for entry, url, original_id in entries:
-                con.execute('UPDATE removedexpression SET payload = NULL,'
-                            ' purged_at = ? WHERE id = ?', (stamp(now), entry))
-                con.execute('DELETE FROM removedlink WHERE land_id = ? AND'
-                            ' (source_url = ? OR target_url = ?)',
-                            (land.id, url, url))
-                journal(con, args, stamp(now), 'purge', land.id, original_id,
-                        url, {'early': bool(ids), 'entry': entry})
+            for found in entries:
+                _purge_one(con, args, land.id, found, now, bool(ids))
     except Refused as exc:
         print('Refused: %s' % exc)
         return 0
     print('Purged: %d' % len(entries))
     return 1
+
+
+def _purge_one(con: sqlite3.Connection, args: core.Namespace, land_id: int,
+               found: tuple, now: datetime.datetime, early: bool) -> None:
+    entry, url, original_id = found
+    con.execute('UPDATE removedexpression SET payload = NULL,'
+                ' purged_at = ? WHERE id = ?', (stamp(now), entry))
+    con.execute('DELETE FROM removedlink WHERE land_id = ? AND'
+                ' (source_url = ? OR target_url = ?)', (land_id, url, url))
+    journal(con, args, stamp(now), 'purge', land_id, original_id, url,
+            {'early': early, 'entry': entry})
+
+
+def _empty(con: sqlite3.Connection, args: core.Namespace,
+           now: datetime.datetime) -> int:
+    """Purge every archive of a land, then give the room back to the disk.
+
+    Args:
+        con: the connection of the base.
+        args: `name` (land), `all`, `expect` (how many archives the person
+            saw), `vacuum` (compact the file afterwards), `by`, `by_name`.
+        now: naive UTC time, the same for the whole purge.
+
+    Returns:
+        int: 1 once the trash is empty, and the file compacted when asked;
+        0 with the reason, nothing purged, when the count is another one or
+        the disk lacks the room to compact.
+    """
+    vacuum = getattr(args, 'vacuum', False)
+    try:
+        land, ids = _start(args, need_ids=False)
+        if ids:
+            raise Refused('give --ids or --all, not both')
+        with raw_text(con):
+            entries = con.execute(
+                'SELECT id, url, original_id FROM removedexpression'
+                ' WHERE land_id = ? AND payload IS NOT NULL ORDER BY id',
+                (land.id,)).fetchall()
+            if str(getattr(args, 'expect', None)) != str(len(entries)):
+                raise Refused('the trash holds %d archives, %s expected'
+                              % (len(entries), getattr(args, 'expect', None)))
+            if vacuum:
+                _check_room(con)
+
+            def take(step: list) -> None:
+                for found in step:
+                    _purge_one(con, args, land.id, found, now, True)
+
+            _by_turns(con, entries, take, 'Purge progress: %d/%d archives')
+    except Refused as exc:
+        print('Refused: %s' % exc)
+        return 0
+    print('Purged: %d' % len(entries))
+    if vacuum:
+        print('Size: %d -> %d' % _compact(con))
+    return 1
+
+
+def _file(con: sqlite3.Connection) -> str:
+    """The path of the main file of a connection."""
+    return str(con.execute('PRAGMA database_list').fetchone()[2])
+
+
+def _check_room(con: sqlite3.Connection) -> None:
+    """Refuse a compaction the disk cannot hold: SQLite writes the new file
+    twice, in a temporary file then in the journal, beside the old one."""
+    pages, unused, size = (con.execute('PRAGMA ' + name).fetchone()[0] for name
+                           in ('page_count', 'freelist_count', 'page_size'))
+    needed = 2 * (pages - unused) * size
+    free = shutil.disk_usage(os.path.dirname(_file(con))).free
+    if free < needed:
+        raise Refused('compacting takes %d bytes on the disk, %d are free'
+                      % (needed, free))
+
+
+def _compact(con: sqlite3.Connection) -> tuple[int, int]:
+    """Rewrite the file without its empty pages; its size before and after.
+
+    The temporary file goes beside the base, where the room was checked: the
+    default place (`/tmp`) is small in a container. Nothing else can write
+    meanwhile.
+    """
+    path = _file(con)
+    before = os.path.getsize(path)
+    print('Compacting: the base takes no writing until the end', flush=True)
+    # The index keeps the words of the removed pages until its parts merge.
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'expression_fts'").fetchone():
+        with transaction(con):
+            con.execute("INSERT INTO expression_fts(expression_fts) VALUES('optimize')")
+    place = os.environ.get('SQLITE_TMPDIR')
+    os.environ['SQLITE_TMPDIR'] = os.path.dirname(path)
+    try:
+        con.execute('VACUUM')
+    finally:
+        if place is None:
+            del os.environ['SQLITE_TMPDIR']
+        else:
+            os.environ['SQLITE_TMPDIR'] = place
+    # In WAL the file only shrinks once the journal is written back.
+    con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    return before, os.path.getsize(path)

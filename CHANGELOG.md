@@ -78,6 +78,17 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   wrote a network of another kind than the one asked. It now prints the known
   profiles, writes nothing and exits `1`.
 
+### Added — remove a long list of pages, empty the trash
+
+- **`land remove --path FILE --expect N`** removes the pages a file names, by
+  short transactions: the other writers are served in between, a stop keeps
+  what was done. Pages coded, corrected, to review or assigned are spared;
+  with `--maxrel`, so are those scored above it since. `--ids` keeps its all
+  or nothing rule.
+- **`land purge --all --expect N`** purges every archive of the land, expired
+  or not; the addresses stay excluded. `--vacuum` then compacts the file, once
+  the free space was checked, and prints its size before and after.
+
 ### Added — `settings show` tells the archive.org fallback
 
 - **`settings show`** prints `crawl_fallback_archive_org`, under the name of
