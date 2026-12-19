@@ -78,6 +78,21 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   wrote a network of another kind than the one asked. It now prints the known
   profiles, writes nothing and exits `1`.
 
+### Added — `land medianalyse` takes the images asked for, and no others
+
+- **Images only.** Sounds and videos are left out of `land medianalyse` and
+  `land reanalyze`, where each counted as a failure, and of the counts of
+  `land preview_deletion` and `land media_stats`.
+- **`--missing`** takes the images never analyzed or whose analysis failed,
+  **`--limit N`** so many at most, **`--path FILE`** those of a file of
+  numbers, one per line. Every option narrows the others. Never analyzed
+  first, then the failed, the one tried longest ago first: batches go through
+  the whole land, dead addresses included.
+- The images are chosen once, at the start; no reading stays open during the
+  downloads. `Image progress: 12/1000 images` follows the analysis, in a
+  thousand lines at most.
+- Tests: `tests/test_79_image_analysis_selection.py`.
+
 ### Added — remove a long list of pages, empty the trash
 
 - **`land remove --path FILE --expect N`** removes the pages a file names, by

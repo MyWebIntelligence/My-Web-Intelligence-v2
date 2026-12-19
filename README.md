@@ -1082,10 +1082,10 @@ uv run python mywi.py land seorank --name="AsthmaResearch" --force
 
 ### 4. Media Analysis
 
-Analyze media files (images, videos, audio) associated with expressions in a land. This command will fetch media, analyze its properties, and store the results in the database.
+Analyze the images associated with expressions in a land. This command fetches each image, measures its properties, and stores the results in the database. Sounds and videos are left out: nothing in them is measured.
 
 ```bash
-uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minrel=MIN_RELEVANCE]
+uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minrel=MIN_RELEVANCE] [--missing] [--limit=N] [--path=NUMBERS_FILE]
 ```
 
 | Option | Type | Required | Default | Description |
@@ -1093,11 +1093,16 @@ uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minre
 | `--name` | str | Yes | | Name of the land to analyze media for. |
 | `--depth` | int | No | 0 | Only analyze media for expressions up to this crawl depth. |
 | `--minrel` | int | No | 0 | Only analyze media for expressions with relevance greater than or equal to this value. |
+| `--missing` | flag | No | off | Only the images never analyzed, or whose analysis failed. |
+| `--limit` | int | No | all | At most so many images: the never analyzed first, then the failed, the one tried longest ago first. |
+| `--path` | str | No | | Only the images of this file: their numbers, one per line. |
 
 **Example:**
 ```bash
-uv run python mywi.py land medianalyse --name="AsthmaResearch" --depth=2 --minrel=1
+uv run python mywi.py land medianalyse --name="AsthmaResearch" --depth=2 --minrel=1 --missing --limit=1000
 ```
+
+Every option narrows the others. The images are chosen once, at the start; `Image progress: 12/1000 images` follows the analysis.
 
 **Notes:**
 - This process downloads media files to perform detailed analysis.
@@ -1137,8 +1142,8 @@ non-conforming media are no longer `N`.
 `land medianalyse` and `land reanalyze` end with a count of failures
 (`[medianalyse] 3 failed`, `[reanalyze] 3 failed`), each reason kept in
 `analysis_error`. A download that brings nothing erases no measure already
-taken; a later success clears the reason. A video or an audio file always
-counts as a failure: only images are measured.
+taken; a later success clears the reason. Videos and audio files are not
+taken: only images are measured.
 
 Criteria defaults come from `settings.media_min_width`, `media_min_height`
 and `media_max_file_size`. A width, height or file size that stays unknown
@@ -2248,7 +2253,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 ### Main Workflows
 
 - **Project Bootstrap**: `uv run python mywi.py db setup`
-- **Media Analysis**: `uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minrel=MIN_RELEVANCE]`
+- **Media Analysis**: `uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minrel=MIN_RELEVANCE] [--missing] [--limit=N] [--path=NUMBERS_FILE]`
 - **Land Life-Cycle**: Create, add terms, add URLs, crawl, extract readable, export, clean/delete.
 - **SEO Rank Enrichment**: `uv run python mywi.py land seorank --name=LAND [--limit N] [--depth D] [--force]`
 - **Domain Processing**: `uv run python mywi.py domain crawl`

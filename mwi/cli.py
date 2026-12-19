@@ -103,7 +103,7 @@ def command_input():
                         type=str,
                         help='Path to local file containing URLs (land addurl) or '
                              'numbers, one per line (land export of a selection, tag '
-                             'export --type=citations, land remove)',
+                             'export --type=citations, land remove, land medianalyse)',
                         nargs='?')
     parser.add_argument('--limit',
                         type=int,
@@ -452,6 +452,11 @@ def command_input():
                         help='For land purge: every archive of the trash, expired '
                              'or not; --expect gives their number, --vacuum '
                              'compacts the file afterwards.')
+    parser.add_argument('--missing',
+                        action='store_true',
+                        default=False,
+                        help='For land medianalyse: only the images never analyzed, or '
+                             'whose analysis failed.')
     parser.add_argument('--expect',
                         type=str,
                         help='For land remove: fingerprint of the preview; the '

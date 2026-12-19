@@ -5,6 +5,7 @@ import os
 import asyncio
 import contextvars
 import json
+import math
 import re
 import signal
 import sys
@@ -4363,37 +4364,95 @@ def store_media_analysis(media: model.Media, result: dict) -> bool:
     return error is not None
 
 
-async def medianalyse_land(land: model.Land,
-                           depth: Optional[int] = None,
-                           minrel: Optional[int] = None) -> dict:
-    """Analyze all media items associated with expressions in a land.
+def image_medias(land: model.Land):
+    """The images of a land, as a query joined on their expression.
 
-    This async function processes all media in a land, extracting metadata and
-    performing analysis using the MediaAnalyzer.
+    Sounds and videos are left out: nothing in them is measured, each would
+    count as a failure.
+    """
+    return (model.Media.select()
+            .join(model.Expression)
+            .where((model.Expression.land == land)
+                   & model.Media.type.not_in(('video', 'audio'))))
+
+
+def image_selection(land: model.Land, depth: Optional[int] = None,
+                    minrel: Optional[int] = None, missing: bool = False,
+                    numbers: Optional[List[int]] = None, limit: int = 0) -> List[int]:
+    """The numbers of the images an analysis takes; every filter narrows the others.
+
+    Never analyzed first, then the failed, the one tried longest ago first:
+    batches of a given size go through the whole land, and a dead address
+    does not come back before the others had their turn.
 
     Args:
-        land: The Land object whose media should be analyzed.
-        depth: When set, only analyze media of expressions with
+        land: The land of the images.
+        depth: The pages at this depth at most.
+        minrel: The pages of this relevance at least.
+        missing: Only the images never analyzed or whose analysis failed.
+        numbers: Only the images of this list.
+        limit: At most so many; 0 takes them all.
+    """
+    images = image_medias(land).select(model.Media.id)
+    if depth is not None:
+        images = images.where(model.Expression.depth <= depth)
+    if minrel is not None:
+        images = images.where(model.Expression.relevance >= minrel)
+    if missing:
+        images = images.where(model.Media.analyzed_at.is_null(True)
+                              | model.Media.analysis_error.is_null(False))
+    images = images.order_by(model.Media.analyzed_at.is_null(False).asc(),
+                             model.Media.analysis_error.is_null(True).asc(),
+                             model.Media.analyzed_at.asc(),
+                             model.Media.id.asc())
+    ids = [row[0] for row in images.tuples()]
+    if numbers is not None:
+        wanted = set(numbers)
+        ids = [i for i in ids if i in wanted]
+        if len(ids) < len(wanted):
+            print('[medianalyse] %d of the %d numbers are no image of this selection'
+                  % (len(wanted) - len(ids), len(wanted)))
+    return ids[:limit] if limit > 0 else ids
+
+
+async def medianalyse_land(land: model.Land,
+                           depth: Optional[int] = None,
+                           minrel: Optional[int] = None,
+                           missing: bool = False,
+                           numbers: Optional[List[int]] = None,
+                           limit: int = 0) -> dict:
+    """Analyze the images of a land: dimensions, weight, colors, fingerprints.
+
+    The images are those of `image_selection`, chosen once at the start and
+    then read one by one: no reading stays open during the downloads, and an
+    image removed meanwhile is passed.
+
+    Args:
+        land: The Land object whose images should be analyzed.
+        depth: When set, only the images of expressions with
             Expression.depth <= depth (sprint-multilang, B1).
-        minrel: When set, only analyze media of expressions with
+        minrel: When set, only the images of expressions with
             Expression.relevance >= minrel (sprint-multilang, B1).
+        missing: Only the images never analyzed or whose analysis failed.
+        numbers: Only the images of this list.
+        limit: At most so many images; 0 takes them all.
 
     Returns:
         dict: The counts 'processed' and, among them, 'failed'.
 
     Notes:
-        - Processes media from all expressions in the land asynchronously.
-        - Uses MediaAnalyzer for comprehensive media analysis.
         - Extracts dimensions, colors, format, EXIF data, and both
           fingerprints (image_hash SHA-256, perceptual_hash dHash).
-        - Updates Media database records with analysis results.
         - Respects media filtering settings (min dimensions, max file size).
-        - Returns statistics about the analysis process.
     """
     from .media_analyzer import MediaAnalyzer
 
     processed_count = 0
     failed_count = 0
+    ids = image_selection(land, depth, minrel, missing, numbers, limit)
+    print(f'Image progress: 0/{len(ids)} images')
+    # At most a thousand lines, however long the analysis.
+    step = math.ceil(len(ids) / 1000)
 
     async with aiohttp.ClientSession() as session:
         analyzer = MediaAnalyzer(session, {
@@ -4409,16 +4468,14 @@ async def medianalyse_land(land: model.Land,
             'n_dominant_colors': settings.media_n_dominant_colors
         })
 
-        medias = model.Media.select().join(model.Expression).where(model.Expression.land == land)
-        if depth is not None:
-            medias = medias.where(model.Expression.depth <= depth)
-        if minrel is not None:
-            medias = medias.where(model.Expression.relevance >= minrel)
-
-        for media in medias:
-            print(f'Analyse de {media.url}')
-            result = await analyzer.analyze_image(media.url)
-            failed_count += store_media_analysis(media, result)
-            processed_count += 1
+        for rank, media_id in enumerate(ids, 1):
+            media = model.Media.get_or_none(model.Media.id == media_id)
+            if media is not None:
+                print(f'Analyse de {media.url}')
+                result = await analyzer.analyze_image(media.url)
+                failed_count += store_media_analysis(media, result)
+                processed_count += 1
+            if rank % step == 0 or rank == len(ids):
+                print(f'Image progress: {rank}/{len(ids)} images')
 
     return {'processed': processed_count, 'failed': failed_count}

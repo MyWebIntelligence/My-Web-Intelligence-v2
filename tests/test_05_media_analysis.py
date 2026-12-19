@@ -83,7 +83,7 @@ class TestMediaAnalysis:
         # Mock medianalyse_land to avoid real HTTP calls.
         # Patch on controller.core: the module reference the controller
         # actually resolves (fresh_db can return stale module objects).
-        async def mock_medianalyse(land_obj, depth=None, minrel=None):
+        async def mock_medianalyse(land_obj, depth=None, minrel=None, **_filters):
             return {"processed": 1, "failed": 0}
 
         monkeypatch.setattr(controller.core, "medianalyse_land", mock_medianalyse)
@@ -107,7 +107,7 @@ class TestMediaAnalysis:
 
         received = {}
 
-        async def mock_medianalyse(land_obj, depth=None, minrel=None):
+        async def mock_medianalyse(land_obj, depth=None, minrel=None, **_filters):
             received["depth"] = depth
             received["minrel"] = minrel
             return {"processed": 0, "failed": 0}

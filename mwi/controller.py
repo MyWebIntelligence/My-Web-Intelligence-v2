@@ -553,20 +553,21 @@ class LandController:
 
     @staticmethod
     def medianalyse(args: core.Namespace):
-        """Analyze media files for expressions in a land.
+        """Analyze the images of the expressions of a land.
 
-        Initiates media analysis for all media associated with the specified
-        land using the core medianalyse_land function.
+        Sounds and videos are left out: nothing in them is measured.
 
         Args:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional arguments 'depth'
                 (max expression depth) and 'minrel' (minimum relevance) filter
-                the expressions whose media get analyzed (sprint-multilang, B2).
+                the expressions whose images get analyzed (sprint-multilang,
+                B2); 'missing' keeps the images never analyzed or failed,
+                'path' those of a file of numbers, 'limit' so many at most.
 
         Returns:
-            int: 1 if analysis completed successfully, 0 if land not found or
-                an error occurred.
+            int: 1 if analysis completed successfully, 0 if land not found, if
+                the file of numbers is refused, or if an error occurred.
 
         Notes:
             On Windows, this method sets up a ProactorEventLoop for async
@@ -581,11 +582,24 @@ class LandController:
 
         depth = core.get_arg_option('depth', args, set_type=int, default=None)
         minrel = core.get_arg_option('minrel', args, set_type=int, default=None)
+        limit = core.get_arg_option('limit', args, set_type=int, default=0)
+        missing = bool(getattr(args, 'missing', False))
+        numbers = None
+        if getattr(args, 'path', None) is not None:
+            numbers = core.read_ids_file(args.path)
+            if numbers is None:
+                return 0
         active_filters = []
         if depth is not None:
             active_filters.append(f'depth<={depth}')
         if minrel is not None:
             active_filters.append(f'relevance>={minrel}')
+        if missing:
+            active_filters.append('missing')
+        if numbers is not None:
+            active_filters.append(f'{len(numbers)} numbers')
+        if limit > 0:
+            active_filters.append(f'limit={limit}')
         suffix = f" [{', '.join(active_filters)}]" if active_filters else ''
         print(f'Début analyse média pour {args.name}{suffix}')
         loop = _get_event_loop()
@@ -594,7 +608,8 @@ class LandController:
 
         try:
             result = loop.run_until_complete(
-                core.medianalyse_land(land, depth=depth, minrel=minrel))
+                core.medianalyse_land(land, depth=depth, minrel=minrel, missing=missing,
+                                      numbers=numbers, limit=limit))
             print(f"Analyse terminée : {result['processed']} médias traités")
             print(f"[medianalyse] {result['failed']} failed")
             return 1
@@ -604,10 +619,8 @@ class LandController:
 
     @staticmethod
     def _media_base_query(land):
-        """Base Media query for a land (joined on Expression)."""
-        return (model.Media.select()
-                .join(model.Expression)
-                .where(model.Expression.land == land))
+        """The images of a land (joined on Expression): no sound, no video."""
+        return core.image_medias(land)
 
     @staticmethod
     def _media_filter_criteria(args):
@@ -766,7 +779,7 @@ class LandController:
         prints up to 20 example URLs. Never deletes anything. Media not yet
         analyzed are excluded and reported separately. A NULL width, height
         or file size is unknown and is not judged, as in
-        Media.is_conforming: a video or an audio file is not counted.
+        Media.is_conforming. Videos and audio files are not counted at all.
 
         Args:
             args: Namespace object containing command-line arguments. Required
@@ -822,14 +835,14 @@ class LandController:
     def reanalyze(args: core.Namespace):
         """Re-run media analysis for a land, optionally deleting non-conforming media.
 
-        Re-analyzes the land's media, prioritizing those never analyzed
+        Re-analyzes the land's images, prioritizing those never analyzed
         (analyzed_at NULL) or in error (analysis_error not NULL). With
         --suppress, media that fail Media.is_conforming() against
         --minwidth/--minheight/--maxsize (defaults from settings) are deleted
         AFTER an explicit confirmation (sprint-multilang, C/P7), asked once
         the re-analysis has counted them; --force deletes them without the
-        question. A media whose dimensions stay unknown (a video, an audio
-        file) is kept.
+        question. An image whose dimensions stay unknown is kept, and so is
+        every video and audio file.
 
         With --expect=N, --suppress deletes what `land preview_deletion`
         counted: nothing is analyzed again, and nothing is deleted when the
