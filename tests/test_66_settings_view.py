@@ -44,6 +44,14 @@ def test_one_json_line_with_every_name(capsys):
     assert all(isinstance(v, bool) for v in data['secrets'].values())
 
 
+def test_the_archive_org_fallback_is_told(capsys, monkeypatch):
+    """MyWebAPI asks archive.org for a lost page only if the crawl may."""
+    s = settings_view.settings
+    monkeypatch.setattr(s, 'crawl_fallback_archive_org', False, raising=False)
+
+    assert _show(capsys)[1]['values']['crawl_fallback_archive_org'] == 'false'
+
+
 def test_secret_names_are_listed_names():
     assert set(settings_view.SECRET_NAMES) <= set(settings_view.NAMES)
 

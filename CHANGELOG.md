@@ -78,6 +78,13 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   wrote a network of another kind than the one asked. It now prints the known
   profiles, writes nothing and exits `1`.
 
+### Added — `settings show` tells the archive.org fallback
+
+- **`settings show`** prints `crawl_fallback_archive_org`, under the name of
+  its attribute since no environment variable sets it. MyWebAPI reads it
+  before asking archive.org for the copy of a page that no longer answers,
+  so that one setting governs the crawl and the correction of a text.
+
 ### Added — `search delete`, a query leaves and its pages stay
 
 - `search delete --land=X --query-id=N [--by ID --by-name NAME]` deletes a

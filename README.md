@@ -2142,7 +2142,7 @@ Rates are given per stratum first, then weighted by what each stratum stands for
 
 | Command | Description |
 |---------|-------------|
-| `uv run python mywi.py settings show` | One JSON line, `{"values": {...}, "secrets": {...}, "absent": [...]}`, for a fixed list of settings named by their environment variable: the value read by `settings.py` for a non-secret (`true`/`false`, a number as text, an address without its `user:password@`), only `true`/`false` for an API key, and the names whose attribute `settings.py` does not define; the names the engine reads in the environment first (`SEARXNG_BASE_URL` and the search provider keys) are read there first here too |
+| `uv run python mywi.py settings show` | One JSON line, `{"values": {...}, "secrets": {...}, "absent": [...]}`, for a fixed list of settings named by their environment variable: the value read by `settings.py` for a non-secret (`true`/`false`, a number as text, an address without its `user:password@`), only `true`/`false` for an API key, and the names whose attribute `settings.py` does not define; the names the engine reads in the environment first (`SEARXNG_BASE_URL` and the search provider keys) are read there first here too; `crawl_fallback_archive_org`, which no environment variable sets, is listed under the name of its attribute |
 
 MyWebAPI runs it with the environment a job would receive, to tell whether a setting reaches the engine. The verb prints no key, nor any part of one; it opens no database, makes no network call and, like `search check`, skips the schema level check.
 

@@ -21,6 +21,8 @@ from . import core
 # `settings-example.py` reads them.
 NAMES: dict[str, Union[str, tuple[str, str]]] = {
     'MWI_TRASH_RETENTION_DAYS': 'trash_retention_days',
+    # Read in `settings.py` only: no environment variable sets it.
+    'crawl_fallback_archive_org': 'crawl_fallback_archive_org',
     'MWI_MERCURY_TIMEOUT': 'mercury_timeout',
     'MWI_URL_UNWRAP_LINKEDIN': ('url_normalization', 'unwrap_linkedin_redirect'),
     'MWI_URL_FORCE_HTTPS': ('url_normalization', 'force_https'),
