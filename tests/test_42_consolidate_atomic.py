@@ -328,7 +328,7 @@ class TestConsolidateMediaReconcile:
         assert _media_urls(m, a) == ["https://example.com/i.jpg?a=1&b=2"]
 
     def test_case_insensitive_reconciliation(self, fresh_db):
-        """Mercury stores urljoin (case kept), core stores resolve_url (lower)."""
+        """A row is the same whatever the case of its address."""
         m, core = fresh_db["model"], fresh_db["core"]
         land, a = _arrange_media(
             fresh_db, "md_case",

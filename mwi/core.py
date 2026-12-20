@@ -225,31 +225,27 @@ def resolve_url(base_url: str, relative_url: str) -> str:
     """Resolve a relative URL to an absolute URL using the base URL.
 
     This function converts relative URLs to absolute URLs using urllib's urljoin.
-    URLs are normalized to lowercase for consistency.
+    The case is kept: the path of a URL is case-sensitive, and many sites answer
+    404 to the address of an image put in lowercase.
 
     Args:
         base_url: The base URL (typically the page URL containing the link).
         relative_url: The relative or absolute URL to resolve.
 
     Returns:
-        str: The resolved absolute URL in lowercase.
+        str: The resolved absolute URL.
 
     Notes:
         - Already absolute URLs (starting with http:// or https://) are returned as-is.
-        - All returned URLs are converted to lowercase for consistency.
         - Errors during resolution are logged and the relative URL is returned.
     """
     try:
-        # If already absolute, return as is (but lowercase for consistency)
         if relative_url.startswith(('http://', 'https://')):
-            return relative_url.lower()
-
-        # Use urljoin to properly resolve relative URLs
-        resolved_url = urljoin(base_url, relative_url)
-        return resolved_url.lower()
+            return relative_url
+        return urljoin(base_url, relative_url)
     except Exception as e:
         print(f"Error resolving URL '{relative_url}' with base '{base_url}': {e}")
-        return relative_url.lower()
+        return relative_url
 
 
 class UsageError(ValueError):
@@ -2090,14 +2086,10 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             def write_media(soup_readable=soup_readable, content=content) -> None:
                 if soup_readable is not None:
                     extract_medias(soup_readable, expression)
-                img_md_links = list(link_context.iter_markdown_image_tokens(content))
-                for img_url in img_md_links:
-                    resolved_img_url = resolve_url(str(expression.url), img_url)
-                    if not model.Media.select().where(
-                        (model.Media.expression == expression) &
-                        (model.Media.url == resolved_img_url)
-                    ).exists():
-                        model.Media.create(expression=expression, url=resolved_img_url, type='img')
+                stored = _stored_medias(expression)
+                for img_url in link_context.iter_markdown_image_tokens(content):
+                    _store_media(expression, stored,
+                                 resolve_url(str(expression.url), img_url), 'img')
 
             if media_writes is None:
                 write_media()
@@ -3493,6 +3485,29 @@ def is_crawlable(url: str):
         return False
 
 
+def _stored_medias(expression: model.Expression) -> Dict[str, model.Media]:
+    """The media rows of a page, by address in lowercase."""
+    return {str(media.url).lower(): media for media in
+            model.Media.select().where(model.Media.expression == expression)}
+
+
+def _store_media(expression: model.Expression, stored: Dict[str, model.Media],
+                 url: str, media_type: str) -> None:
+    """Add a media to a page, once whatever the case of its address.
+
+    A row stored in lowercase, as the crawl did, takes the address the page
+    gives; it keeps its number and its measures.
+    """
+    key = url.lower()
+    media = stored.get(key)
+    if media is None:
+        stored[key] = model.Media.create(expression=expression, url=url,
+                                         type=media_type)
+    elif media.url == key != url:
+        media.url = url
+        media.save(only=[model.Media.url])
+
+
 def extract_medias(content, expression: model.Expression) -> set:
     """Extract media references from HTML or Markdown content and save to database.
 
@@ -3508,9 +3523,8 @@ def extract_medias(content, expression: model.Expression) -> set:
         lowercased -- INCLUDING the ones the extension gate refused to
         create a row for. Callers use it to reconcile: a Media row whose URL
         is absent from this set is the only one that has really vanished.
-        Lowercase on both sides because the crawl stores resolve_url output
-        (lowercased) while the Mercury path stores urljoin output (case
-        preserved), and `/wp-content/IMG.jpg` must not be recreated forever.
+        Lowercase on both sides because the crawl once stored its addresses
+        so, and `/wp-content/IMG.jpg` must not be recreated forever.
 
     Notes:
         - Supports HTML <img>, <video>, and <audio> tags.
@@ -3539,10 +3553,7 @@ def extract_medias(content, expression: model.Expression) -> set:
         content, 'find_all') else BeautifulSoup(
         raw_representation, 'html.parser')
 
-    collected_urls = {
-        str(media.url).lower() for media in
-        model.Media.select(model.Media.url).where(model.Media.expression == expression)
-    }
+    stored = _stored_medias(expression)
     seen: set = set()
 
     def register_media(raw_url: str, media_type: str):
@@ -3551,25 +3562,15 @@ def extract_medias(content, expression: model.Expression) -> set:
         clean_url = raw_url.strip()
 
         resolved_url = resolve_url(str(expression.url), clean_url)
-        key = resolved_url.lower()
         # Recorded BEFORE the extension gate: an existing row for an
         # extension-less media (…/img.php) is still referenced by the page,
         # so reconciliation must not treat it as vanished.
-        seen.add(key)
+        seen.add(resolved_url.lower())
 
         if media_type == 'img' and not has_allowed_extension(clean_url, IMAGE_EXTENSIONS):
             return
 
-        if key in collected_urls:
-            return
-
-        collected_urls.add(key)
-        if not model.Media.select().where(
-            (model.Media.expression == expression) &
-            (model.Media.url == resolved_url)
-        ).exists():
-            media = model.Media.create(expression=expression, url=resolved_url, type=media_type)
-            media.save()
+        _store_media(expression, stored, resolved_url, media_type)
 
     for tag in ['img', 'video', 'audio']:
         for element in soup.find_all(tag):

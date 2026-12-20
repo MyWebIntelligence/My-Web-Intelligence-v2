@@ -18,6 +18,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `land readable` either. Pages crawled before keep their empty date until
   they are fetched again.
 
+### Fixed — the address of a media keeps its case
+
+- **The crawl stored every media address in lowercase.** The path of an
+  address is case-sensitive: many sites answered 404 to it, so the image
+  could be neither shown nor analysed. The address is stored as the page
+  gives it. A row stored in lowercase takes its address back when its page
+  is crawled again or by `land consolidate`, from the stored text and
+  without a fetch; it keeps its number and its measures.
+
 ### Changed — the media of a page are those of its text
 
 - **The crawl no longer opens a relevant page in a headless browser to

@@ -84,3 +84,44 @@ def test_a_crawl_stores_the_media_of_the_text_alone(fresh_db, monkeypatch,
     text = m.Expression.get_by_id(page.id).readable
     assert all(url.removeprefix(HOST) in text for url in stored)
     assert pool.pages == 0
+
+
+PHOTO = "https://cdn.example/Photos/aBcD-Maire.jpg"
+
+
+def _read(env, monkeypatch, name, *stored):
+    """Crawl a page whose text quotes PHOTO, with the media rows it held."""
+    from mwi.fetcher import FetchResult
+    m, core = env["model"], env["core"]
+    monkeypatch.setattr(core.settings, "openrouter_enabled", False, raising=False)
+    page = m.Expression.create(
+        land=m.Land.create(name=name, description="t", lang="fr"), depth=0,
+        domain=m.Domain.create(name=f"{name}.example"),
+        url=f"https://{name}.example/article")
+    rows = [m.Media.create(expression=page, url=url, type='img', width=640)
+            for url in stored]
+    html = PAGE.replace("/photos/maire.jpg", PHOTO)
+
+    async def fetch(url, session=None, **kw):
+        return FetchResult(url=url, status_code='200', html=html,
+                           method_used='aiohttp')
+
+    with patch.object(core, 'fetch_html', side_effect=fetch):
+        assert asyncio.run(core.crawl_expression_with_media_analysis(
+            page, [], session=None)) == 1
+    return rows, [media for media in m.Media.select()
+                  .where(m.Media.expression == page.id)
+                  if str(media.url).lower() == PHOTO.lower()]
+
+
+def test_the_address_of_a_media_keeps_its_case(fresh_db, monkeypatch):
+    """Many sites answer 404 to the address of an image put in lowercase."""
+    _, found = _read(fresh_db, monkeypatch, "media-case")
+    assert [media.url for media in found] == [PHOTO]
+
+
+def test_a_media_stored_in_lowercase_gets_its_address_back(fresh_db, monkeypatch):
+    """The row stays, with its number and its measures: only its address changes."""
+    (row,), found = _read(fresh_db, monkeypatch, "media-lower", PHOTO.lower())
+    assert [(media.id, media.url, media.width) for media in found] == [
+        (row.id, PHOTO, 640)]
