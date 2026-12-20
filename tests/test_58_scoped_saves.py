@@ -378,10 +378,8 @@ def _fetch_after(env, monkeypatch, html, edit):
                            method_used='aiohttp')
 
     monkeypatch.setattr(core, "fetch_html", fetch)
-    # No LLM gate and no headless browser, whatever settings.py says.
+    # No LLM gate, whatever settings.py says.
     monkeypatch.setattr(core.settings, "openrouter_enabled", False,
-                        raising=False)
-    monkeypatch.setattr(core.settings, "dynamic_media_extraction", False,
                         raising=False)
 
 

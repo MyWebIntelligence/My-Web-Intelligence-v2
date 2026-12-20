@@ -497,7 +497,7 @@ def write_settings(config: dict, file_path: str = "settings.py"):
         categories = {
             'paths': ['data_location', 'archive'],
             'network': ['default_timeout', 'parallel_connections', 'user_agent'],
-            'media': [k for k in config if k.startswith('media_') or k == 'dynamic_media_extraction'],
+            'media': [k for k in config if k.startswith('media_')],
             'heuristics': ['heuristics'],
             'serpapi': [k for k in config if k.startswith('serpapi_')],
             'seorank': [k for k in config if k.startswith('seorank_')],

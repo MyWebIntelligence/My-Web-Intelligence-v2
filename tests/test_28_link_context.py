@@ -253,12 +253,9 @@ class TestCrawlPopulatesLinkContext:
             return FetchResult(url=url, status_code='200', html=CRAWL_HTML,
                                method_used='aiohttp')
 
-        # Force a positive relevance and a compatible language; disable
-        # dynamic media extraction (would spawn a browser).
+        # Force a positive relevance and a compatible language.
         monkeypatch.setattr(core, 'expression_relevance', lambda d, e: 1)
         monkeypatch.setattr(core, 'detect_content_language', lambda *a, **k: 'fr')
-        monkeypatch.setattr(core.settings, 'dynamic_media_extraction', False,
-                            raising=False)
 
         with patch.object(core, 'fetch_html', side_effect=fake_fetch):
             run(core.crawl_expression(expr, [], session=None))

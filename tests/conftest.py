@@ -181,7 +181,6 @@ def network_safe_settings(monkeypatch):
             seen[id(target)] = target
     for obj in seen.values():
         monkeypatch.setattr(obj, 'crawl_fallback_playwright', False, raising=False)
-        monkeypatch.setattr(obj, 'dynamic_media_extraction', False, raising=False)
         monkeypatch.setattr(obj, 'openrouter_enabled', False, raising=False)
 
 
@@ -224,7 +223,6 @@ def test_env(tmp_path, monkeypatch):
     for obj in seen.values():
         obj.data_location = str(data_dir)
         obj.crawl_fallback_playwright = False
-        obj.dynamic_media_extraction = False
 
     # Return modules and the data dir for convenience
     return {

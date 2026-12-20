@@ -26,12 +26,6 @@ from bs4 import BeautifulSoup
 from nltk.tokenize import word_tokenize
 from peewee import IntegrityError, JOIN, ModelSelect
 import trafilatura
-try:
-    from playwright.async_api import async_playwright  # noqa: F401  (availability probe)
-    PLAYWRIGHT_AVAILABLE = True
-except ImportError:
-    PLAYWRIGHT_AVAILABLE = False
-    print("Warning: Playwright not available. Dynamic media extraction will be skipped.")
 
 import settings
 from . import body_links, link_context
@@ -59,7 +53,7 @@ _LockSink = Optional[Callable[[BaseException], None]]
 # The sink of the crawl in progress. `crawl_land` binds its `lock_sink`
 # argument here for the length of the call, so that a helper which catches
 # every exception several frames below (the media rows of the content
-# extraction, the dynamic media) can still report a lock. A context variable
+# extraction) can still report a lock. A context variable
 # rather than one more keyword on the worker: `crawl_land` calls it with a
 # fixed set of keywords that its doubles mirror, and the tasks spawned by
 # `gather` inherit the binding. Outside a crawl the value is None.
@@ -225,138 +219,6 @@ def _simple_word_tokenize(text: str) -> List[str]:
         text = str(text)
     # Keep only letter sequences, all unicode scripts included
     return re.findall(r"[^\W\d_]+", text.lower(), re.UNICODE)
-
-
-async def extract_dynamic_medias(url: str, expression: model.Expression) -> list:
-    """Extract media URLs from a webpage using a headless browser.
-
-    This function uses Playwright to execute JavaScript on a webpage and capture
-    dynamically generated media URLs including images, videos, and audio files.
-    It also handles lazy-loaded images using common data attributes.
-
-    Args:
-        url: The URL of the webpage to extract media from.
-        expression: The Expression database object to associate extracted media with.
-
-    Returns:
-        list: A list of media URLs (strings) found after JavaScript execution.
-
-    Notes:
-        - Requires Playwright to be installed and available.
-        - Returns empty list if Playwright is not available.
-        - Waits for network idle and additional 3 seconds for dynamic content.
-        - Detects lazy-loaded images via data-src, data-lazy-src, etc.
-        - Automatically saves new media to the database.
-        - Resolves relative URLs to absolute URLs.
-    """
-    if not PLAYWRIGHT_AVAILABLE:
-        print(f"Playwright not available, skipping dynamic media extraction for {url}")
-        return []
-
-    dynamic_medias = []
-
-    try:
-        # Borrow a page from the shared BrowserPool (sprint-403 Sprint 3b).
-        # The pool launches Chromium once per process and lends fresh
-        # contexts; user-agent is injected at context creation.
-        from mwi.browser_pool import BrowserPool
-        async with BrowserPool.get().page() as page:
-            # Navigate to the page. ``domcontentloaded`` returns as soon
-            # as the DOM is parsed (typically 1-2s) — much more reliable
-            # than ``networkidle`` on sites with persistent trackers /
-            # ads / polling JS, which would otherwise time out after 30s.
-            await page.goto(url, wait_until='domcontentloaded', timeout=30000)
-
-            # Best-effort wait for the network to settle so lazy-loaded
-            # media has a chance to appear. Bounded to 5s; a timeout here
-            # is non-fatal — we still extract whatever rendered.
-            try:
-                await page.wait_for_load_state('networkidle', timeout=5000)
-            except Exception:
-                pass
-
-            # Small extra delay for late JS rendering.
-            await page.wait_for_timeout(2000)
-
-            # Extract media elements after JavaScript execution
-            media_selectors = {
-                'img': 'img[src]',
-                'video': 'video[src], video source[src]',
-                'audio': 'audio[src], audio source[src]'
-            }
-
-            for media_type, selector in media_selectors.items():
-                elements = await page.query_selector_all(selector)
-
-                for element in elements:
-                    src = await element.get_attribute('src')
-                    if src:
-                        # Resolve relative URLs to absolute
-                        resolved_url = resolve_url(url, src)
-
-                        # Check if this is a valid media type
-                        if media_type == 'img':
-                            IMAGE_EXTENSIONS = (
-                                ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg")
-                            if resolved_url.lower().endswith(IMAGE_EXTENSIONS):
-                                dynamic_medias.append({
-                                    'url': resolved_url,
-                                    'type': media_type
-                                })
-                        elif media_type in ['video', 'audio']:
-                            dynamic_medias.append({
-                                'url': resolved_url,
-                                'type': media_type
-                            })
-
-            # Look for lazy-loaded images and other dynamic content
-            # Check for data-src, data-lazy-src, and other common lazy loading attributes
-            lazy_img_selectors = [
-                'img[data-src]',
-                'img[data-lazy-src]',
-                'img[data-original]',
-                'img[data-url]'
-            ]
-
-            for selector in lazy_img_selectors:
-                elements = await page.query_selector_all(selector)
-                for element in elements:
-                    for attr in ['data-src', 'data-lazy-src', 'data-original', 'data-url']:
-                        src = await element.get_attribute(attr)
-                        if src:
-                            resolved_url = resolve_url(url, src)
-                            IMAGE_EXTENSIONS = (
-                                ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg")
-                            if resolved_url.lower().endswith(IMAGE_EXTENSIONS):
-                                dynamic_medias.append({
-                                    'url': resolved_url,
-                                    'type': 'img'
-                                })
-                            break  # Stop at first found attribute
-
-        print(f"Dynamic media extraction found {len(dynamic_medias)} media items for {url}")
-
-        # Save found media to database
-        for media_info in dynamic_medias:
-            # Check if media doesn't already exist in database
-            if not model.Media.select().where(
-                (model.Media.expression == expression) &
-                (model.Media.url == media_info['url'])
-            ).exists():
-                media = model.Media.create(
-                    expression=expression,
-                    url=media_info['url'],
-                    type=media_info['type']
-                )
-                media.save()
-
-        return [media['url'] for media in dynamic_medias]
-
-    except Exception as e:
-        # A lock on the media rows above is reported before it is swallowed.
-        _note_lock_error(e, _CRAWL_LOCK_SINK.get())
-        print(f"Error during dynamic media extraction for {url}: {e}")
-        return []
 
 
 def resolve_url(base_url: str, relative_url: str) -> str:
@@ -2477,28 +2339,6 @@ async def crawl_expression_with_media_analysis(
         if expression.relevance is not None and expression.relevance > 0:
             expression.approved_at = model.datetime.datetime.now()
 
-        # Extract dynamic media using headless browser (only for approved expressions)
-        if (expression.relevance is not None and expression.relevance > 0 and
-                settings.dynamic_media_extraction and PLAYWRIGHT_AVAILABLE):
-            try:
-                print(f"Attempting dynamic media extraction for #{expression.id}")
-                dynamic_media_urls = await extract_dynamic_medias(str(expression.url), expression)
-                if dynamic_media_urls:
-                    print(
-                        f"Dynamic extraction found {len(dynamic_media_urls)} additional media "
-                        f"items for #{expression.id}")
-                else:
-                    print(f"No dynamic media found for #{expression.id}")
-            except Exception as e:
-                print(f"Dynamic media extraction failed for #{expression.id}: {e}")
-        elif (expression.relevance is not None
-              and expression.relevance > 0
-              and settings.dynamic_media_extraction
-              and not PLAYWRIGHT_AVAILABLE):
-            print(
-                f"Dynamic media extraction requested but Playwright not available for "
-                f"#{expression.id}")
-
         # A query crawl at its last level (follow_links False) keeps the
         # outgoing links a former read stored: the closures of the other
         # queries pass through them. The corpus crawl replaces them.
@@ -2946,27 +2786,6 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
         if expression.relevance is not None and expression.relevance > 0:
             expression.approved_at = model.datetime.datetime.now()
         model.ExpressionLink.delete().where(model.ExpressionLink.source == expression.id).execute()
-
-        if (expression.relevance is not None and expression.relevance > 0 and
-                settings.dynamic_media_extraction and PLAYWRIGHT_AVAILABLE):
-            try:
-                print(f"Attempting dynamic media extraction for #{expression.id}")
-                dynamic_media_urls = await extract_dynamic_medias(str(expression.url), expression)
-                if dynamic_media_urls:
-                    print(
-                        f"Dynamic extraction found {len(dynamic_media_urls)} additional media "
-                        f"items for #{expression.id}")
-                else:
-                    print(f"No dynamic media found for #{expression.id}")
-            except Exception as e:
-                print(f"Dynamic media extraction failed for #{expression.id}: {e}")
-        elif (expression.relevance is not None
-              and expression.relevance > 0
-              and settings.dynamic_media_extraction
-              and not PLAYWRIGHT_AVAILABLE):
-            print(
-                f"Dynamic media extraction requested but Playwright not available for "
-                f"#{expression.id}")
 
         if (
                 expression.relevance is not None and expression.relevance > 0

@@ -122,38 +122,6 @@ def _saving_worker():
     return worker
 
 
-class _Element:
-    async def get_attribute(self, name):
-        return "https://cdn.example/dynamic.jpg" if name == 'src' else None
-
-
-class _OneImagePage:
-    """Playwright page stub: one <img> once the scripts have run."""
-
-    async def goto(self, url, **kwargs):
-        return None
-
-    async def wait_for_load_state(self, *args, **kwargs):
-        return None
-
-    async def wait_for_timeout(self, *args):
-        return None
-
-    async def query_selector_all(self, selector):
-        return [_Element()] if selector == 'img[src]' else []
-
-
-class _Pool:
-    """Stand-in for the shared BrowserPool."""
-
-    @contextlib.asynccontextmanager
-    async def page(self):
-        yield _OneImagePage()
-
-    async def shutdown(self):
-        return None
-
-
 class TestBusyTimeout:
 
     def test_timeout_is_declared_and_effective(self, fresh_db):
@@ -625,36 +593,6 @@ class TestSwallowedLockErrors:
         assert [str(media.url) for media in m.Media.select().where(
             m.Media.expression == expr.id)] == [
             "https://lock-media-text.example/img/photo.jpg"]
-
-    def test_a_lock_swallowed_by_dynamic_media_is_reported(
-            self, short_timeout_db, monkeypatch, capsys):
-        from mwi.browser_pool import BrowserPool
-        m, core = short_timeout_db["model"], short_timeout_db["core"]
-        _page(m, "lock_dynamic")
-        _serve(core, monkeypatch, PAGE_HTML)
-        monkeypatch.setattr(core.settings, "dynamic_media_extraction", True,
-                            raising=False)
-        monkeypatch.setattr(core, "PLAYWRIGHT_AVAILABLE", True)
-        monkeypatch.setattr("mwi.browser_pool.PLAYWRIGHT_AVAILABLE", True)
-        monkeypatch.setattr(BrowserPool, "_instance", _Pool())
-        monkeypatch.setattr(core, "expression_relevance",
-                            lambda dictionary, expression: 1)
-        real_extract = core.extract_dynamic_medias
-
-        async def extract_under_lock(url, expression):
-            with _write_lock(m.DB.database):
-                return await real_extract(url, expression)
-
-        monkeypatch.setattr(core, "extract_dynamic_medias", extract_under_lock)
-
-        ret = _crawl(short_timeout_db, "lock_dynamic")
-
-        out = capsys.readouterr().out
-        assert ("Error during dynamic media extraction for "
-                "https://lock-dynamic.example/page: database is locked") in out
-        assert "1 expressions processed (0 errors)" in out
-        assert "Lock errors (database is locked): 1" in out
-        assert ret == 0
 
     @pytest.mark.parametrize('direction', ['incoming', 'outgoing'])
     def test_a_lock_swallowed_by_link_absorption_is_reported(

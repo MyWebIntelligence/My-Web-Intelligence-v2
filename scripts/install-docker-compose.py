@@ -199,7 +199,7 @@ def configure_basic_docker(config: dict):
 
     # Playwright browsers
     print()
-    print_help("Dynamic media extraction uses Playwright headless browsers.")
+    print_help("The last-resort fetch of a page uses a Playwright headless browser.")
     print_help("Chromium and its system libraries are installed by the image build.")
     install_playwright = ask_bool(
         "Pre-install Playwright browsers in Docker image?",

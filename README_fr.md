@@ -86,7 +86,7 @@ Version anglaise : [README.md](README.md)
 *   **Embeddings & pseudolinks** : embeddings au niveau du paragraphe, similarité sémantique et export CSV de « pseudolinks » entre paragraphes sémantiquement proches d'une page à l'autre.
 *   **Analyse et filtrage des médias** : extraction et analyse automatiques des images, des vidéos et de l'audio. Extrait les métadonnées (dimensions, taille, format, couleurs dominantes, EXIF), permet un filtrage et une suppression intelligents, la détection des doublons et un traitement asynchrone par lots.
 *   **Détection améliorée des médias** : détecte les fichiers médias dont l'extension est en majuscules comme en minuscules (.JPG, .jpg, .PNG, .png, etc.).
-*   **Extraction dynamique des médias** : extraction optionnelle par navigateur headless pour les médias générés en JavaScript ou chargés en différé (lazy loading).
+*   **Médias du texte seulement** : un média est enregistré quand le texte extrait de la page le cite, images à chargement différé comprises ; les menus, logos, publicités et vignettes d'autres articles ne le sont pas.
 *   **Analyse des domaines** : recueillez des informations sur les domaines rencontrés pendant le crawl.
 *   **Export des données** : exportez les données collectées dans divers formats (CSV, GEXF, corpus brut) pour une analyse ultérieure.
 *   **Analyse par tags** : exportez des matrices de tags et leur contenu pour approfondir l'analyse.
@@ -249,15 +249,13 @@ python mywi.py db setup
 
 - **Configuration des API :** `uv run python scripts/install-api.py`
 - **LLM/embeddings (extras ML) :** `uv sync --extra ml && uv run python scripts/install-llm.py`
-- **Médias dynamiques (Playwright) :**
+- **Navigateur headless (Playwright), dernier recours de la récupération :**
   - Navigateurs : `uv run python install_playwright.py`
   - Bibliothèques Debian/Ubuntu : `sudo apt-get install libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2`
   - Docker : posez `MYWI_WITH_PLAYWRIGHT_BROWSERS=1` dans `.env` et reconstruisez (`docker compose up -d --build`) : Chromium et ses bibliothèques système viennent avec le build, et rien ne s'installe dans le conteneur
-  - **Note (sprint-403)** : Playwright est désormais aussi mis à profit par la
-    cascade de fetch (`crawl_fallback_playwright=True` dans `settings.py`) et par
-    `extract_dynamic_medias`. Les deux partagent le même singleton `BrowserPool`,
-    si bien qu'une seule instance Chromium est lancée par crawl, quel que soit le
-    nombre de pages qui l'utilisent.
+  - Sert à la seule cascade de fetch (`crawl_fallback_playwright=True` dans
+    `settings.py`) : une seule instance Chromium est lancée par crawl, quel que
+    soit le nombre de pages qui en ont besoin.
 
 **Dépendance de la cascade de fetch (sprint-403) :** `requirements.txt` inclut
 désormais `curl_cffi>=0.7.0`. Elle permet l'imitation TLS (Chrome 120), afin que
@@ -281,7 +279,7 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 **Assistants de configuration interactifs**
 - `scripts/install-docker-compose.py` — écrit `.env` pour Compose (fuseau horaire, chemin des données sur l'hôte ↔ `/app/data`, options de build Playwright/ML, clés SerpAPI/SEO Rank/OpenRouter, valeurs par défaut des embeddings/NLI). Lancez `python scripts/install-docker-compose.py [--level basic|api|llm] [--output .env]`.
-- `scripts/install-basic.py` — génère un `settings.py` minimal (chemin de stockage, timeouts réseau, concurrence, user agent, médias dynamiques, analyse des médias, heuristiques par défaut). Lancez `uv run python scripts/install-basic.py [--output settings.py]`.
+- `scripts/install-basic.py` — génère un `settings.py` minimal (chemin de stockage, timeouts réseau, concurrence, user agent, analyse des médias, heuristiques par défaut). Lancez `uv run python scripts/install-basic.py [--output settings.py]`.
 - `scripts/install-api.py` — enregistre les identifiants SerpAPI, SEO Rank et OpenRouter dans `settings.py` (avec repli sur les variables d'environnement). Lancez `uv run python scripts/install-api.py [--output settings.py]`.
 - `scripts/install-llm.py` — configure le fournisseur d'embeddings, les modèles/backends NLI et les paramètres de relance et de traitement par lots, après avoir vérifié les dépendances ML. Lancez `uv run python scripts/install-llm.py [--output settings.py]`.
 
@@ -1710,7 +1708,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 |-------|------|
 | `test_01` – `test_08` | Socle : installation et migrations, gestion des lands, crawl et extraction, exports, analyse des médias, embeddings, workflows de bout en bout, stockage du HTML brut (`--fullhtml`) |
 | `test_09` | Normalisation des URLs |
-| `test_10` – `test_15` | Cascade de récupération (aiohttp → curl_cffi → Playwright → archive.org), `fetch_method`, `--retry-status`, pool de navigateurs partagé |
+| `test_10` – `test_14` | Cascade de récupération (aiohttp → curl_cffi → Playwright → archive.org), `fetch_method`, `--retry-status`, pool de navigateurs partagé |
 | `test_16` | Routeur SerpAPI (`land urlist`) |
 | `test_17` – `test_25` | Routeur de recherche multi-API : modèles, les cinq fournisseurs, routeur, contrôleur, intégration |
 | `test_26` | Lands multilingues |
@@ -1892,7 +1890,7 @@ Flux type
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
 - Trop de paires : relever `threshold`, augmenter `lshbits`, réduire `topk`, ou utiliser `--minrel`.
-- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Le rafraîchissement des statistiques qui clôt chaque commande n'attend pas le verrou : il imprime aussitôt `PRAGMA optimize skipped (database is locked)`, et la commande suivante les rafraîchit. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, sauf sur les pages protégées (codées, corrigées, à revoir ou attribuées), qu'elle saute depuis la migration 018. Sauvegarder la base avant. Un verrou rencontré pendant l'extraction des médias dynamiques d'une page est le même cas, sans ce remède : la page garde son texte, sans ces médias.
+- « database is locked » → un autre processus écrit dans le même fichier SQLite. Une écriture l'attend jusqu'à 5 secondes (`busy_timeout`, réglé dans `mwi/model.py`), puis échoue. `land crawl`, `land readable`, `land consolidate` et `land normalize` poursuivent avec le reste du land, affichent `Lock errors (database is locked): N` après leur résumé et sortent en code `1`. Tant que l'autre processus tient le verrou, chaque écriture de la commande attend le délai entier et la commande continue : une commande qui finit sur des erreurs de verrou dure d'autant plus que le land est grand. Le rafraîchissement des statistiques qui clôt chaque commande n'attend pas le verrou : il imprime aussitôt `PRAGMA optimize skipped (database is locked)`, et la commande suivante les rafraîchit. Attendre la fin de l'autre écriture, puis relancer la commande. Un cas n'est pas réparé par une relance de `land crawl` : quand le verrou a été rencontré pendant l'écriture des lignes média d'une page, cette page est comptée traitée, et non en erreur ; elle garde son texte lisible, sa pertinence et ses liens, il lui manque ces lignes média, et le `land crawl` suivant la saute comme déjà récupérée. `land consolidate --name=LAND` réécrit les lignes média que son texte lisible référence. Une page qu'une version antérieure a enregistrée sans son texte dans ce cas reste sautée : `land crawl --name=LAND --http=200` lui rend son texte, à un prix : la commande récupère à nouveau toutes les pages du land enregistrées avec le statut 200 et remplace leur texte lisible, sauf sur les pages protégées (codées, corrigées, à revoir ou attribuées), qu'elle saute depuis la migration 018. Sauvegarder la base avant.
 
 ## Bonnes pratiques — performance
 

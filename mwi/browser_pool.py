@@ -1,12 +1,9 @@
 """Shared headless-browser pool for MyWebIntelligence.
 
 Runs **one** Chromium instance per process and lends pages on demand,
-bounded by a semaphore. Used by:
-
-  * ``mwi.fetcher.PlaywrightStrategy`` — last-resort HTML fetch when
-    aiohttp and curl_cffi both lose to a JavaScript challenge.
-  * Optionally by ``mwi.core.extract_dynamic_medias`` (Sprint 3 phase
-    3b) to stop spinning up a new browser per expression.
+bounded by a semaphore. Used by ``mwi.fetcher.PlaywrightStrategy``, the
+last-resort HTML fetch when aiohttp and curl_cffi both lose to a JavaScript
+challenge.
 
 Design notes:
 

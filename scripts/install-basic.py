@@ -101,7 +101,7 @@ def configure_basic() -> dict:
     # ========================================================================
     # Step 1: Data Storage
     # ========================================================================
-    print_section("Data Storage", step=(1, 6))
+    print_section("Data Storage", step=(1, 5))
     print_help("Where should MyWI store the database and exports?")
     print()
 
@@ -125,7 +125,7 @@ def configure_basic() -> dict:
     # ========================================================================
     # Step 2: Network Configuration
     # ========================================================================
-    print_section("Network Configuration", step=(2, 6))
+    print_section("Network Configuration", step=(2, 5))
     print_help("HTTP timeout for web requests (seconds)")
     print()
 
@@ -171,37 +171,9 @@ def configure_basic() -> dict:
         print(info("Using default user agent"))
 
     # ========================================================================
-    # Step 3: Dynamic Media Extraction
+    # Step 3: Media Analysis Settings
     # ========================================================================
-    print_section("Dynamic Media Extraction", step=(3, 6))
-    print_help("Use headless browser to extract media from JavaScript-heavy sites")
-    print_help("Requires Playwright (run: python install_playwright.py)")
-    print()
-
-    config['dynamic_media_extraction'] = ask_bool(
-        "Enable dynamic media extraction?",
-        default=True
-    )
-
-    if config['dynamic_media_extraction']:
-        print(success("Dynamic media extraction enabled"))
-        print(info("Requires Playwright browsers and system libraries."))
-        print(info("Install steps (host):"))
-        print(info("  uv sync            (or pip: pip install -r requirements.txt)"))
-        print(info("  uv run python install_playwright.py"))
-        print(info("  sudo apt-get install libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0"))
-        print(info("                       libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3"))
-        print(info("                       libxrandr2 libgbm1 libxkbcommon0 libasound2"))
-        print(info("Docker container:"))
-        print(info("  docker compose exec mwi bash -lc \"apt-get update && apt-get install -y <libs>\""))
-        print(info("  docker compose exec mwi python install_playwright.py"))
-    else:
-        print(info("Dynamic media extraction disabled"))
-
-    # ========================================================================
-    # Step 4: Media Analysis Settings
-    # ========================================================================
-    print_section("Media Analysis Settings", step=(4, 6))
+    print_section("Media Analysis Settings", step=(3, 5))
     print_help("Configure media file analysis and filtering")
     print()
 
@@ -280,9 +252,9 @@ def configure_basic() -> dict:
         print(info("Media analysis disabled"))
 
     # ========================================================================
-    # Step 5: Domain Heuristics
+    # Step 4: Domain Heuristics
     # ========================================================================
-    print_section("Domain Heuristics", step=(5, 6))
+    print_section("Domain Heuristics", step=(4, 5))
     print_help("URL patterns for social media and common platforms")
     print_help("These help extract clean profile/page URLs")
     print()
@@ -311,9 +283,9 @@ def configure_basic() -> dict:
         print(info("No heuristics configured (can be added manually later)"))
 
     # ========================================================================
-    # Step 6: Language Configuration
+    # Step 5: Language Configuration
     # ========================================================================
-    print_section("Language Configuration", step=(6, 6))
+    print_section("Language Configuration", step=(5, 5))
     print_help("Default language for text processing and stemming")
     print()
 

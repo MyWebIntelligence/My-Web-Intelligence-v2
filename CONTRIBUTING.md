@@ -126,7 +126,7 @@ Commit `uv.lock`.
 # For Mercury Parser (content extraction)
 npm install -g @postlight/mercury-parser
 
-# For Playwright (dynamic media extraction)
+# For Playwright (last-resort fetch of a page)
 uv run python install_playwright.py
 
 # For ML features (embeddings, NLI)
@@ -172,7 +172,6 @@ tests/
 ├── test_12_playwright_*.py   # sprint-403 Playwright
 ├── test_13_fetch_method.py   # sprint-403 audit column
 ├── test_14_retry_status.py   # sprint-403 backfill CLI
-├── test_15_dynamic_media_pool.py  # sprint-403 BrowserPool sharing
 ├── test_16_serpapi_router.py # legacy SerpAPI single-engine router (`land urlist`)
 ├── test_17_search_models.py  # sprint-searchrouter — Peewee + dataclasses
 ├── test_18_search_provider_searxng.py  # sprint-searchrouter — SearXNG adapter

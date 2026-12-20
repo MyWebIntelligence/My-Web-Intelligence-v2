@@ -86,7 +86,7 @@ This README is also available in French: [README_fr.md](README_fr.md)
 *   **Embeddings & Pseudolinks**: Paragraph-level embeddings, semantic similarity, and CSV export of "pseudolinks" between semantically close paragraphs across pages.
 *   **Media Analysis & Filtering**: Automatic extraction and analysis of images, videos, and audio. Extracts metadata (dimensions, size, format, dominant colors, EXIF), supports intelligent filtering and deletion, duplicate detection, and batch asynchronous processing.
 *   **Enhanced Media Detection**: Detects media files with both uppercase and lowercase extensions (.JPG, .jpg, .PNG, .png, etc.).
-*   **Dynamic Media Extraction**: Optional headless browser-based extraction for JavaScript-generated and lazy-loaded media content.
+*   **Media of the Text Only**: A media is recorded when the extracted text of the page quotes it, lazy-loaded images included; menus, logos, advertisements and thumbnails of other articles are not.
 *   **Domain Analysis**: Gather information about domains encountered during crawling.
 *   **Data Export**: Export collected data in various formats (CSV, GEXF, raw corpus) for further analysis.
 *   **Tag-based Analysis**: Export tag matrices and content for deeper insights.
@@ -248,15 +248,13 @@ python mywi.py db setup
 
 - **API configuration:** `uv run python scripts/install-api.py`
 - **LLM/embeddings (ML extras):** `uv sync --extra ml && uv run python scripts/install-llm.py`
-- **Dynamic media (Playwright):**
+- **Headless browser (Playwright), last resort of the fetch:**
   - Browsers: `uv run python install_playwright.py`
   - Debian/Ubuntu libs: `sudo apt-get install libnspr4 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2`
   - Docker: set `MYWI_WITH_PLAYWRIGHT_BROWSERS=1` in `.env` and rebuild (`docker compose up -d --build`): Chromium and its system libraries come with the build, and nothing is installed inside the container
-  - **Note (sprint-403)**: Playwright is now also leveraged by the cascade fetch
-    (`crawl_fallback_playwright=True` in `settings.py`) and by
-    `extract_dynamic_medias`. Both share the same `BrowserPool` singleton, so a
-    single Chromium instance is launched per crawl regardless of how many pages
-    use it.
+  - Used by the cascade fetch alone (`crawl_fallback_playwright=True` in
+    `settings.py`): a single Chromium instance is launched per crawl regardless
+    of how many pages need it.
 
 **Cascade fetch dependency (sprint-403):** `requirements.txt` now includes
 `curl_cffi>=0.7.0`. It enables TLS impersonation (Chrome 120) so that pages
@@ -279,7 +277,7 @@ uv run python -m nltk.downloader punkt punkt_tab
 
 **Interactive configuration wizards**
 - `scripts/install-docker-compose.py` — writes `.env` for Compose (timezone, host data path ↔ `/app/data`, Playwright/ML build flags, SerpAPI/SEO Rank/OpenRouter keys, embeddings/NLI defaults). Run `python scripts/install-docker-compose.py [--level basic|api|llm] [--output .env]`.
-- `scripts/install-basic.py` — generates a minimal `settings.py` (storage path, network timeouts, concurrency, user agent, dynamic media, media analysis, default heuristics). Run `uv run python scripts/install-basic.py [--output settings.py]`.
+- `scripts/install-basic.py` — generates a minimal `settings.py` (storage path, network timeouts, concurrency, user agent, media analysis, default heuristics). Run `uv run python scripts/install-basic.py [--output settings.py]`.
 - `scripts/install-api.py` — records SerpAPI, SEO Rank, and OpenRouter credentials into `settings.py` (with env-var fallbacks). Run `uv run python scripts/install-api.py [--output settings.py]`.
 - `scripts/install-llm.py` — configures embeddings provider, NLI models/backends, retry and batching parameters after checking ML dependencies. Run `uv run python scripts/install-llm.py [--output settings.py]`.
 
@@ -1691,7 +1689,7 @@ worth copying here.
 |-------|------|
 | `test_01` – `test_08` | Core: installation and migrations, land management, crawl and extraction, exports, media analysis, embeddings, end-to-end workflows, raw HTML storage (`--fullhtml`) |
 | `test_09` | URL normalization |
-| `test_10` – `test_15` | Fetch cascade (aiohttp → curl_cffi → Playwright → archive.org), `fetch_method`, `--retry-status`, shared browser pool |
+| `test_10` – `test_14` | Fetch cascade (aiohttp → curl_cffi → Playwright → archive.org), `fetch_method`, `--retry-status`, shared browser pool |
 | `test_16` | SerpAPI router (`land urlist`) |
 | `test_17` – `test_25` | Multi-API search router: models, the five providers, router, controller, integration |
 | `test_26` | Multilingual lands |
@@ -1873,7 +1871,7 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, except on protected pages (coded, corrected, to review or assigned), which it skips since migration 018. Back up the database first. A lock met while the dynamic media of a page are extracted is the same case, without that remedy: the page keeps its text and misses those media.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, except on protected pages (coded, corrected, to review or assigned), which it skips since migration 018. Back up the database first.
 
 ## Best Practices — Performance
 

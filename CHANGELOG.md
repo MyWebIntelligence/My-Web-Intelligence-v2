@@ -18,6 +18,17 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `land readable` either. Pages crawled before keep their empty date until
   they are fetched again.
 
+### Changed — the media of a page are those of its text
+
+- **The crawl no longer opens a relevant page in a headless browser to
+  collect its images.** That second harvest stored everything the page
+  showed: menus, logos, advertisements, thumbnails of other articles. A
+  media is now recorded only when the extracted text quotes it, as
+  `land readable` and `land consolidate` already did. `extract_dynamic_medias`
+  and the setting `dynamic_media_extraction` are gone; a `settings.py` that
+  still carries it is read without effect. Chromium stays the last resort of
+  the fetch. The media stored before are left in the base.
+
 ### Migration 018 — phase C schema (action required)
 
 - **Run `db migrate` once, after a backup.** Migration 018 is additive: no

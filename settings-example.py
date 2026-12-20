@@ -28,9 +28,6 @@ data_location = _env("MYWI_DATA_DIR", "data")
 
 archive = False
 
-# Enable dynamic media extraction using headless browser (requires Playwright)
-dynamic_media_extraction = True
-
 default_timeout = 10  # Network HTTP timeout (crawl/fetch)
 
 parallel_connections = 10  # Async HTTP concurrency for crawling

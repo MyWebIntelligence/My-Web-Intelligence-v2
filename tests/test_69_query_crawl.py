@@ -108,8 +108,6 @@ def qland(fresh_db, monkeypatch):
                                    sys.modules.get("settings"))
                 if o is not None}.values():
         monkeypatch.setattr(obj, 'openrouter_enabled', False, raising=False)
-        monkeypatch.setattr(obj, 'dynamic_media_extraction', False,
-                            raising=False)
         monkeypatch.setattr(obj, 'crawl_fallback_playwright', False,
                             raising=False)
     land = m.Land.create(name="qc", description="d", lang="fr")
