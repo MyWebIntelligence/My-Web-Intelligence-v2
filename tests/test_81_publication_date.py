@@ -68,6 +68,15 @@ def test_a_year_met_in_the_page_is_no_date(fresh_db):
     assert page.published_at is None
 
 
+def test_the_version_of_the_site_is_no_date(fresh_db):
+    """A time met in the code of a page is the one of its build: a video site
+    gave the same day to every video."""
+    code = "<script>window.__BUILD_VERSION__='v2024-03-05T14:28:41.546Z'</script>"
+    read = fresh_db["core"].publication_date
+    assert read(_html(code), "https://video.example/1") is None
+    assert read(_html(code + DECLARED), "https://video.example/1") == DAY
+
+
 def test_the_date_is_kept_when_the_text_is_not_readable(fresh_db):
     page = _crawl(fresh_db, "notext", _html(DECLARED, "<p>Abonnés</p>"))
     assert not page.readable
@@ -88,9 +97,10 @@ def test_a_page_without_a_date_keeps_the_one_of_the_search(fresh_db):
 
 
 def test_readable_reads_the_stored_page_the_same_way(fresh_db):
+    code = "<script>var built = '2024-03-05T14:28:41Z'</script>"
     from mwi.readable_pipeline import MercuryReadablePipeline
     pipeline = MercuryReadablePipeline()
-    for head, date in ((DECLARED, "2024-03-05"), ("", None)):
+    for head, date in ((DECLARED, "2024-03-05"), ("", None), (code, None)):
         result = asyncio.run(pipeline._extract_from_stored_html(
             "https://stored.example/article", _html(head)))
         assert result.date_published == date

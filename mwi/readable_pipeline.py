@@ -22,7 +22,7 @@ from peewee import IntegrityError
 
 from . import model
 from .core import (_keeps_its_text, _protected_text, get_land_dictionary,
-                   prefer_earlier_datetime)
+                   prefer_earlier_datetime, publication_date)
 
 # Wall-clock bound for a single Mercury Parser call, in seconds. Mercury 2.2.1
 # already bounds header fetching (10 s per page, 26 pages max); what is left
@@ -528,13 +528,14 @@ class MercuryReadablePipeline:
             )
             if extracted and len(extracted.strip()) > 100:
                 meta = await asyncio.get_event_loop().run_in_executor(
-                    None, lambda: trafilatura.extract_metadata(
-                        html, default_url=url, extensive=False)
+                    None, lambda: trafilatura.extract_metadata(html)
                 )
+                published = await asyncio.get_event_loop().run_in_executor(
+                    None, publication_date, html, url)
                 return MercuryResult(
                     title=meta.title if meta else None,
                     author=meta.author if meta else None,
-                    date_published=str(meta.date) if meta and meta.date else None,
+                    date_published=published.strftime('%Y-%m-%d') if published else None,
                     content=extracted,
                     markdown=extracted,
                     word_count=len(extracted.split()),

@@ -13,7 +13,8 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   is the one the page declares (metadata, structured data, address, dated
   markup); the earlier of it and the date already stored is kept. A page
   that declares none stays empty: the extensive search of Trafilatura,
-  which takes a year met in the page for a date, is not used, in
+  which takes a year met in the page for a date, and the times met in its
+  scripts, such as the version of the site, are not used, in
   `land readable` either. Pages crawled before keep their empty date until
   they are fetched again.
 

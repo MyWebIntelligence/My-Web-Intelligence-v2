@@ -698,14 +698,21 @@ def publication_date(html: Optional[str], url: str) -> Optional[datetime]:
     """The day a page says it was published, or None.
 
     Trafilatura reads the metadata, the structured data, the address and the
-    dated markup of the page. Its extensive search is off: it takes a year
-    met anywhere for a date, and dated every video page of a network 1
-    January 2000. A date that is unknown stays empty.
+    dated markup of the page. Its two guesses are off. The extensive search
+    takes a year met anywhere for a date, and dated every video page of a
+    network 1 January 2000. The search of a time in the code of the page
+    finds the version of the site, the same day for all its pages: the
+    scripts are dropped, but the structured data. An unknown date stays empty.
     """
     if not html:
         return None
     try:
-        meta = trafilatura.extract_metadata(html, default_url=url, extensive=False)
+        tree = trafilatura.load_html(html)
+        if tree is None:
+            return None
+        for script in tree.xpath('//script[not(contains(@type, "+json"))]'):
+            script.drop_tree()
+        meta = trafilatura.extract_metadata(tree, default_url=url, extensive=False)
         return datetime.strptime(meta.date, '%Y-%m-%d') if meta and meta.date else None
     except Exception as e:
         print(f"Publication date not read for {url}: {e}")
