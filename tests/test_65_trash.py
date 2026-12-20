@@ -648,6 +648,32 @@ class TestEmptyTheTrash:
         assert all(e.payload for e in entries(m))
 
 
+class TestWaitingLinksAreFoundByAddress:
+    """A land had 1.2 million waiting links, read whole for each archive: the
+    planner, without statistics on a young table, kept the index of the land."""
+
+    @pytest.mark.parametrize('act', ['purge', 'restore'])
+    def test_no_statement_reads_every_link_of_the_land(self, corpus, act):
+        m, land, p = corpus
+        remove(m, land, p['A'])
+        con = m.DB.connection()
+        seen: list = []
+        con.set_trace_callback(seen.append)
+        try:
+            wanted = args(ids=str(entries(m)[0].id))
+            assert getattr(trash, act)(wanted, now=NOW) == 1
+        finally:
+            con.set_trace_callback(None)
+        steps = [row[3] for sql in seen
+                 if 'removedlink' in sql and re.match('SELECT|DELETE', sql)
+                 for row in con.execute('EXPLAIN QUERY PLAN ' + sql)]
+        assert any('removedlink_source' in step for step in steps), steps
+        assert any('removedlink_target' in step for step in steps), steps
+        assert not [step for step in steps
+                    if 'SCAN removedlink' in step
+                    or 'removedlink_land_id' in step], steps
+
+
 class TestCommandLine:
 
     def test_the_three_verbs_are_dispatched(self, corpus):

@@ -116,7 +116,10 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   or nothing rule.
 - **`land purge --all --expect N`** purges every archive of the land, expired
   or not; the addresses stay excluded. `--vacuum` then compacts the file, once
-  the free space was checked, and prints its size before and after.
+  the free space was checked, and prints its size before and after. The links
+  that wait for an address are searched by each of their ends: with one
+  condition for both, SQLite read every waiting link of the land for each
+  archive, and 65 000 archives took hours instead of two minutes.
 
 ### Added — `settings show` tells the archive.org fallback
 

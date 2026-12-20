@@ -111,6 +111,17 @@ def slot(value: Any) -> str:
     return 'CAST(? AS TEXT)' if isinstance(value, RawText) else '?'
 
 
+def _waiting(url: Any) -> str:
+    """Filter of the links that wait for an address, bound to (land, url) twice.
+
+    One search per end: with an OR, SQLite reads every waiting link of the land
+    while the table has no statistics.
+    """
+    return (' WHERE id IN (SELECT id FROM removedlink WHERE land_id = ? AND source_url = {0}'
+            ' UNION ALL SELECT id FROM removedlink WHERE land_id = ? AND target_url = {0})'
+            ).format(slot(url))
+
+
 def stamp(moment: datetime.datetime) -> str:
     """A naive UTC datetime in the engine's text format (decision O2)."""
     return moment.strftime(STAMP)
@@ -565,8 +576,7 @@ def _put_back(con: sqlite3.Connection, args: core.Namespace, land_id: int,
     links = waiting = 0
     for number, kind, source, target, data in con.execute(
             'SELECT id, kind, source_url, target_url, payload FROM removedlink'
-            ' WHERE land_id = ? AND (source_url = %s OR target_url = %s)'
-            % (slot(url), slot(url)), (land_id, url, url)).fetchall():
+            + _waiting(url) + ' ORDER BY id', (land_id, url) * 2).fetchall():
         edge = decode(data)
         names = list(EDGES[kind])
         ends = [resolve(con, land_id, end, text_hash, edge['row'][name])
@@ -730,8 +740,7 @@ def _purge_one(con: sqlite3.Connection, args: core.Namespace, land_id: int,
     entry, url, original_id = found
     con.execute('UPDATE removedexpression SET payload = NULL,'
                 ' purged_at = ? WHERE id = ?', (stamp(now), entry))
-    con.execute('DELETE FROM removedlink WHERE land_id = ? AND'
-                ' (source_url = ? OR target_url = ?)', (land_id, url, url))
+    con.execute('DELETE FROM removedlink' + _waiting(url), (land_id, url) * 2)
     journal(con, args, stamp(now), 'purge', land_id, original_id, url,
             {'early': early, 'entry': entry})
 
