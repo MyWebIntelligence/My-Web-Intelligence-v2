@@ -28,8 +28,8 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   its search finds the index absent or unreadable.
 - **SQLite with FTS5 is required.** Check an interpreter with
   `python -c "import sqlite3; sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE t USING fts5(x)')"`:
-  no output means FTS5 is there. The suite ran with SQLite 3.47.1; the
-  image (`python:3.11-slim-bookworm`) was not checked.
+  no output means FTS5 is there. The suite ran with SQLite 3.47.1, and
+  with 3.55.0, the version of the image.
 - **No way back but the backup.** Code of an earlier version runs on a
   migrated base with a warning about the unknown version, and without the
   protections below. To go back, restore the backup made before the
@@ -44,6 +44,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **Writers of `expression` must use UPDATE**, never `INSERT OR REPLACE`:
   the replace deletes the row without the trigger that keeps the full text
   index in step, and the index is then damaged.
+
+### Changed — the image builds SQLite 3.55.0
+
+- **Debian 12 stays on 3.40.1**, which can corrupt a WAL database when two
+  connections write or checkpoint at the same instant (fixed in 3.51.3). The
+  image compiles the official source, checked against its SHA3-256, with the
+  options of Debian; the build stops if Python loads another version, and
+  `make image-check` reads it again. The file format does not change. An
+  installation without Docker keeps the SQLite of its Python.
 
 ### Changed — pseudolink exports: `--minrel` applies to both ends (a network changes)
 

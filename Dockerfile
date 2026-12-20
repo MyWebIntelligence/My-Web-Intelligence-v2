@@ -1,5 +1,34 @@
-# Three stages: what builds (Node packages, Python environment) stays out of the
-# image that runs.
+# Four stages: what builds (SQLite, Node packages, Python environment) stays out of
+# the image that runs.
+
+# --- SQLite, from the official source ----------------------------------------
+# Debian 12 stays on 3.40.1, which can corrupt a WAL database when two connections
+# write or checkpoint at the same instant (fixed in 3.51.3, sqlite.org/wal.html).
+# To change version: the three values below, from sqlite.org/download.html.
+ARG SQLITE_VERSION=3.55.0
+FROM python:3.11-slim-bookworm AS sqlite
+ARG SQLITE_ARCHIVE=2026/sqlite-amalgamation-3550000.zip
+ARG SQLITE_SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+WORKDIR /build
+RUN python -c "import hashlib, io, urllib.request, zipfile; \
+data = urllib.request.urlopen('https://sqlite.org/$SQLITE_ARCHIVE', timeout=60).read(); \
+found = hashlib.sha3_256(data).hexdigest(); \
+assert found == '$SQLITE_SHA3_256', found; \
+zipfile.ZipFile(io.BytesIO(data)).extractall()"
+# The options of the Debian library, so that only the version changes. Left out:
+# UPDATE_DELETE_LIMIT, which the amalgamation cannot take and no query uses.
+RUN mkdir -p /opt/sqlite/lib && gcc -O2 -g0 -fPIC -shared -Wl,-soname,libsqlite3.so.0 \
+      -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB \
+      -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS \
+      -DSQLITE_ENABLE_FTS3_TOKENIZER -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_FTS5 \
+      -DSQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_ENABLE_MATH_FUNCTIONS \
+      -DSQLITE_ENABLE_PREUPDATE_HOOK -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SESSION \
+      -DSQLITE_ENABLE_STMTVTAB -DSQLITE_ENABLE_UNLOCK_NOTIFY \
+      -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_MAX_VARIABLE_NUMBER=250000 \
+      -DSQLITE_OMIT_LOOKASIDE -DSQLITE_SECURE_DELETE -DSQLITE_SOUNDEX \
+      -DSQLITE_THREADSAFE=1 -DSQLITE_USE_URI -DHAVE_ISNAN \
+      sqlite-amalgamation-*/sqlite3.c -o /opt/sqlite/lib/libsqlite3.so.0 -lm -ldl -lpthread
 
 # --- mercury-parser, on a maintained Node -----------------------------------
 # git: npm clones two of its dependencies from GitHub.
@@ -83,6 +112,15 @@ RUN if [ "$WITH_PLAYWRIGHT_BROWSERS" = "1" ]; then \
       python -m playwright install --with-deps chromium \
       && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# SQLite built above. 00-: its folder is searched before that of the system library,
+# whatever the architecture. After Chromium, whose libraries could bring Debian's
+# back; the build stops if Python still loads another version.
+COPY --from=sqlite /opt/sqlite/lib/libsqlite3.so.0 /opt/sqlite/lib/libsqlite3.so.0
+ARG SQLITE_VERSION
+RUN echo /opt/sqlite/lib > /etc/ld.so.conf.d/00-sqlite.conf && ldconfig \
+    && python -c "import sqlite3; found = sqlite3.sqlite_version; \
+assert found == '$SQLITE_VERSION', found"
 
 # Non-root runtime, last: every step above runs as root. The code under /app
 # stays owned by root, so it is not writable at run time; the account owns

@@ -262,6 +262,23 @@ class TestDockerfile:
         assert last is not None and installs[-1] < last, 'Chromium must install before USER'
         assert not [a for _, a in instructions if 'install_playwright.py' in a]
 
+    def test_sqlite_is_built_from_a_checked_source_and_verified(self):
+        """Debian 12 ships 3.40.1, which can corrupt a WAL database written by
+        two connections (fixed in 3.51.3): the image builds its own."""
+        instructions = _instructions()
+        args = dict(a.split('=', 1) for k, a in instructions if k == 'ARG' and '=' in a)
+        version = args.get('SQLITE_VERSION', '0')
+        assert tuple(int(n) for n in version.split('.')) >= (3, 51, 3), version
+        assert re.fullmatch(r'[0-9a-f]{64}', args.get('SQLITE_SHA3_256', ''))
+        runs = [(i, a) for i, (k, a) in enumerate(instructions) if k == 'RUN']
+        (build,) = [a for _, a in runs if 'sqlite3.c' in a]
+        for option in ('ENABLE_FTS5', 'ENABLE_LOAD_EXTENSION', 'MAX_VARIABLE_NUMBER=250000'):
+            assert '-DSQLITE_' + option in build, option
+        # The build stops if Python loads another one, Chromium's libraries included.
+        ((place, check),) = [(i, a) for i, a in runs if 'sqlite3.sqlite_version' in a]
+        assert 'ldconfig' in check and '$SQLITE_VERSION' in check, check
+        assert place > max(i for i, a in runs if 'playwright install' in a)
+
 
 class TestComposeEnvironment:
     """What `.env.example` offers reaches the container.

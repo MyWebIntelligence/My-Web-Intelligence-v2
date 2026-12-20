@@ -35,7 +35,7 @@ MYWI_UID ?= 10001
 image: ## Build the container image (Docker; MWI_IMAGE, WITH_ML, WITH_PLAYWRIGHT_BROWSERS, MYWI_UID)
 	docker build --build-arg "WITH_ML=$(WITH_ML)" --build-arg "WITH_PLAYWRIGHT_BROWSERS=$(WITH_PLAYWRIGHT_BROWSERS)" --build-arg "MYWI_UID=$(MYWI_UID)" -t "$(MWI_IMAGE)" .
 
-# Five checks on the built image, stopping at the first failure:
+# Six checks on the built image, stopping at the first failure:
 # 1. the account is MYWI_UID, not root;
 # 2. /app holds exactly the entries readmitted by .dockerignore, plus
 #    settings.py, .venv and data made at build: nothing of the host;
@@ -43,8 +43,9 @@ image: ## Build the container image (Docker; MWI_IMAGE, WITH_ML, WITH_PLAYWRIGHT
 # 4. `import settings` passes;
 # 5. `search check` (which opens no database) exits 0 without the NLTK
 #    fallback warning. Run without network: the tokenizers must come
-#    from the image, not from a download at run time.
-image-check: ## Check the built image: uid, content of /app, settings, CLI (Docker)
+#    from the image, not from a download at run time;
+# 6. SQLite is the version the Dockerfile builds.
+image-check: ## Check the built image: uid, content of /app, settings, CLI, SQLite (Docker)
 	@uid=$$(docker run --rm "$(MWI_IMAGE)" id -u); \
 	test "$$uid" = "$(MYWI_UID)" || { echo "image-check: uid is '$$uid', expected $(MYWI_UID)"; exit 1; }
 	@expected=$$({ grep '^!' .dockerignore | cut -c2-; printf '%s\n' settings.py .venv data; } | LC_ALL=C sort | tr '\n' ' '); \
@@ -57,6 +58,9 @@ image-check: ## Check the built image: uid, content of /app, settings, CLI (Dock
 	@out=$$(docker run --rm --network none "$(MWI_IMAGE)" python mywi.py search check 2>&1) \
 	|| { printf '%s\n' "$$out"; echo "image-check: search check failed"; exit 1; }; \
 	if printf '%s\n' "$$out" | grep -q "NLTK"; then printf '%s\n' "$$out"; echo "image-check: NLTK data not found in the image"; exit 1; fi
+	@expected=$$(sed -n 's/^ARG SQLITE_VERSION=//p' Dockerfile); \
+	found=$$(docker run --rm "$(MWI_IMAGE)" python -c "import sqlite3; print(sqlite3.sqlite_version)"); \
+	test "$$found" = "$$expected" || { echo "image-check: SQLite is '$$found', expected '$$expected'"; exit 1; }
 	@echo "image-check: OK"
 
 lint: ## BLOCKING in CI: the bug-class subset of flake8 (syntax, undefined names)
