@@ -2164,8 +2164,9 @@ class LandController:
                 'depth' (expression depth filter). 'query_id' crawls the pages
                 of one search query of the land, down to 'max_depth' (0 to
                 core.MAX_QUERY_DEPTH; default the `crawl_depth` stored for the
-                query, else 1); 'depth' is refused with it, 'max_depth'
-                without it. 'llm' sets the OpenRouter gate of the run:
+                query, else 1), or at one 'depth' from the query alone;
+                'depth' and 'max_depth' are refused together, 'max_depth'
+                without 'query_id'. 'llm' sets the OpenRouter gate of the run:
                 absent, it is called as the settings say; 'false', never;
                 'true', as the settings say (C4f, Q4).
 
@@ -2192,11 +2193,16 @@ class LandController:
         # C4d (Y2): the scope of a query crawl, refused before any write.
         query_id = core.get_arg_option('query_id', args, set_type=int, default=None)
         max_depth = core.get_arg_option('max_depth', args, set_type=int, default=None)
-        if (query_id is not None
-                and core.get_arg_option('depth', args, set_type=int, default=None) is not None):
-            print('--depth cannot be combined with --query-id: --max-depth sets '
-                  'the depth aimed at from the query')
-            return 0
+        depth = core.get_arg_option('depth', args, set_type=int, default=None)
+        if query_id is not None and depth is not None:
+            if max_depth is not None:
+                print('--depth cannot be combined with --max-depth: one depth '
+                      'from the query alone, or every depth down to one')
+                return 0
+            if not 0 <= depth <= core.MAX_QUERY_DEPTH:
+                print('--depth must be between 0 and %d with --query-id'
+                      % core.MAX_QUERY_DEPTH)
+                return 0
         if max_depth is not None and query_id is None:
             print('--max-depth requires --query-id')
             return 0
@@ -2209,7 +2215,6 @@ class LandController:
         http_status = core.get_arg_option('http', args, set_type=str, default=None)
         if http_status is not None:
             print('Limited to %s HTTP status code' % http_status)
-        depth = core.get_arg_option('depth', args, set_type=int, default=None)
         if depth is not None:
             print('Only crawling URLs with depth = %s' % depth)
 

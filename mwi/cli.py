@@ -166,7 +166,8 @@ def command_input():
                         default=None)
     parser.add_argument('--depth',
                         type=int,
-                        help='Only crawl URLs with the specified depth (for land crawl)',
+                        help='Only crawl URLs with the specified depth (for land crawl); '
+                             'with --query-id, the depth from the query, 0 to 3',
                         nargs='?')
     parser.add_argument('--query-id',
                         type=int,
@@ -174,15 +175,15 @@ def command_input():
                         help='For land crawl: crawl the pages of this search query of '
                              'the land only (its results, then the pages they link to, '
                              'level by level down to --max-depth, in one run). '
-                             'Not with --depth. For search delete: the query to delete; '
-                             'its pages stay.',
+                             'With --depth, that depth alone. '
+                             'For search delete: the query to delete; its pages stay.',
                         default=None)
     parser.add_argument('--max-depth',
                         type=int,
                         dest='max_depth',
                         help='For land crawl --query-id: depth aimed at from the query, '
                              '0 (its results only) to 3. Default: the depth of its last '
-                             'crawl, else 1.',
+                             'crawl, else 1. Not with --depth.',
                         default=None)
     parser.add_argument('--fullhtml',
                         type=str,

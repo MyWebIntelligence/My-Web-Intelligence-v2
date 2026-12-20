@@ -753,9 +753,9 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --http         | str    | No       |                | Re-crawl only pages that previously resulted in this HTTP error (e.g., 503) |
 | --retry-status | str    | No       |                | Comma-separated codes to retry, ignoring `fetched_at` (e.g., `403,429`)     |
 | --retry-before | str    | No       |                | With `--retry-status`: only the pages last fetched before this ISO date (local time without an offset), so that runs chained with `--limit` under one date never retry a page twice |
-| --depth        | int    | No       |                | Only crawl URLs that remain to be crawled at the specified depth            |
-| --query-id     | int    | No       |                | Crawl the pages of this search query of the land only (see below); not with `--depth` |
-| --max-depth    | int    | No       | last depth, else 1 | With `--query-id`: depth aimed at from the query, `0` (its results only) to `3` |
+| --depth        | int    | No       |                | Only crawl URLs that remain to be crawled at the specified depth; with `--query-id`, the depth from the query, `0` to `3` |
+| --query-id     | int    | No       |                | Crawl the pages of this search query of the land only (see below) |
+| --max-depth    | int    | No       | last depth, else 1 | With `--query-id`: depth aimed at from the query, `0` (its results only) to `3`; not with `--depth` |
 | --fullhtml     | str    | No       | (land default) | Override the land's HTML-storage policy (`TRUE`/`FALSE`) for this crawl     |
 | --issuecrawl   | str    | No       | (setting)      | `TRUE` (or bare): controversy-analysis prompt for this run (see below); `FALSE`: the standard prompt, even when `openrouter_issue_mode` is on; absent: the `openrouter_issue_mode` setting |
 | --llm          | str    | No       | (settings)     | OpenRouter gate of this run: `false` never calls it; absent or `true`, it is called when the settings enable it (see below) |
@@ -772,14 +772,18 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --retry-status=403,429 
 uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # controversy-analysis gate
 uv run python mywi.py land crawl --name="AsthmaResearch" --llm=false      # no paid LLM call
 uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-depth=2   # one search query
+uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1       # its depth 1 alone
 ```
 
 > **Crawl one search query (`--query-id`, `--max-depth`)** — the results of
 > `search run` and `land urlist` are tied to their query (depth 0 in
 > `expressionquery`). `--query-id=N` reads the pages of that query only:
 > its results, then the pages they link to, level by level down to
-> `--max-depth`, in one run (`--depth` keeps its meaning of an exact filter
-> on the processing depth, and is refused with `--query-id`). A page reaches
+> `--max-depth`, in one run. With `--depth` instead, it reads the pages at
+> that depth from the query alone, so that the depths can be crawled one
+> after the other; the levels above lead to them without being fetched, the
+> queue printed is the one of that depth, and the two options are refused
+> together. A page reaches
 > the query through the links stored in the land, whichever crawl stored
 > them: a page the corpus or another query already fetched is tied to the
 > query without being fetched again, and a page shared by two queries counts

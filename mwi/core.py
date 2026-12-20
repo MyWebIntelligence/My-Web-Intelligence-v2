@@ -1818,12 +1818,13 @@ async def crawl_land(land: model.Land, limit: int = 0,
             there.
         query: Optional search query of the land: crawl its pages only
             (C4d), level by level from its seeds to `max_depth`, the depth
-            from the query (`expressionquery.depth`), in one run. `depth`
-            stays None. `crawl_depth` is written at launch with `crawled_at`
-            NULL; `crawled_at` is set at the end when no page of the query
-            is left to fetch down to `max_depth`.
+            from the query (`expressionquery.depth`), in one run; with
+            `depth`, the pages at that depth from the query alone, which is
+            then the depth aimed at. `crawl_depth` is written at launch with
+            `crawled_at` NULL; `crawled_at` is set at the end when no page of
+            the query is left to fetch down to the depth aimed at.
         max_depth: The depth aimed at with `query`, 0 to MAX_QUERY_DEPTH;
-            1 when None.
+            1 when None. Not read when `depth` is given.
         report: Optional dict filled at the end of a run that was not
             interrupted: `links_to_removed` (links refused towards a removed
             or excluded address) and, with `query`, `queue_left`.
@@ -1892,6 +1893,16 @@ async def crawl_land(land: model.Land, limit: int = 0,
 
     query_id = query.id if query is not None else None
     query_depth = 1 if max_depth is None else max_depth
+    if depth is not None:
+        query_depth = depth
+
+    def _query_levels(alone: bool):
+        """The depths from the query a crawl reads: down to the depth aimed
+        at, or `depth` alone."""
+        if alone:
+            return model.ExpressionQuery.depth == query_depth
+        return model.ExpressionQuery.depth <= query_depth
+
     if query is not None:
         # Written before the first page: a crawl stopped on the way reads
         # as crawl_depth set and crawled_at NULL.
@@ -1902,7 +1913,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
     skipped = model.Expression.select().where(
         *_selection(), _protected_text())
     if query is not None:
-        skipped = _of_query(skipped, model.ExpressionQuery.depth <= query_depth)
+        skipped = _of_query(skipped, _query_levels(depth is not None))
     elif depth is not None:
         skipped = skipped.where(model.Expression.depth == depth)
     skipped_count = skipped.count()
@@ -2018,6 +2029,9 @@ async def crawl_land(land: model.Land, limit: int = 0,
                 propagate_query_provenance(target, query_depth)
             if level < query_depth:
                 await _relink(target, level)
+                if depth is not None:
+                    # One depth alone: the levels above only lead to it.
+                    continue
             expressions = _of_query(
                 model.Expression.select().where(*_base_filter()),
                 model.ExpressionQuery.depth == level)
@@ -2071,16 +2085,16 @@ async def crawl_land(land: model.Land, limit: int = 0,
                 propagate_query_provenance(crawled, crawled.crawl_depth)
         else:
             propagate_query_provenance(query, query_depth)
-            # Left to fetch: the pages of the query down to the depth aimed
-            # at that were never fetched, whatever the filter of this run.
-            queue_left = _of_query(
-                model.Expression.select().where(
-                    model.Expression.land == land,
-                    model.Expression.fetched_at.is_null(True),
-                    ~_protected_text()),
-                model.ExpressionQuery.depth <= query_depth).count()
+            # Left to fetch: the pages of the query at the depths read that
+            # were never fetched, whatever the filter of this run. The crawl
+            # of the query is complete when none is left above them either.
+            unread = model.Expression.select().where(
+                model.Expression.land == land,
+                model.Expression.fetched_at.is_null(True),
+                ~_protected_text())
+            queue_left = _of_query(unread, _query_levels(depth is not None)).count()
             print(f"[crawl] query id={query.id} queue: {queue_left} page(s) left")
-            if queue_left == 0:
+            if not _of_query(unread, _query_levels(False)).exists():
                 model.SearchQuery.update(crawled_at=_utc_now()).where(
                     model.SearchQuery.id == query.id).execute()
             if report is not None:

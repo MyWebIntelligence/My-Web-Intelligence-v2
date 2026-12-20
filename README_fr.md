@@ -759,9 +759,9 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --limit        | int    | Non    |                  | Nombre maximal d'URLs à crawler lors de cette exécution                     |
 | --http         | str    | Non    |                  | Re-crawler uniquement les pages qui ont précédemment abouti à cette erreur HTTP (ex. 503) |
 | --retry-status | str    | Non    |                  | Codes à relancer, séparés par des virgules, en ignorant `fetched_at` (ex. `403,429`) |
-| --depth        | int    | Non    |                  | Ne crawler que les URLs restant à crawler à la profondeur indiquée          |
-| --query-id     | int    | Non    |                  | Ne crawler que les pages de cette requête de recherche du land (voir ci-dessous) ; pas avec `--depth` |
-| --max-depth    | int    | Non    | dernière profondeur, sinon 1 | Avec `--query-id` : profondeur visée depuis la requête, de `0` (ses seuls résultats) à `3` |
+| --depth        | int    | Non    |                  | Ne crawler que les URLs restant à crawler à la profondeur indiquée ; avec `--query-id`, la profondeur depuis la requête, de `0` à `3` |
+| --query-id     | int    | Non    |                  | Ne crawler que les pages de cette requête de recherche du land (voir ci-dessous) |
+| --max-depth    | int    | Non    | dernière profondeur, sinon 1 | Avec `--query-id` : profondeur visée depuis la requête, de `0` (ses seuls résultats) à `3` ; pas avec `--depth` |
 | --fullhtml     | str    | Non    | (défaut du land) | Surcharger la politique de stockage HTML du land (`TRUE`/`FALSE`) pour ce crawl |
 | --issuecrawl   | str    | Non    | (réglage)        | `TRUE` (ou seul) : invite d'analyse de controverse pour cette exécution (voir ci-dessous) ; `FALSE` : l'invite standard, même si `openrouter_issue_mode` est activé ; absent : le réglage `openrouter_issue_mode` |
 | --llm          | str    | Non    | (réglages)       | Gate OpenRouter de cette exécution : `false` ne l'appelle jamais ; absent ou `true`, elle est appelée quand les réglages l'activent (voir ci-dessous) |
@@ -778,15 +778,18 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --retry-status=403,429 
 uv run python mywi.py land crawl --name="AsthmaResearch" --issuecrawl     # gate en mode analyse de controverse
 uv run python mywi.py land crawl --name="AsthmaResearch" --llm=false      # aucun appel LLM payant
 uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --max-depth=2   # une requête de recherche
+uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1       # sa seule profondeur 1
 ```
 
 > **Crawler une requête de recherche (`--query-id`, `--max-depth`)** — les
 > résultats de `search run` et de `land urlist` sont rattachés à leur requête
 > (profondeur 0 dans `expressionquery`). `--query-id=N` ne lit que les pages
 > de cette requête : ses résultats, puis les pages qu'ils citent, niveau par
-> niveau jusqu'à `--max-depth`, en une seule exécution (`--depth` garde son
-> sens de filtre exact sur la profondeur de traitement, et il est refusé avec
-> `--query-id`). Une page rejoint la requête par les liens enregistrés dans le
+> niveau jusqu'à `--max-depth`, en une seule exécution. Avec
+> `--depth` à la place, il ne lit que les pages à cette profondeur depuis la
+> requête, pour crawler les profondeurs l'une après l'autre ; les niveaux
+> supérieurs y mènent sans être lus, la file imprimée est celle de cette
+> profondeur, et les deux options sont refusées ensemble. Une page rejoint la requête par les liens enregistrés dans le
 > land, quel que soit le crawl qui les a écrits : une page déjà lue par le
 > corpus ou par une autre requête est rattachée sans être relue, et une page
 > commune à deux requêtes compte dans les deux. Les liens d'une page sont

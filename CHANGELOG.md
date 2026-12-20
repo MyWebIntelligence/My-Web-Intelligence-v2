@@ -337,11 +337,13 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   search query of the land only: its results (`expressionquery.depth = 0`),
   then the pages reached from them over the links stored in the land, level
   by level down to `D` (0 to 3), in one run. Without `--max-depth`, the
-  depth of the last crawl of the query applies, else 1. `--depth` keeps its
-  meaning (exact filter on `expression.depth`) and is refused with
-  `--query-id`; `--max-depth` without `--query-id`, a depth outside 0 to 3
-  and a query absent from the land are refused before any write
-  (controller code 0, exit 1).
+  depth of the last crawl of the query applies, else 1. `--depth` in its
+  place reads one depth from the query alone, 0 to 3, so that the depths are
+  crawled one after the other; `searchquery.crawled_at` is then set only when
+  no page is left above that depth either. Both options together,
+  `--max-depth` without `--query-id`, a depth outside 0 to 3 and a query
+  absent from the land are refused before any write (controller code 0,
+  exit 1).
 - **Provenance by closure.** The pages a query reaches get one
   `expressionquery` row each, at the smallest depth from the query and the
   earliest date (`ON CONFLICT … DO UPDATE SET depth = min(…), found_at =

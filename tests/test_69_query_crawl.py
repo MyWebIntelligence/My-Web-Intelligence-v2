@@ -271,14 +271,17 @@ class TestOptions:
         return env["cli"].command_input()
 
     @pytest.mark.parametrize('extra,message', [
-        (('--query-id={qa}', '--depth=0'), '--depth cannot be combined'),
+        (('--query-id={qa}', '--depth=1', '--max-depth=1'),
+         '--depth cannot be combined'),
+        (('--query-id={qa}', '--depth=4'), '--depth must be between'),
+        (('--query-id={qa}', '--depth=-1'), '--depth must be between'),
         (('--max-depth=1',), '--max-depth requires --query-id'),
         (('--query-id={qa}', '--max-depth=4'), '--max-depth must be between'),
         (('--query-id={qa}', '--max-depth=-1'), '--max-depth must be between'),
         (('--query-id={qx}',), 'not found in land'),
         (('--query-id=999',), 'not found in land'),
-    ], ids=['depth-with-query', 'max-depth-alone', 'above-three',
-            'negative', 'other-land', 'unknown'])
+    ], ids=['both-depths', 'depth-above-three', 'negative-depth',
+            'max-depth-alone', 'above-three', 'negative', 'other-land', 'unknown'])
     def test_a_refusal_reads_and_writes_nothing(self, qland, monkeypatch,
                                                 capsys, extra, message):
         m = qland["model"]
@@ -386,6 +389,37 @@ class TestQueryCrawl:
         assert _rows(qland, qa) == {'a1': 0}
         stored = qland["model"].SearchQuery.get_by_id(qa.id)
         assert stored.crawl_depth == 0 and stored.crawled_at is not None
+
+    def test_the_depths_are_read_one_after_the_other(self, qland, monkeypatch):
+        """`--depth` with a query reads that depth alone, and stops there."""
+        core = qland["core"]
+        fetched = _serve(core, monkeypatch)
+        qa = _query(qland, 'a', ['a1'])
+        for depth, names in ((0, {'a1'}), (1, {'a2', 's'}), (2, {'a3', 's1'})):
+            fetched.clear()
+            assert _crawl(qland, query_id=qa.id, depth=depth) == 1
+            assert set(fetched) == names
+            qa = qland["model"].SearchQuery.get_by_id(qa.id)
+            assert qa.crawl_depth == depth
+            assert qa.crawled_at is not None
+
+    def test_a_depth_alone_leaves_the_depths_above_it_unread(
+            self, qland, monkeypatch, capsys):
+        core = qland["core"]
+        fetched = _serve(core, monkeypatch)
+        qa = _query(qland, 'a', ['a1', 'b1'])
+        assert _crawl(qland, query_id=qa.id, depth=0, limit=1) == 1
+        assert fetched == ['a1']
+        fetched.clear()
+        capsys.readouterr()
+        assert _crawl(qland, query_id=qa.id, depth=1) == 1
+        assert set(fetched) == {'a2', 's'}
+        # The queue printed is the one of the depth asked; the query is not
+        # complete while a result is left to read.
+        out = capsys.readouterr().out
+        assert f"[crawl] query id={qa.id} queue: 0 page(s) left" in out
+        assert "depth 0/1: 1 page(s) to fetch" not in out
+        assert qland["model"].SearchQuery.get_by_id(qa.id).crawled_at is None
 
     def test_the_lines_of_a_query_crawl(self, qland, monkeypatch, capsys):
         core = qland["core"]
