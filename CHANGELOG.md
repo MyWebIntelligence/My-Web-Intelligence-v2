@@ -293,16 +293,16 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `[search run] <K> refused (removed from this land or not crawlable).`
   after the summary line; the existing lines and the exit code are
   unchanged.
-- **`land urlist`** enters the history: one `searchquery` row per date
-  window, or one without dates (`strategy = urlist`,
-  `providers_requested = serpapi:<engine>`, `date_from` and `date_to`,
-  `num_requested = 0`, `num_collected`, `usage_report` with the SerpAPI
-  pages served, the error and its status, `completed_at` only when the
-  window ended without error), one `searchresultlog` row per stored URL
-  with the rank SerpAPI returned, and one `expressionquery` row. Each
-  window is written when it ends; a failed window keeps its row. The
-  command prints `[urlist] query id=<n>` per window; its exit codes are
-  unchanged.
+- **`land urlist`** enters the history as one query, however many date
+  windows it is cut into: one `searchquery` row (`strategy = urlist`,
+  `providers_requested = serpapi:<engine>`, `date_from` and `date_to` of the
+  whole period, `num_requested = 0`, `num_collected`, `usage_report` with the
+  SerpAPI pages served, the errors, the last error status and the windows
+  asked, done and failed, `completed_at` only when every window ended without
+  error), one `searchresultlog` row per stored URL with the best rank SerpAPI
+  returned, and one `expressionquery` row. The row is completed window after
+  window, so an interruption only costs the window under way. The command
+  prints `[urlist] query id=<n>` once; its exit codes are unchanged.
 - Neither route adds a term to the dictionary.
 - `expressionquery.found_at` is written in naive UTC, as every column of
   migration 018; the older columns (`created_at`, `completed_at`) stay in

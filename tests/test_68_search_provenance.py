@@ -245,54 +245,102 @@ def _three_months(fake):
 
 class TestUrlistTrace:
 
-    def test_three_windows_one_abandoned(self, urlist_land, monkeypatch,
-                                         capsys):
+    def test_a_period_is_one_query_made_of_several_windows(
+            self, urlist_land, monkeypatch, capsys):
         m = urlist_land["model"]
 
         def by_month(month):
-            if month == 2:
-                raise serpapi_router.TransientSearchError("HTTP 503")
             if month == 1:
                 return _payload((1, "https://a.example/jan1"),
-                                (2, "https://a.example/jan2"))
-            return _payload((1, "https://a.example/mar1"))
+                                (4, "https://a.example/both"))
+            if month == 2:
+                return {"error": "Google hasn't returned any results for this query."}
+            return _payload((2, "https://a.example/both"),
+                            (3, "https://a.example/mar1"))
 
         monkeypatch.setattr(serpapi_router, "_http_get", _three_months(by_month))
         assert _urlist(urlist_land, datestart="2024-01-01",
                        dateend="2024-03-31", timestep="month") == 1
 
-        rows = list(m.SearchQuery.select().order_by(m.SearchQuery.id))
-        assert len(rows) == 3
-        jan, feb, mar = rows
-        assert [r.strategy for r in rows] == ["urlist"] * 3
-        assert [r.providers_requested for r in rows] == ["serpapi:google"] * 3
-        assert [r.language for r in rows] == ["fr"] * 3
-        assert [r.num_requested for r in rows] == [0, 0, 0]
-        assert [r.num_collected for r in rows] == [2, 0, 1]
-        assert jan.completed_at is not None and mar.completed_at is not None
-        assert feb.completed_at is None
-        assert jan.date_from == datetime.datetime(2024, 1, 1)
-        assert jan.date_to == datetime.datetime(2024, 1, 31)
-        assert feb.date_from == datetime.datetime(2024, 2, 1)
-        assert feb.date_to == datetime.datetime(2024, 2, 29)
-        assert mar.date_to == datetime.datetime(2024, 3, 31)
-        assert jan.created_at <= jan.completed_at
-        # The window starts before its pages are created: they are new to it.
+        sq = m.SearchQuery.get()
+        assert m.SearchQuery.select().count() == 1
+        assert (sq.strategy, sq.providers_requested, sq.language,
+                sq.num_requested) == ("urlist", "serpapi:google", "fr", 0)
+        assert sq.date_from == datetime.datetime(2024, 1, 1)
+        assert sq.date_to == datetime.datetime(2024, 3, 31)
+        assert sq.created_at <= sq.completed_at
+        # The query starts before its pages are created: they are new to it.
         page = m.Expression.get(m.Expression.url == "https://a.example/jan1")
-        assert jan.created_at <= page.created_at
+        assert sq.created_at <= page.created_at
 
-        u_jan = json.loads(jan.usage_report)
-        u_feb = json.loads(feb.usage_report)
-        assert list(u_jan) == ["serpapi"]
-        assert (u_jan["serpapi"]["calls"], u_jan["serpapi"]["errors"],
-                u_jan["serpapi"]["status"]) == (1, 0, "ok")
-        assert (u_feb["serpapi"]["calls"], u_feb["serpapi"]["errors"],
-                u_feb["serpapi"]["status"]) == (0, 1, "error")
+        # An address two windows bring is logged once, at its best rank.
+        logs = {log.url: log.rank_min for log in m.SearchResultLog.select()}
+        assert logs == {"https://a.example/jan1": 1, "https://a.example/both": 2,
+                        "https://a.example/mar1": 3}
+        assert sq.num_collected == 3
+        assert m.ExpressionQuery.select().count() == 3
+
+        usage = json.loads(sq.usage_report)
+        assert list(usage) == ["serpapi"]
+        serpapi = usage["serpapi"]
+        assert (serpapi["calls"], serpapi["errors"], serpapi["status"]) == (
+            3, 0, "ok")
+        assert serpapi["windows"] == {
+            "step": "month", "asked": 3, "done": 3, "failed": 0}
 
         out = capsys.readouterr().out
-        ids = [int(i) for i in re.findall(r"^\[urlist\] query id=(\d+)$",
-                                          out, re.M)]
-        assert ids == [r.id for r in rows]
+        assert re.findall(r"^\[urlist\] query id=(\d+)$", out, re.M) == [str(sq.id)]
+
+    def test_an_abandoned_window_leaves_the_query_not_completed(
+            self, urlist_land, monkeypatch):
+        m = urlist_land["model"]
+
+        def by_month(month):
+            if month == 2:
+                raise serpapi_router.TransientSearchError("HTTP 503")
+            return _payload((1, f"https://a.example/{month}"))
+
+        monkeypatch.setattr(serpapi_router, "_http_get", _three_months(by_month))
+        assert _urlist(urlist_land, datestart="2024-01-01",
+                       dateend="2024-03-31", timestep="month") == 1
+        sq = m.SearchQuery.get()
+        assert sq.completed_at is None
+        assert sq.num_collected == 2
+        serpapi = json.loads(sq.usage_report)["serpapi"]
+        assert (serpapi["calls"], serpapi["errors"], serpapi["status"]) == (
+            2, 1, "error")
+        assert serpapi["windows"] == {
+            "step": "month", "asked": 3, "done": 2, "failed": 1}
+
+    def test_an_interruption_keeps_the_windows_already_read(
+            self, urlist_land, monkeypatch):
+        m = urlist_land["model"]
+
+        def by_month(month):
+            if month == 2:
+                raise KeyboardInterrupt
+            return _payload((1, f"https://a.example/{month}"))
+
+        monkeypatch.setattr(serpapi_router, "_http_get", _three_months(by_month))
+        with pytest.raises(KeyboardInterrupt):
+            _urlist(urlist_land, datestart="2024-01-01",
+                    dateend="2024-03-31", timestep="month")
+        sq = m.SearchQuery.get()
+        # The period asked for, and how far it went.
+        assert sq.date_to == datetime.datetime(2024, 3, 31)
+        assert (sq.num_collected, sq.completed_at) == (1, None)
+        assert json.loads(sq.usage_report)["serpapi"]["windows"] == {
+            "step": "month", "asked": 3, "done": 1, "failed": 0}
+
+    def test_a_second_launch_is_a_second_query(self, urlist_land, monkeypatch):
+        m = urlist_land["model"]
+        monkeypatch.setattr(
+            serpapi_router, "_http_get",
+            lambda p: _payload((1, "https://a.example/1")))
+        for _ in range(2):
+            assert _urlist(urlist_land, datestart="2024-01-01",
+                           dateend="2024-02-29", timestep="month") == 1
+        assert [q.num_collected for q in m.SearchQuery.select()] == [1, 1]
 
     def test_ranks_and_provenance(self, urlist_land, monkeypatch):
         m = urlist_land["model"]
@@ -340,6 +388,7 @@ class TestUrlistTrace:
         sq = m.SearchQuery.get()
         assert sq.date_from is None and sq.date_to is None
         assert sq.completed_at is not None
+        assert "windows" not in json.loads(sq.usage_report)["serpapi"]
         assert sq.providers_requested == "serpapi:bing"
         assert m.SearchResultLog.get().providers == "serpapi:bing"
         out = capsys.readouterr().out
@@ -353,7 +402,7 @@ class TestUrlistTrace:
         assert _urlist(urlist_land, query="humanités numériques") == 1
         assert _dictionary_counts(m) == before
 
-    def test_total_failure_keeps_the_window_rows_and_fails(
+    def test_total_failure_keeps_the_query_and_fails(
             self, urlist_land, monkeypatch):
         m = urlist_land["model"]
 
@@ -364,11 +413,11 @@ class TestUrlistTrace:
                             _three_months(always_down))
         assert _urlist(urlist_land, datestart="2024-01-01",
                        dateend="2024-03-31", timestep="month") == 0
-        rows = list(m.SearchQuery.select().order_by(m.SearchQuery.id))
-        assert len(rows) == 3
-        assert all(r.completed_at is None for r in rows)
-        assert all(json.loads(r.usage_report)["serpapi"]["status"] == "error"
-                   for r in rows)
+        sq = m.SearchQuery.get()
+        assert sq.completed_at is None
+        serpapi = json.loads(sq.usage_report)["serpapi"]
+        assert (serpapi["errors"], serpapi["status"]) == (3, "error")
+        assert serpapi["windows"]["failed"] == 3
 
     def test_immediate_fatal_error_is_traced(self, urlist_land, monkeypatch):
         m = urlist_land["model"]

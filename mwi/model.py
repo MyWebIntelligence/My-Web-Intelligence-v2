@@ -893,9 +893,10 @@ class SearchQuery(BaseModel):
         crawled_at (DateTimeField): End of the last crawl of this query;
             NULL when it was never crawled, even if pages it shares with
             another query were read.
-        date_from, date_to (DateTimeField): Date window of the dated
-            route (`land urlist`); NULL for no window, or unknown before 018.
-            One row per window.
+        date_from, date_to (DateTimeField): Period of the dated route
+            (`land urlist`); NULL without dates, or unknown before 018. One
+            row for the whole period: the windows it was read by are counted
+            in `usage_report`.
         providers_requested (TextField): Providers asked for, joined by
             '+' as in `searchresultlog.providers`; the providers that
             answered stay in `usage_report`.

@@ -536,19 +536,22 @@ uv run python mywi.py land urlist --name="MyResearchTopic" --query="(gilets jaun
 > **Clé d'API** — renseignez `settings.serpapi_api_key` ou exportez
 > `MWI_SERPAPI_API_KEY` avant de lancer la commande.
 
-Chaque fenêtre de dates (ou l'unique requête sans dates) entre dans
-l'historique des requêtes : une ligne `searchquery` (`strategy = urlist`,
-`providers_requested = serpapi:<moteur>`, `date_from` et `date_to` à minuit
-du premier et du dernier jour de la fenêtre, `NULL` sans dates,
-`num_requested = 0`, `num_collected` = URL stockées, `usage_report` avec les
-pages servies par SerpAPI, l'erreur et son statut, `completed_at` laissé vide
-quand la fenêtre a été abandonnée ou arrêtée par une erreur), puis une ligne
-`searchresultlog` par URL stockée (rang rendu par SerpAPI, sinon ordre
-d'arrivée ; fournisseurs `serpapi:<moteur>`) et une ligne `expressionquery`
-(profondeur 0). Une fenêtre est écrite dès sa fin : elle reste écrite si la
-suivante échoue. La commande affiche `[urlist] query id=<n>` pour chaque
-fenêtre. Une URL que le land contient déjà sous sa forme normalisée compte
-comme sautée, pas comme nouvelle. Aucun terme n'entre au dictionnaire. Les
+Une commande entre dans l'historique comme une seule requête, quel que soit
+le nombre de fenêtres de dates qui la découpent : une ligne `searchquery`
+(`strategy = urlist`, `providers_requested = serpapi:<moteur>`, `date_from`
+et `date_to` à minuit du premier et du dernier jour de la période, `NULL`
+sans dates, `num_requested = 0`, `num_collected` = URL distinctes stockées,
+`usage_report` avec les pages servies par SerpAPI, les erreurs, le dernier
+statut d'erreur et, pour une période, `windows` : le pas, les fenêtres
+demandées, faites et en échec), puis une ligne `searchresultlog` par URL
+stockée (meilleur rang rendu par SerpAPI, sinon ordre d'arrivée ;
+fournisseurs `serpapi:<moteur>`) et une ligne `expressionquery`
+(profondeur 0). La ligne est écrite avec la première fenêtre et complétée par
+chacune des suivantes : une interruption ne coûte que la fenêtre en cours.
+`completed_at` reste vide quand une fenêtre a été abandonnée ou la commande
+arrêtée. La commande affiche `[urlist] query id=<n>` une seule fois. Une URL
+que le land contient déjà sous sa forme normalisée compte comme sautée, pas
+comme nouvelle. Aucun terme n'entre au dictionnaire. Les
 codes de sortie ne changent pas.
 
 > **Voir aussi** : le nouveau **Routeur de recherche multi-API** (section suivante)
@@ -1730,7 +1733,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_65` | Corbeille : retrait entier ou nul sur l'empreinte de l'aperçu, restauration avec renumérotation et liens en attente, échéance, refus qui gardent l'archive, purge et exclusion |
 | `test_66` | `settings show` : une ligne JSON, une clé posée dans l'environnement jamais imprimée, booléens et nombres en chaînes, une adresse sans ses identifiants, un attribut manquant listé absent, l'environnement lu d'abord là où le moteur le lit d'abord, ni contrôle de niveau ni base ouverte |
 | `test_67` | Alimentation d'un land : `split_arg` écarte les morceaux vides, `land addterm` sans terme ne recalcule rien, lignes et compteurs de `land addurl` pour les URL créées, présentes et refusées, une URL à virgule gardée entière par `--path`, `land_relevance` par pages d'identifiants malgré le commit d'une autre connexion |
-| `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par fenêtre de `land urlist` avec ses dates, son usage, ses rangs et sa provenance, une fenêtre abandonnée gardée sans fin, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
+| `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par `land urlist` quel que soit son découpage, avec sa période, son usage, ses rangs et sa provenance, sans fin quand une fenêtre est abandonnée ou la commande interrompue, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
 | `test_69` | Crawl d'une requête de recherche : les options et leurs refus, la fermeture de ses résultats par les liens enregistrés (chaîne, cycle, plus court chemin, autre land, page commune), la contre-épreuve (le crawl d'une requête ne lit jamais une page propre à une autre), une page déjà lue rattachée sans nouvelle lecture, une exécution jusqu'à la profondeur visée, une page lue au dernier niveau reliée depuis son texte par un crawl plus profond, ses liens gardés quand elle y est relue, les lignes imprimées, `--limit`, `crawl_depth` et `crawled_at` (interruption, UTC), le crawl du corpus qui prolonge une requête crawlée ; une page protégée pendant sa collecte garde liens et médias, une page marquée avant sa première collecte est collectée ; liens vers des adresses retirées comptés |
 | `test_70` | Traitements du texte : `land consolidate --ids` (sélection exacte, refus, pertinence et son indicateur de péremption), `--merge` fermé, échecs d'extraction comptés (réponse d'erreur de Mercury comprise), une page marquée avant tout texte extraite et une page protégée avec texte jamais réécrite sous les trois stratégies, la correspondance de `land normalize` écrite après l'opération, les renommages vers la corbeille refusés, la recherche Wayback coupée par `crawl_fallback_archive_org`, textes et positions d'extraits gardés par les trois verbes |
 

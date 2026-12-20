@@ -530,19 +530,20 @@ uv run python mywi.py land urlist --name="MyResearchTopic" --query="(gilets jaun
 > **API key** — populate `settings.serpapi_api_key` or export
 > `MWI_SERPAPI_API_KEY` before running the command.
 
-Each date window (or the single query without dates) enters the query
-history: one `searchquery` row (`strategy = urlist`,
+A command enters the query history as one query, however many date windows
+it is cut into: one `searchquery` row (`strategy = urlist`,
 `providers_requested = serpapi:<engine>`, `date_from` and `date_to` at
-midnight of the first and last day of the window, `NULL` without dates,
-`num_requested = 0`, `num_collected` = URLs stored, `usage_report` with the
-SerpAPI pages served, the error and its status, `completed_at` left empty
-when the window was abandoned or stopped by an error), then one
-`searchresultlog` row per stored URL (rank returned by SerpAPI, else the
+midnight of the first and last day of the period, `NULL` without dates,
+`num_requested = 0`, `num_collected` = distinct URLs stored, `usage_report`
+with the SerpAPI pages served, the errors, the last error status and, for a
+period, `windows`: the step, the windows asked, done and failed), then one
+`searchresultlog` row per stored URL (best rank returned by SerpAPI, else the
 arrival order; providers `serpapi:<engine>`) and one `expressionquery` row
-(depth 0). A window is written when it ends: it stays written if the next
-one fails. The command prints `[urlist] query id=<n>` for each window. An
-URL the land already holds under its normalized form counts as skipped, not
-new. No term enters the dictionary. Exit codes are unchanged.
+(depth 0). The row is written with the first window and completed by each
+next one: an interruption only costs the window under way. `completed_at`
+stays empty when a window was abandoned or the command was stopped. The
+command prints `[urlist] query id=<n>` once. An URL the land already holds
+under its normalized form counts as skipped, not new. No term enters the dictionary. Exit codes are unchanged.
 
 > **See also**: the new **Multi-API Search Router** (next section) is the
 > recommended way to seed Lands in MWI v2. `land urlist` is preserved for
@@ -1712,7 +1713,7 @@ worth copying here.
 | `test_65` | Trash: removal all or nothing on the preview fingerprint, restoration with renumbering and waiting links, expiry, refusals that keep the archive, purge and exclusion |
 | `test_66` | `settings show`: one JSON line, a key set in the environment never printed, booleans and numbers as strings, an address without its credentials, a missing attribute listed absent, the environment read first where the engine reads it first, no level check and no database opened |
 | `test_67` | Feeding a land: `split_arg` drops blank pieces, `land addterm` without a term recomputes nothing, `land addurl` lines and counts for created, present and refused URLs, a URL with a comma kept whole by `--path`, `land_relevance` by pages of ids through a commit of another connection |
-| `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per window of `land urlist` with its dates, usage, ranks and provenance, an abandoned window kept without completion, an URL known under its normalized form skipped; no term added by either route |
+| `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per `land urlist` whatever its windows, with its period, usage, ranks and provenance, not completed when a window is abandoned or the command interrupted, an URL known under its normalized form skipped; no term added by either route |
 | `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
 | `test_70` | Text treatments: `land consolidate --ids` (exact selection, refusals, relevance and its stale flag), `--merge` closed, extraction failures counted (an error answer of Mercury included), a page marked before any text extracted and a protected page with a text never rewritten under the three strategies, the mapping of `land normalize` written after the operation, renames towards the trash refused, the Wayback lookup off with `crawl_fallback_archive_org`, texts and excerpt positions kept through the three verbs |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |

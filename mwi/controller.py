@@ -1703,13 +1703,16 @@ class LandController:
             engines. For existing URLs, updates title and published_at if not
             already set. Uses the earlier date when multiple dates are available.
 
-            Each date window (or the single undated query) is traced as one
-            `searchquery` (strategy `urlist`, providers `serpapi:<engine>`,
-            window dates, SerpAPI usage, `completed_at` only when the window
-            ended without error) with a `searchresultlog` and an
-            `expressionquery` row per stored URL, and prints
-            `[urlist] query id=<n>`. An URL already in the land under its
-            normalized form counts as skipped.
+            The command is traced as one `searchquery` (strategy `urlist`,
+            providers `serpapi:<engine>`, dates of the whole period), however
+            many date windows it is cut into. The row is written with the
+            first window and brought up to date by each next one (results,
+            SerpAPI usage, windows done and failed), so that an interruption
+            only costs the window under way; `completed_at` is set when every
+            window ended without error. Each stored URL has one
+            `searchresultlog` (its best rank) and one `expressionquery` row.
+            Prints `[urlist] query id=<n>` once. An URL already in the land
+            under its normalized form counts as skipped.
         """
         import datetime
         import json
@@ -1719,7 +1722,7 @@ class LandController:
         # The SerpAPI adapter's own lookup (C4c, X15), so that `search check`
         # says what this verb finds: UPPER first (env, then settings), then
         # the legacy snake_case settings key and MWI_* env var.
-        from .search.providers.serpapi import _resolve_api_key
+        from .search.providers.serpapi import SerpApiProvider, _resolve_api_key
         api_key = _resolve_api_key(settings)
         if not api_key:
             print('[urlist] SerpAPI key missing — set SERPAPI_API_KEY '
@@ -1746,7 +1749,7 @@ class LandController:
         engine = (getattr(args, 'engine', 'google') or 'google').lower()
         # Engine validity and date-filter capability come from the SerpApiRouter,
         # which is the single source of truth for supported SerpAPI engines.
-        from .serpapi_router import SearchRouter as SerpApiRouter
+        from .serpapi_router import SearchRouter as SerpApiRouter, _build_windows
         if engine not in SerpApiRouter.engines():
             supported = ', '.join(sorted(SerpApiRouter.engines()))
             print(f'[urlist] Unsupported engine "{engine}" — choose {supported}')
@@ -1778,20 +1781,22 @@ class LandController:
 
         added = 0
         skipped = 0
-        windows_traced = 0
+        # The one `searchquery` of the command, created with the first window,
+        # and what SerpAPI did for it, added up window after window.
+        sq: Any = None
+        usage: Dict[str, Any] = {}
         # Provider label of the dated route, in `providers_requested` and in
         # each `searchresultlog.providers`.
         route = f'serpapi:{engine}'
 
         def persist_window(window_start, window_end, results, outcome):
-            """Insert one window's SERP results, then its trace in one
-            transaction: a `searchquery` (dates of the window, usage of
-            SerpAPI, `completed_at` only when the window ended without
-            error), a `searchresultlog` and an `expressionquery` row (depth
-            0) per stored URL. `outcome` is None for a patched fetch that
-            returned a plain list: its usage is unknown. Returns (added,
-            skipped) for the window."""
-            nonlocal added, skipped, windows_traced
+            """Insert one window's SERP results, then add it to the trace of
+            the query in one transaction: the `searchquery` (created by the
+            first window), a `searchresultlog` and an `expressionquery` row
+            (depth 0) per stored URL. `outcome` is None for a patched fetch
+            that returned a plain list: its usage is unknown. Returns
+            (added, skipped) for the window."""
+            nonlocal added, skipped, sq
             batch_added = 0
             batch_skipped = 0
             # Stored URL → [best rank, title, expression], in arrival order.
@@ -1849,50 +1854,56 @@ class LandController:
             # were saved one by one, as before, so that a concurrent writer
             # is never held for the whole window.
             with model.DB.atomic():
-                now = datetime.datetime.now()
                 # found_at is a column of 018: naive UTC (X14), unlike the
                 # local times of the older columns.
                 found_at = datetime.datetime.now(
                     datetime.timezone.utc).replace(tzinfo=None)
-                usage_report = None
-                if outcome is not None:
-                    from .search.providers.serpapi import SerpApiProvider
-                    usage_report = json.dumps({'serpapi': {
-                        'name': 'serpapi',
-                        'calls': outcome.calls,
-                        'errors': outcome.errors,
-                        'status': outcome.status,
-                        'monthly_quota': SerpApiProvider.monthly_quota,
-                    }})
-                completed = outcome is None or outcome.completed
-                sq = model.SearchQuery.create(
-                    land=land,
-                    query=args.query,
-                    strategy='urlist',
-                    language=lang,
-                    num_requested=0,
-                    num_collected=len(pending),
-                    created_at=outcome.started_at if outcome else launched_at,
-                    completed_at=now if completed else None,
-                    usage_report=usage_report,
-                    date_from=_window_bound(window_start),
-                    date_to=_window_bound(window_end),
-                    providers_requested=route,
-                )
-                for url, (rank, title, expression) in pending.items():
-                    model.SearchResultLog.create(
-                        search_query=sq,
-                        url=url,
-                        title=title,
-                        providers=route,
-                        rank_min=rank,
-                        expression=expression,
+                first = sq is None
+                if first:
+                    # The dates were checked by the search that got here.
+                    period = (_build_windows(datestart, dateend, timestep)
+                              if has_date_range else [])
+                    sq = model.SearchQuery.create(
+                        land=land,
+                        query=args.query,
+                        strategy='urlist',
+                        language=lang,
+                        num_requested=0,
+                        created_at=outcome.started_at if outcome else launched_at,
+                        date_from=_window_bound(period[0][0] if period else None),
+                        date_to=_window_bound(period[-1][1] if period else None),
+                        providers_requested=route,
                     )
+                    if outcome is not None:
+                        usage.update(name='serpapi', calls=0, errors=0, status='ok',
+                                     monthly_quota=SerpApiProvider.monthly_quota)
+                        if period:
+                            usage['windows'] = {'step': timestep, 'asked': len(period),
+                                                'done': 0, 'failed': 0}
+                if outcome is not None:
+                    usage['calls'] += outcome.calls
+                    usage['errors'] += outcome.errors
+                    if outcome.errors:
+                        usage['status'] = outcome.status
+                    if 'windows' in usage:
+                        usage['windows']['done' if outcome.completed else 'failed'] += 1
+                    sq.usage_report = json.dumps({'serpapi': usage})
+                for url, (rank, title, expression) in pending.items():
+                    log, created = model.SearchResultLog.get_or_create(
+                        search_query=sq, url=url,
+                        defaults={'title': title, 'providers': route,
+                                  'rank_min': rank, 'expression': expression})
+                    if not created and rank < log.rank_min:
+                        log.rank_min = rank
+                        log.save(only=[model.SearchResultLog.rank_min])
                     model.ExpressionQuery.get_or_create(
                         expression=expression, searchquery=sq,
                         defaults={'depth': 0, 'found_at': found_at})
-            windows_traced += 1
-            print(f'[urlist] query id={sq.id}', flush=True)
+                    sq.num_collected += created
+                sq.save(only=[model.SearchQuery.num_collected,
+                              model.SearchQuery.usage_report])
+            if first:
+                print(f'[urlist] query id={sq.id}', flush=True)
             added += batch_added
             skipped += batch_skipped
             return batch_added, batch_skipped
@@ -1952,8 +1963,11 @@ class LandController:
         # Real runs return [] — every window was persisted by the hook. A
         # patched fetch_serpapi_url_list returning a plain list (legacy
         # tests, external callers) is persisted here instead, as one query.
-        if not windows_traced:
+        if sq is None:
             persist_window(None, None, serp_results, None)
+        if not usage.get('errors'):
+            sq.completed_at = datetime.datetime.now()
+            sq.save(only=[model.SearchQuery.completed_at])
 
         print(
             f'[urlist] Added {added} new URLs, skipped {skipped} (existing or invalid) for land '
