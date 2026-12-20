@@ -7,6 +7,7 @@ import csv
 import os
 import sqlite3
 import sys
+from datetime import datetime
 
 from peewee import JOIN, IntegrityError, fn
 import aiohttp
@@ -2208,6 +2209,22 @@ class LandController:
             else:
                 retry_status = None
 
+        # --retry-before: runs chained under one date never retry a page twice.
+        before_raw = core.get_arg_option('retry_before', args, set_type=str, default=None)
+        retry_before = None
+        if before_raw is not None:
+            if retry_status is None:
+                print('--retry-before requires --retry-status')
+                return 0
+            try:
+                retry_before = datetime.fromisoformat(before_raw)
+            except ValueError:
+                print('--retry-before is not an ISO date: %s' % before_raw)
+                return 0
+            if retry_before.tzinfo is not None:
+                # `fetched_at` is written naive, on the local clock.
+                retry_before = retry_before.astimezone().replace(tzinfo=None)
+
         land = model.Land.get_or_none(model.Land.name == args.name)
         if land is None:
             print('Land "%s" not found' % args.name)
@@ -2253,7 +2270,8 @@ class LandController:
         report: Dict[str, int] = {}
         results = loop.run_until_complete(core.crawl_land(
             land, fetch_limit, http_status, depth,
-            store_html=store_html, retry_status=retry_status, issue_mode=issue_mode,
+            store_html=store_html, retry_status=retry_status, retry_before=retry_before,
+            issue_mode=issue_mode,
             lock_sink=lock_errors.append, query=query, max_depth=max_depth,
             report=report, llm=llm_gate))
         print("%d expressions processed (%d errors)" % results)

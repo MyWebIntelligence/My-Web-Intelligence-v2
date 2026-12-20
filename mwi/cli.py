@@ -157,6 +157,13 @@ def command_input():
                              'fallback (sprint-403) on previously crawled URLs.',
                         default=None,
                         nargs='?')
+    parser.add_argument('--retry-before',
+                        type=str,
+                        dest='retry_before',
+                        help='With --retry-status: only the pages last fetched before this '
+                             'ISO date, so that runs chained under one date never retry a '
+                             'page twice. Without an offset, the local time.',
+                        default=None)
     parser.add_argument('--depth',
                         type=int,
                         help='Only crawl URLs with the specified depth (for land crawl)',

@@ -286,6 +286,7 @@ uv run python mywi.py land crawl --name="MonLand" [--limit=N] [--depth=D] [--htt
 | `--depth` | Ne traiter que les URLs **déjà connues** à cette profondeur. Sans `--depth`, toutes profondeurs sont mélangées. |
 | `--http` | Re-crawler les pages qui avaient échoué avec ce code (ex. `--http=503`). Filtre sur **un seul** code. |
 | `--retry-status` | Re-crawler les pages avec un de ces codes (CSV : `--retry-status=403,429`), **en ignorant `fetched_at`**. Mode backfill cascade. |
+| `--retry-before` | Avec `--retry-status` : seulement les pages lues pour la dernière fois avant cette date ISO. Des reprises enchaînées avec `--limit` sous une même date avancent dans la file au lieu de relire les mêmes pages. |
 | `--fullhtml` | Surcharge la politique d'archivage du Land pour cette session. |
 
 ### 4.3 — Notre exemple : le crawl du Land Mélenchon

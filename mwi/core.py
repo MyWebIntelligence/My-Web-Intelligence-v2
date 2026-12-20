@@ -1785,6 +1785,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
                      depth: Optional[int] = None,
                      store_html: bool = False,
                      retry_status: Optional[list] = None,
+                     retry_before: Optional[datetime] = None,
                      issue_mode: Optional[bool] = None,
                      lock_sink: _LockSink = None,
                      query: Optional[model.SearchQuery] = None,
@@ -1806,6 +1807,9 @@ async def crawl_land(land: model.Land, limit: int = 0,
             selects expressions whose http_status matches any code in the list,
             ignoring fetched_at. Takes precedence over http. Useful to backfill
             the cascade fallback (sprint-403 Sprint 5) on previously crawled URLs.
+        retry_before: With retry_status, leaves out the pages fetched since this
+            naive local date (the clock of `fetched_at`): runs chained under
+            one date move on instead of retrying the same first pages.
         lock_sink: Optional callable handed every lock failure of the crawl
             (``model.is_lock_error``): the ones already counted as errors and
             the ones a helper swallowed while writing media rows. A sink, like
@@ -1858,8 +1862,13 @@ async def crawl_land(land: model.Land, limit: int = 0,
         Priority: retry_status > http > fetched_at IS NULL.
         """
         if retry_status:
-            return (model.Expression.land == land,
-                    model.Expression.http_status.in_(retry_status))
+            retried = (model.Expression.land == land,
+                       model.Expression.http_status.in_(retry_status))
+            if retry_before is None:
+                return retried
+            return retried + (
+                model.Expression.fetched_at.is_null(True)
+                | (model.Expression.fetched_at < retry_before),)
         if http is None:
             return (model.Expression.land == land,
                     model.Expression.fetched_at.is_null(True))

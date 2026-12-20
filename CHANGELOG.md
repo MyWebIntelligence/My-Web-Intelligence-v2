@@ -101,6 +101,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   budget_skipped=… prompt_tokens=… completion_tokens=…`. `budget_skipped`
   counts the pages fetched without a verdict beyond the cap of the run.
 
+### Added — `land crawl --retry-before`: a long retry cut into runs
+
+- **The gap.** `--retry-status` selects the pages by their code alone, in the
+  order of their number. A page that fails again keeps its code: a second run
+  under the same `--limit` read the same first pages, never the next ones.
+- **The change.** `--retry-before <ISO date>`, with `--retry-status` only,
+  leaves out the pages fetched since that date. Runs chained under one date
+  retry each page once, then select nothing. Without it, nothing changes.
+
 ### Added — `land medianalyse` takes the images asked for, and no others
 
 - **Images only.** Sounds and videos are left out of `land medianalyse` and

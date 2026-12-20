@@ -751,6 +751,7 @@ uv run python mywi.py land crawl --name="MyResearchTopic" [--limit=NUMBER] [--ht
 | --limit        | int    | No       |                | Maximum number of URLs to crawl in this run                                 |
 | --http         | str    | No       |                | Re-crawl only pages that previously resulted in this HTTP error (e.g., 503) |
 | --retry-status | str    | No       |                | Comma-separated codes to retry, ignoring `fetched_at` (e.g., `403,429`)     |
+| --retry-before | str    | No       |                | With `--retry-status`: only the pages last fetched before this ISO date (local time without an offset), so that runs chained with `--limit` under one date never retry a page twice |
 | --depth        | int    | No       |                | Only crawl URLs that remain to be crawled at the specified depth            |
 | --query-id     | int    | No       |                | Crawl the pages of this search query of the land only (see below); not with `--depth` |
 | --max-depth    | int    | No       | last depth, else 1 | With `--query-id`: depth aimed at from the query, `0` (its results only) to `3` |

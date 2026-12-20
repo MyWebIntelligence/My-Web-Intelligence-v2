@@ -6,7 +6,7 @@ used to retry the cascade (e.g. all 403s) on previously crawled URLs.
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 
@@ -190,6 +190,72 @@ class TestRetryStatusSelection:
             run(core.crawl_land(land))
 
         assert seen == ["https://rs_default.com/pending"]
+
+
+    def test_retry_before_leaves_the_pages_already_retried(self, fresh_db):
+        """Runs chained under one --retry-before move on: a page fetched again since,
+        still in error, is not selected twice; a 403 never dated is selected."""
+        m = fresh_db["model"]
+        core = fresh_db["core"]
+        land, exprs = _seed_land(m, "rs_before", [
+            ("a", "403", 0), ("b", "403", 0), ("c", "403", 0), ("d", "200", 0)])
+        m.Expression.update(fetched_at=datetime.now() - timedelta(days=1)).execute()
+        m.Expression.update(fetched_at=None).where(
+            m.Expression.id == exprs[2].id).execute()
+        before = datetime.now()
+        seen = []
+
+        async def still_in_error(expr, dictionary, session, store_html=False, issue_mode=None):
+            seen.append(expr.url)
+            m.Expression.update(fetched_at=datetime.now()).where(
+                m.Expression.id == expr.id).execute()
+            return 0
+
+        with patch.object(core, 'crawl_expression_with_media_analysis',
+                          side_effect=still_in_error):
+            totals = [run(core.crawl_land(land, limit=2, retry_status=['403'],
+                                          retry_before=before)) for _ in range(3)]
+
+        assert [url.rsplit("/", 1)[-1] for url in seen] == ["a", "b", "c"]
+        assert totals == [(0, 2), (0, 1), (0, 0)]
+
+
+class TestRetryBeforeOption:
+    """--retry-before: an ISO date, read on the clock fetched_at is written with."""
+
+    @staticmethod
+    def _crawl(fresh_db, name, **options):
+        core, controller = fresh_db["core"], fresh_db["controller"]
+        fresh_db["model"].Land.create(name=name, description="t", lang="fr")
+        received = []
+
+        async def fake_crawl(land, *args, **kwargs):
+            received.append(kwargs)
+            return 0, 0
+
+        with patch.object(core, 'crawl_land', side_effect=fake_crawl):
+            code = controller.LandController.crawl(core.Namespace(name=name, **options))
+        return code, received
+
+    def test_a_dated_instant_becomes_the_local_clock(self, fresh_db):
+        instant = datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)
+        _, received = self._crawl(fresh_db, "rb_utc", retry_status="403",
+                                  retry_before=instant.isoformat())
+        assert received[0]['retry_before'] == instant.astimezone().replace(tzinfo=None)
+
+    def test_absent_nothing_changes(self, fresh_db):
+        _, received = self._crawl(fresh_db, "rb_none", retry_status="403")
+        assert received[0]['retry_before'] is None
+
+    def test_refused_without_codes_or_unreadable(self, fresh_db, capsys):
+        code, received = self._crawl(fresh_db, "rb_alone", retry_before="2026-12-20")
+        assert (code, received) == (0, [])
+        code, received = self._crawl(fresh_db, "rb_bad", retry_status="403",
+                                     retry_before="hier")
+        assert (code, received) == (0, [])
+        out = capsys.readouterr().out
+        assert "--retry-before requires --retry-status" in out
+        assert "--retry-before is not an ISO date" in out
 
 
 class TestControllerParsing:
