@@ -528,7 +528,8 @@ class MercuryReadablePipeline:
             )
             if extracted and len(extracted.strip()) > 100:
                 meta = await asyncio.get_event_loop().run_in_executor(
-                    None, lambda: trafilatura.extract_metadata(html)
+                    None, lambda: trafilatura.extract_metadata(
+                        html, default_url=url, extensive=False)
                 )
                 return MercuryResult(
                     title=meta.title if meta else None,

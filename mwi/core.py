@@ -694,6 +694,37 @@ def prefer_earlier_datetime(
     return candidate if candidate < current_value else current_value
 
 
+def publication_date(html: Optional[str], url: str) -> Optional[datetime]:
+    """The day a page says it was published, or None.
+
+    Trafilatura reads the metadata, the structured data, the address and the
+    dated markup of the page. Its extensive search is off: it takes a year
+    met anywhere for a date, and dated every video page of a network 1
+    January 2000. A date that is unknown stays empty.
+    """
+    if not html:
+        return None
+    try:
+        meta = trafilatura.extract_metadata(html, default_url=url, extensive=False)
+        return datetime.strptime(meta.date, '%Y-%m-%d') if meta and meta.date else None
+    except Exception as e:
+        print(f"Publication date not read for {url}: {e}")
+        return None
+
+
+def _date_expression(expression: model.Expression, html: Optional[str]) -> list:
+    """Date a crawled page from its HTML; the earlier date wins, as with the
+    results of a search. Returns the columns to add to the save of the row."""
+    stored = expression.published_at
+    if stored is not None and not isinstance(stored, datetime):
+        return []
+    earliest = prefer_earlier_datetime(stored, publication_date(html, str(expression.url)))
+    if earliest == stored:
+        return []
+    expression.published_at = earliest
+    return [model.Expression.published_at]
+
+
 # Statuses of SEO Rank that refuse the key or the account (401, 402, 403):
 # another try costs a request and changes nothing, so none is made.
 SEORANK_NO_RETRY_STATUSES = (401, 402, 403)
@@ -2386,6 +2417,7 @@ async def crawl_expression_with_media_analysis(
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
         written.append(model.Expression.html)
+    written += _date_expression(expression, raw_html)
 
     # Step 2: extract content from whichever raw_html we got (live or archived)
     writes: list = []
@@ -2871,6 +2903,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
         written.append(model.Expression.html)
+    written += _date_expression(expression, raw_html)
 
     content, links = _extract_content_and_links(
         raw_html, expression, source_method=fetch_result.method_used,

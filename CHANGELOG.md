@@ -5,6 +5,18 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Fixed — the publication date of a crawled page
+
+- **`land crawl` writes `expression.published_at`.** The crawl kept the
+  title, the language and the text of a page and dropped its date: only a
+  dated search result or `land readable` ever filled the column. The date
+  is the one the page declares (metadata, structured data, address, dated
+  markup); the earlier of it and the date already stored is kept. A page
+  that declares none stays empty: the extensive search of Trafilatura,
+  which takes a year met in the page for a date, is not used, in
+  `land readable` either. Pages crawled before keep their empty date until
+  they are fetched again.
+
 ### Migration 018 — phase C schema (action required)
 
 - **Run `db migrate` once, after a backup.** Migration 018 is additive: no
