@@ -202,7 +202,7 @@ def command_input():
                         default=None)
     parser.add_argument('--report',
                         type=str,
-                        help='For land resolution|redomain|malformed: write every row '
+                        help='For land resolution|redomain|malformed|unshorten: write every row '
                              'of the report to PATH (CSV). For land linkcode: write '
                              'the codes there. For land linkbench: the outcome of '
                              'each link.',
@@ -651,6 +651,7 @@ def dispatch(args):
             'resolution': upkeep.resolution,
             'redomain': upkeep.redomain,
             'malformed': upkeep.malformed,
+            'unshorten': upkeep.unshorten,
             # Study of link coding: a frozen sample, then its codes.
             'linkdraw': link_study.linkdraw,
             'linkcode': link_study.linkcode,

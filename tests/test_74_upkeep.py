@@ -296,8 +296,16 @@ class TestRedomain:
 
     def test_pages_that_lose_their_account_are_counted(self, land, capsys):
         m, lnd = land
-        page(m, lnd, 'https://www.youtube.com/watch?v=1', 'youtube.com/@Ana')
+        page(m, lnd, 'https://twitter.com/intent/tweet?text=a', 'twitter.com/intent')
         assert preview(capsys, upkeep.redomain)['less_precise'] == 1
+
+    def test_the_channel_the_page_named_is_kept(self, land, capsys):
+        # The crawl reads the channel of a video in its page, not in its
+        # address (2026-12-21): a recompute from the address keeps it.
+        m, lnd = land
+        page(m, lnd, 'https://www.youtube.com/watch?v=1', 'youtube.com/@Ana')
+        values = preview(capsys, upkeep.redomain)
+        assert (values['to_move'], values['kept_html'], values['less_precise']) == (0, 1, 0)
 
     def test_unknown_land(self, land, capsys):
         assert upkeep.redomain(args(name='absent', dry_run='TRUE')) == 0

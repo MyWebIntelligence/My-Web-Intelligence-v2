@@ -1,4 +1,5 @@
-"""Upkeep of a land: `land resolution`, `land redomain`, `land malformed`.
+"""Upkeep of a land: `land resolution`, `land redomain`, `land malformed`,
+`land unshorten`.
 
 `resolution` measures, platform by platform, what the stored HTML adds to the
 address when a page is given its domain; it writes nothing. `redomain` and
@@ -9,6 +10,7 @@ computes again is another one.
 Each verb prints one machine line, `Report: {json}`, last; `--report PATH`
 also writes every row as CSV.
 """
+import asyncio
 import contextlib
 import csv
 import hashlib
@@ -18,9 +20,12 @@ from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import urlsplit
 
+import aiohttp
 from peewee import fn
 
-from . import core, model, trash
+import settings
+
+from . import core, model, shorteners, trash
 
 Row = dict[str, Any]
 
@@ -173,8 +178,10 @@ def _redomain_rows(con: sqlite3.Connection, land_id: int) -> tuple:
     Returns:
         The number of pages read, and one row per differing page with its
         decision: `move`; `kept_html` when the stored domain is the one the
-        stored HTML gives (`heuristic update --html`); `refused` when the
-        address has no host to make a domain of.
+        stored HTML gives (`heuristic update --html`), or an author the page
+        named when it was read and its address does not (a YouTube video,
+        `core.found_in_page`); `refused` when the address has no host to make
+        a domain of.
     """
     rows = []
     pages = con.execute(
@@ -192,6 +199,8 @@ def _redomain_rows(con: sqlite3.Connection, land_id: int) -> tuple:
             html = con.execute('SELECT html FROM expression WHERE id = ?',
                                (ident,)).fetchone()[0]
             if html and core.domain_from_html(url, html) == old:
+                decision = 'kept_html'
+            elif core.found_in_page(url, old):
                 decision = 'kept_html'
         rows.append({'page_id': ident, 'address': url, 'old_id': old_id,
                      'old_domain': old, 'new_domain': new,
@@ -418,4 +427,109 @@ def malformed(args: core.Namespace) -> int:
         'shown': sorted(rows, key=lambda r: (r['decision'] == 'keep',
                                              r['page_id']))[:SHOWN],
         **({} if dry else {'removed': len(pages)})})
+    return 1
+
+
+# --- land unshorten ---------------------------------------------------------
+
+UNSHORTEN_COLUMNS = ('page_id', 'address', 'destination', 'decision', 'into_id')
+DECISIONS = ('renamed', 'merged', 'unresolved', 'protected', 'removed',
+             'not_crawlable', 'error')
+
+
+def _short_pages(land: model.Land) -> list:
+    """(id, address) of the pages of the land at a shortened address, by number."""
+    query = (model.Expression.select(model.Expression.id, model.Expression.url)
+             .where(model.Expression.land == land)
+             .order_by(model.Expression.id).tuples())
+    return [(ident, str(url)) for ident, url in query if shorteners.is_short(str(url))]
+
+
+def _walled_pages(land: model.Land) -> list:
+    """The pages of the land, not protected, whose text is the notice of X."""
+    text = model.Expression.readable
+    query = (model.Expression.select()
+             .where(model.Expression.land == land, text.is_null(False),
+                    fn.length(text) < core._X_NOTICE_LENGTH,
+                    ~model.protected())
+             .order_by(model.Expression.id))
+    return [page for page in query
+            if core.is_walled(str(page.url), str(page.readable))]
+
+
+async def _follow_all(pages: list) -> list:
+    """Follow the shortened address of each page; one row per page."""
+    rows: list = []
+    semaphore = asyncio.Semaphore(max(1, int(settings.parallel_connections)))
+    async with aiohttp.ClientSession() as session:
+        async def one(ident: int) -> None:
+            async with semaphore:
+                page = model.Expression.get_or_none(model.Expression.id == ident)
+                if page is None:
+                    return
+                row = {'page_id': ident, 'address': str(page.url),
+                       'destination': '', 'into_id': ''}
+                try:
+                    decision, kept = await core.follow_short_address(
+                        page, session, reset_status=page.fetched_at is not None)
+                except Exception as exc:  # one page, not the run
+                    print(f'Page #{ident} not followed: {exc}')
+                    decision, kept = 'error', page
+                if decision in ('renamed', 'merged'):
+                    row['destination'] = str(kept.url)
+                if decision == 'merged':
+                    row['into_id'] = kept.id
+                rows.append({**row, 'decision': decision})
+        await asyncio.gather(*(one(ident) for ident, _ in pages))
+    return sorted(rows, key=lambda r: r['page_id'])
+
+
+def unshorten(args: core.Namespace) -> int:
+    """Give the pages of a land at a shortened address the address it leads
+    to, then take away the text of the pages that hold the notice of X.
+
+    A dry run counts both, asks no shortener and writes nothing. A real run
+    asks each shortener where it leads (`core.follow_short_address`): the
+    page is renamed, or merged into the page of the land at its destination,
+    each in its own transaction; a page already read is read again by the
+    next crawl. Merges are not reversible: back the database up first.
+    `--report` writes one row per shortened page.
+
+    Args:
+        args: `name` (land), `dry_run`, `limit` (pages followed at most),
+            `report` (CSV path).
+
+    Returns:
+        int: 1 when the counts were shown or the run done; 0 with the reason
+        when the land is unknown.
+    """
+    try:
+        land = _land(args)
+    except Refused as exc:
+        print('Refused: %s' % exc)
+        return 0
+    dry = core.get_dryrun(args)
+    limit = core.get_arg_option('limit', args, set_type=int, default=None)
+    pages = _short_pages(land)
+    if limit:
+        pages = pages[:limit]
+    if dry:
+        hosts = Counter(shorteners.host(url) for _, url in pages)
+        _report({'dry_run': True, 'short': len(pages),
+                 'hosts': dict(sorted(hosts.items(), key=lambda kv: (-kv[1], kv[0]))),
+                 'walls': len(_walled_pages(land))})
+        return 1
+    rows = asyncio.run(_follow_all(pages))
+    _write_csv(args, UNSHORTEN_COLUMNS, rows)
+    emptied = 0
+    for page in _walled_pages(land):
+        with model.DB.atomic('IMMEDIATE'):
+            if model.is_protected(page.id):
+                continue
+            page.save(only=core.empty_text(page))
+            emptied += 1
+    decisions = Counter(r['decision'] for r in rows)
+    _report({'dry_run': False, 'short': len(pages),
+             **{decision: decisions[decision] for decision in DECISIONS},
+             'emptied': emptied})
     return 1

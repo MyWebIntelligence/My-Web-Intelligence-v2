@@ -28,7 +28,7 @@ from peewee import IntegrityError, JOIN, ModelSelect
 import trafilatura
 
 import settings
-from . import body_links, link_context
+from . import body_links, link_context, shorteners
 from . import model
 from .export import DEFAULT_LINK_PROFILE, Export
 from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
@@ -2260,6 +2260,13 @@ async def crawl_expression_with_media_analysis(
           query crawl at its last level), the stored outgoing links stay.
     """
     print(f"Crawling expression #{expression.id} with media analysis: {expression.url}")
+    if shorteners.is_short(str(expression.url)):
+        decision, destination_page = await follow_short_address(expression, session)
+        if decision == 'merged':
+            print(f"Expression #{expression.id} merged into #{destination_page.id}, "
+                  "the page it leads to")
+            return 1
+        expression = destination_page
     written = list(_CRAWL_FETCH_COLUMNS)
     expression.fetched_at = model.datetime.datetime.now()
 
@@ -2279,6 +2286,7 @@ async def crawl_expression_with_media_analysis(
         expression.html = _maybe_truncate_html(raw_html)
         written.append(model.Expression.html)
     written += _date_expression(expression, raw_html)
+    written += _domain_from_page(expression, raw_html)
 
     # Step 2: extract content from whichever raw_html we got (live or archived)
     writes: list = []
@@ -2286,6 +2294,10 @@ async def crawl_expression_with_media_analysis(
         raw_html, expression, source_method=fetch_result.method_used,
         media_writes=writes,
     )
+    walled = bool(content) and is_walled(str(expression.url), content)
+    if walled:
+        print(f"Expression #{expression.id}: X served a notice, not the page")
+        content = None
 
     if not content and fetch_result.html is None:
         print(
@@ -2367,11 +2379,13 @@ async def crawl_expression_with_media_analysis(
         _save_crawled(expression, written, writes)
         return 1
     else:
-        if fetch_result.html is not None:
+        if fetch_result.html is not None and not walled:
             # We had HTML but extraction yielded nothing usable
             print(
                 f"All extraction methods failed for {expression.url}. Final status: "
                 f"{expression.http_status}")
+        if walled and not model.is_protected(expression.id):
+            written += empty_text(expression)
         expression.save(only=written)
         return 0
 
@@ -2909,6 +2923,105 @@ def extract_md_links(md_content: str, base_url: Optional[str] = None):
         list: A list of URL strings (duplicates preserved; caller dedups).
     """
     return link_context.extract_markdown_links(md_content or "", base_url)
+
+
+# What X serves to a client without JavaScript instead of a post, in the
+# languages it was seen in. A page whose whole text is this notice has none.
+_X_HOSTS = ('x.com', 'twitter.com', 't.co')
+_X_NOTICES = ('JavaScript is disabled in this browser',
+              'JavaScript est désactivé dans ce navigateur')
+_X_NOTICE_LENGTH = 1000
+_TEXT_COLUMNS = [model.Expression.readable, model.Expression.readable_at,
+                 model.Expression.approved_at, model.Expression.relevance]
+
+
+def is_walled(url: str, text: str) -> bool:
+    """True when `text`, read at `url`, is the notice of X and nothing more."""
+    host = _host_key(url)
+    if not any(host == h or host.endswith('.' + h) for h in _X_HOSTS):
+        return False
+    return len(text) < _X_NOTICE_LENGTH and any(n in text for n in _X_NOTICES)
+
+
+def empty_text(expression: model.Expression) -> list:
+    """Take the text of a page away, and what was computed from it; returns
+    the columns to save. The caller checks that the page is not protected."""
+    for column in _TEXT_COLUMNS:
+        setattr(expression, column.name, None)
+    return list(_TEXT_COLUMNS)
+
+
+def _domain_from_page(expression: model.Expression, raw_html: Optional[str]) -> list:
+    """Give a page of a listed platform whose address names no author (a
+    YouTube video) the domain its page names; returns the columns to save."""
+    url = str(expression.url)
+    if not raw_html or not _needs_html(url):
+        return []
+    found = domain_from_html(url, raw_html)
+    if not found or found == expression.domain.name:
+        return []
+    expression.domain = model.Domain.get_or_create(name=found)[0]
+    return [model.Expression.domain]
+
+
+def found_in_page(url: str, domain: Optional[str]) -> bool:
+    """True when `domain` is an author of the platform of `url` that only the
+    page could give: the address names none, and the rule of the platform
+    reads `domain` as an author (`youtube.com/@rtl`, not the `twitter.com/
+    intent` of an older rule). A recompute from the address alone keeps it."""
+    if not domain or '/' not in domain or not _needs_html(url):
+        return False
+    rule = _platform_rule(_host_key(domain.split('/', 1)[0]))
+    return (rule is not None and rule is _platform_rule(_host_key(url))
+            and domain_from_url('https://' + domain) == domain)
+
+
+async def follow_short_address(expression: model.Expression,
+                               session: aiohttp.ClientSession, *,
+                               reset_status: bool = False
+                               ) -> Tuple[str, model.Expression]:
+    """Give a page at a shortened address (t.co...) the address it leads to.
+
+    The page is renamed to its destination, the short address kept in
+    `original_url`; when the land already holds the destination, the page
+    is merged into it, links and provenance carried. `reset_status` asks the
+    next crawl to read the page again at its new address.
+
+    Returns:
+        The decision and the page to go on with: `renamed` (the page),
+        `merged` (the page it was merged into), or the page left as it is
+        with `unresolved` (no destination), `protected` (coded, corrected,
+        marked or assigned), `removed` (the destination is in the trash of
+        the land) or `not_crawlable` (only its domain is the destination's).
+    """
+    from mwi import normalize_pipeline
+    from mwi.url_normalizer import normalize_url
+    url = str(expression.url)
+    destination = shorteners.rewrite(url)
+    if destination is None:
+        destination = await shorteners.resolve(url, session)
+    if destination is None or normalize_url(destination) == url:
+        return 'unresolved', expression
+    destination = normalize_url(destination)
+    if model.is_protected(expression.id):
+        return 'protected', expression
+    if not is_crawlable(destination):
+        expression.domain = model.Domain.get_or_create(
+            name=get_domain_name(destination))[0]
+        expression.save(only=[model.Expression.domain])
+        return 'not_crawlable', expression
+    land = expression.land
+    with model.DB.atomic('IMMEDIATE'):
+        if _removed_from_land(land, destination):
+            return 'removed', expression
+        existing = model.Expression.get_or_none(
+            model.Expression.url == destination, model.Expression.land == land)
+        if existing is not None and existing.id != expression.id:
+            if normalize_pipeline._merge_one(expression, existing) is None:
+                return 'protected', expression
+            return 'merged', existing
+        normalize_pipeline._rename_one(expression, destination, reset_status)
+    return 'renamed', expression
 
 
 def add_expression(land: model.Land, url: str,
@@ -4061,6 +4174,8 @@ def update_heuristic(land: Optional[model.Land] = None, *,
         else:
             new_domain = domain_from_url(url)
         current = (domains.get(expression.domain_id) or {}).get('name')
+        if '/' not in new_domain and found_in_page(url, current):
+            continue  # nothing better than the author the page named
         if new_domain != current:
             pending.append((expression, new_domain))
 

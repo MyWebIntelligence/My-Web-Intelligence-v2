@@ -2125,6 +2125,17 @@ uv run python mywi.py land redomain --name MyLand --expect 0123456789abcdef
 
 The dry run writes nothing and prints the fingerprint of its plan. The second command applies that plan or nothing. A domain read in the stored HTML is kept, and so is the domain of an address without host; the report counts both, and the pages that would lose the name of their account. If the run is cut, give the same command again: what the journal says done is not done twice. Former domains left without a page stay in the `domain` table.
 
+## Follow shortened addresses
+
+A link through a shortener (t.co, bit.ly, youtu.be...) gives a page of the shortener. The crawl follows such an address before it reads the page: the page takes the address it leads to, or is merged into the page of the land already there. For the pages stored before, back up the database first:
+
+```bash
+uv run python mywi.py land unshorten --name MyLand --dry-run TRUE
+uv run python mywi.py land unshorten --name MyLand --report unshorten.csv
+```
+
+The dry run counts the shortened pages by shortener, and the pages whose text is the notice X shows to a client without JavaScript; it asks nothing of the network. The real run asks each shortener where it leads, renames or merges each page in its own transaction, and takes the notice of X away from the pages that hold it; a page coded, corrected, to review or assigned is left as it is. A page already read is read again at its new address by the next crawl. Merges are not reversible. `--limit` bounds the pages followed; `--report` writes one row per shortened page with its decision.
+
 ## Clear malformed addresses
 
 A link badly cut in a page leaves an address such as `https://a.org/x)(b`. List them, then send to the trash those that nothing holds:

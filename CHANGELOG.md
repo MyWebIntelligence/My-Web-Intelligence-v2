@@ -5,6 +5,29 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Fixed — shortened addresses, video channels and the notice of X
+
+- **A page at a shortened address takes the address it leads to.** A link
+  through t.co, bit.ly, youtu.be or another known shortener made a page
+  of the shortener, grouped under its domain. The crawl now asks the
+  shortener where it leads, without following it, and the page takes that
+  address, the short one kept in `original_url`; when the land already
+  holds the destination, the page is merged into it with its links. A
+  page coded, corrected, to review or assigned, a destination in the
+  trash and a shortener that does not answer leave the page as it was.
+  youtu.be is rewritten into the address of the video, with no request.
+- **A video takes its channel from its page.** The address of a YouTube
+  video does not name its channel: the crawl reads it in the page fetched
+  (`itemprop="author"`), as `heuristic update --html` does, for every
+  platform of the heuristics table whose address names no author.
+  `land redomain` and `heuristic update` keep a domain found so.
+- **The notice of X is not the text of a page.** X answers a client
+  without JavaScript with a notice instead of the post. The crawl keeps no
+  text of such a page, and takes away the text stored before.
+- **`land unshorten --name LAND`** applies both to the pages already
+  stored: shortened addresses followed, notices of X taken away. Its dry
+  run counts them without a request.
+
 ### Fixed — the publication date of a crawled page
 
 - **`land crawl` writes `expression.published_at`.** The crawl kept the
