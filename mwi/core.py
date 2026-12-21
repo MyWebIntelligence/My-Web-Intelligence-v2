@@ -4234,8 +4234,10 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
                                     minrel: Optional[int] = None) -> Dict[str, str]:
     """Fetch HTML for opaque-host expressions that have no stored html.
 
-    Selects expressions with ``html IS NULL`` on an opaque platform (optionally
-    land-scoped, capped at ``limit`` fetches) and retrieves each through the
+    Selects expressions with ``html IS NULL`` on an opaque platform whose
+    domain is not yet an author found in its page (:func:`found_in_page`),
+    optionally land-scoped and capped at ``limit`` fetches, and retrieves each
+    through the
     full fetch cascade (aiohttp → curl_cffi → archive.org; Playwright only when
     opted in) over a single shared aiohttp session, bounded by
     ``settings.parallel_connections``. Returns ``{url: html}`` for successful
@@ -4252,9 +4254,12 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
     if minrel is not None:
         query = query.where(model.Expression.relevance >= minrel)
     targets = []
+    domains = {d.id: d.name for d in model.Domain.select(model.Domain.id, model.Domain.name)}
     for expression in query:
         url = str(expression.url)
-        if _needs_html(url):  # only fetch where the URL didn't resolve the entity
+        # Only where the URL didn't resolve the entity, and the page did not
+        # either: a run bounded by `limit` moves on to the pages left.
+        if _needs_html(url) and not found_in_page(url, domains.get(expression.domain_id)):
             targets.append(url)
             if limit and len(targets) >= limit:
                 break  # stop scanning early: no full-table walk on big lands

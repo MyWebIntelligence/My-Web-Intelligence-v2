@@ -401,3 +401,23 @@ def test_a_consent_screen_gives_no_domain():
     youtube = ("<html><body><span itemprop='author'><link itemprop='url' "
                "href='https://consent.youtube.com/m'></span></body></html>")
     assert core.domain_from_html("https://www.youtube.com/watch?v=x", youtube) is None
+
+
+def test_the_catch_up_reads_again_no_page_whose_channel_is_known(fresh_db):
+    # A run bounded by --limit must move on: a video whose channel was read
+    # is not fetched again (2026-12-21: YouTube answered 429 to the reruns).
+    from mwi.fetcher import FetchResult
+    m, core = fresh_db["model"], fresh_db["core"]
+    land = _land(m)
+    _page(m, land, "https://www.youtube.com/watch?v=a", "www.youtube.com/@rtl_france")
+    _page(m, land, "https://www.youtube.com/watch?v=b", "www.youtube.com")
+    fetched = []
+
+    async def fetch(url, session=None, **kw):
+        fetched.append(url)
+        return FetchResult(url=url, status_code='200', html=WATCH, method_used='aiohttp')
+
+    with patch.object(core, 'fetch_html', side_effect=fetch):
+        html_map = asyncio.run(core.fetch_missing_opaque_html(land, limit=1))
+    assert fetched == ["https://www.youtube.com/watch?v=b"]
+    assert list(html_map) == fetched
