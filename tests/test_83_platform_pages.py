@@ -432,6 +432,14 @@ def test_an_accented_channel_is_kept_whole():
             == "www.youtube.com/@ChaîneÉtéExemple")
 
 
+def test_a_relative_author_is_read_from_the_oembed_endpoint():
+    # 2026-12-21: 8 answers of 1 519 named "/@nytimes"; a page on
+    # m.youtube.com must not make a channel of its own host.
+    from mwi import core
+    for url in ("https://www.youtube.com/watch?v=a", "https://m.youtube.com/watch?v=a"):
+        assert core.channel_from_author(url, "/@nytimes") == "www.youtube.com/@nytimes"
+
+
 def test_an_author_of_another_site_is_not_a_channel():
     from mwi import core
     url = "https://www.youtube.com/watch?v=a"

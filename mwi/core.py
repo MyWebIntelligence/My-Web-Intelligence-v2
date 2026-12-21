@@ -4276,14 +4276,17 @@ def channel_from_author(url: str, author_url: Optional[str]) -> Optional[str]:
     """The channel an oEmbed ``author_url`` names for the page at ``url``.
 
     The author must be on the page's own platform and name an entity
-    (``youtube.com/@name``, not the bare host). The address is
-    percent-encoded first: the rules read ``%C3%89``, not ``É``, and an
-    accented name would otherwise be cut at its first accent.
+    (``youtube.com/@name``, not the bare host). A relative author
+    (``/@name``) is read from the oEmbed endpoint, not from the page, whose
+    host may be ``m.youtube.com``. The address is percent-encoded first: the
+    rules read ``%C3%89``, not ``É``, and an accented name would otherwise be
+    cut at its first accent.
     """
     if not author_url or not author_url.strip():
         return None
-    encoded = quote(author_url.strip(), safe=':/@?=&%#')
     rule = _platform_rule(_host_key(url))
+    base = (rule or {}).get('oembed') or url
+    encoded = quote(urljoin(base, author_url.strip()), safe=':/@?=&%#')
     if rule is None or _platform_rule(_host_key(encoded)) is not rule:
         return None
     channel = domain_from_url(encoded)
