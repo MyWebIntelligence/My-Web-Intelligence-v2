@@ -387,3 +387,15 @@ def test_unshorten_refuses_an_unknown_land(fresh_db, capsys):
     assert upkeep.unshorten(Namespace(name="absent", dry_run="TRUE", report=None,
                                       limit=None)) == 0
     assert "not found" in capsys.readouterr().out
+
+
+def test_a_consent_screen_gives_no_domain():
+    # Google answers a client in Europe with its consent screen: its
+    # canonical address is that screen's, not the article's.
+    from mwi import core
+    page = ("<html><head><link rel='canonical' href='https://consent.google.com/ml"
+            "?continue=https://news.google.com/articles/x'></head><body></body></html>")
+    assert core.domain_from_html("https://news.google.com/articles/x", page) is None
+    youtube = ("<html><body><span itemprop='author'><link itemprop='url' "
+               "href='https://consent.youtube.com/m'></span></body></html>")
+    assert core.domain_from_html("https://www.youtube.com/watch?v=x", youtube) is None

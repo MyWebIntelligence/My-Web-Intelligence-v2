@@ -3414,20 +3414,31 @@ def editorial_url_from_html(html: str, base_url: str,
     return extractor(soup, base_url)
 
 
+# The consent screens a platform shows a client in Europe instead of the page:
+# what their HTML names is the screen, never the author of the page.
+_CONSENT_HOSTS = ('consent.google.com', 'consent.youtube.com',
+                  'consent.yahoo.com', 'guce.yahoo.com')
+
+
 def domain_from_html(url: str, html: str) -> Optional[str]:
     """Resolve the logical domain from the page HTML.
 
     Looks up the page host's platform rule, applies its declared HTML signal via
     :func:`editorial_url_from_html` to recover a better editorial URL, then
     re-resolves it through :func:`domain_from_url`. Returns ``None`` when the
-    host is unlisted or the signal yields nothing, so the caller can fall back
-    to the URL heuristic.
+    host is unlisted, the signal yields nothing or names a consent screen, so
+    the caller can fall back to the URL heuristic.
     """
     rule = _platform_rule(_host_key(url))
     if not rule:
         return None
     editorial_url = editorial_url_from_html(html, url, rule.get('html', 'canonical'))
-    return domain_from_url(editorial_url) if editorial_url else None
+    if not editorial_url:
+        return None
+    host = _host_key(editorial_url)
+    if any(host == h or host.endswith('.' + h) for h in _CONSENT_HOSTS):
+        return None
+    return domain_from_url(editorial_url)
 
 
 def _needs_html(url: str) -> bool:

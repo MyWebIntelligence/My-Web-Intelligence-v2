@@ -20,7 +20,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   video does not name its channel: the crawl reads it in the page fetched
   (`itemprop="author"`), as `heuristic update --html` does, for every
   platform of the heuristics table whose address names no author.
-  `land redomain` and `heuristic update` keep a domain found so.
+  `land redomain` and `heuristic update` keep a domain found so. The
+  consent screen Google or Yahoo shows a client in Europe instead of the
+  page gives no domain.
 - **The notice of X is not the text of a page.** X answers a client
   without JavaScript with a notice instead of the post. The crawl keeps no
   text of such a page, and takes away the text stored before.
