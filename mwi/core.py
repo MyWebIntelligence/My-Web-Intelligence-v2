@@ -2972,8 +2972,9 @@ def found_in_page(url: str, domain: Optional[str]) -> bool:
     if not domain or '/' not in domain or not _needs_html(url):
         return False
     rule = _platform_rule(_host_key(domain.split('/', 1)[0]))
+    # Percent-encoded, as in an address: the rules read `%C3%89`, not `É`.
     return (rule is not None and rule is _platform_rule(_host_key(url))
-            and domain_from_url('https://' + domain) == domain)
+            and domain_from_url('https://' + quote(domain, safe='/@')) == domain)
 
 
 async def follow_short_address(expression: model.Expression,

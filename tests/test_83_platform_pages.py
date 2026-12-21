@@ -316,6 +316,8 @@ def test_an_old_name_that_is_no_author_is_not_kept(fresh_db):
                                   "www.youtube.com/channel")
     assert core.found_in_page("https://www.youtube.com/watch?v=x",
                               "www.youtube.com/@rtl_france")
+    assert core.found_in_page("https://www.youtube.com/watch?v=x",
+                              "www.youtube.com/@ChaîneÉtéExemple")
     assert not core.found_in_page("https://www.lemonde.fr/a", "www.youtube.com/@rtl")
 
 
