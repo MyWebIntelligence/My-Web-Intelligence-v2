@@ -1417,7 +1417,10 @@ Options:
   `rel_author` / `ldjson_publisher`), instead of the URL.
 - `--fetch-missing` — with `--html`, fetch HTML on the fly for listed-host pages
   with no stored HTML. **Requires an explicit `--limit`**; the HTML is used, not
-  persisted.
+  persisted. A platform that declares an `oembed` endpoint (YouTube) is not
+  read in its pages: its oEmbed answer names the channel (`author_url`), and
+  the run prints how many were read, refused (429), without author or in
+  error. `--limit` bounds the oEmbed requests and the page fetches each.
 
 No database migration is required.
 

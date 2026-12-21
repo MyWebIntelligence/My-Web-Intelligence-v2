@@ -4136,6 +4136,7 @@ def update_heuristic(land: Optional[model.Land] = None, *,
                      use_html: bool = False, fetch_missing: bool = False,
                      limit: Optional[int] = None,
                      html_map: Optional[Dict[str, str]] = None,
+                     author_map: Optional[Dict[str, str]] = None,
                      only_listed: bool = True, dry_run: bool = False,
                      minrel: Optional[int] = None, chunk: int = 500) -> int:
     """Re-group expressions of LISTED platforms from the heuristics table.
@@ -4153,8 +4154,11 @@ def update_heuristic(land: Optional[model.Land] = None, *,
       (``Expression.html`` or a pre-fetched ``html_map``) instead of the URL.
     - ``html_map``: ``{url: html}`` of volatile HTML fetched by the caller (see
       :func:`fetch_missing_opaque_html`).
+    - ``author_map``: ``{url: author_url}`` named by a platform's oEmbed
+      answer (see :func:`fetch_missing_channels`); with ``use_html``, a
+      channel it names wins over the page.
     - ``fetch_missing``: accepted for call symmetry; the network fetch is done by
-      the caller and passed via ``html_map``.
+      the caller and passed via ``html_map`` and ``author_map``.
     - ``dry_run``: report what WOULD change (count + sample) and write nothing.
 
     Writes are batched in chunked transactions (WAL single-writer friendly)
@@ -4164,6 +4168,7 @@ def update_heuristic(land: Optional[model.Land] = None, *,
     """
     written = [model.Expression.domain]
     html_map = html_map or {}
+    author_map = author_map or {}
     query = model.Expression.select().order_by(model.Expression.id)
     if land is not None:
         query = query.where(model.Expression.land == land)
@@ -4180,7 +4185,11 @@ def update_heuristic(land: Optional[model.Land] = None, *,
         listed = _is_opaque(url)
         if only_listed and not listed:
             continue  # heuristic touches only listed platforms — never global
-        if use_html and listed:
+        channel = (channel_from_author(url, author_map[url])
+                   if use_html and listed and url in author_map else None)
+        if channel:
+            new_domain = channel
+        elif use_html and listed:
             new_domain = resolve_domain(
                 expression, html=(expression.html or html_map.get(url)))
         else:
@@ -4229,6 +4238,118 @@ def update_heuristic(land: Optional[model.Land] = None, *,
     return updated
 
 
+def _missing_targets(land: Optional[model.Land], limit: Optional[int],
+                     minrel: Optional[int], *, oembed: bool) -> List[str]:
+    """Addresses of opaque-host pages whose author is still unknown.
+
+    ``html IS NULL``, an HTML signal still needed (:func:`_needs_html`), a
+    domain that is not yet an author found in the page (:func:`found_in_page`),
+    and a platform with (``oembed=True``) or without an oEmbed endpoint. In id
+    order, capped at ``limit``.
+    """
+    query = (model.Expression
+             .select()
+             .where(model.Expression.html.is_null(True))
+             .order_by(model.Expression.id))  # deterministic selection (JOSS)
+    if land is not None:
+        query = query.where(model.Expression.land == land)
+    if minrel is not None:
+        query = query.where(model.Expression.relevance >= minrel)
+    targets: List[str] = []
+    domains = {d.id: d.name for d in model.Domain.select(model.Domain.id, model.Domain.name)}
+    for expression in query:
+        url = str(expression.url)
+        # Only where the URL didn't resolve the entity, and the page did not
+        # either: a run bounded by `limit` moves on to the pages left.
+        if not _needs_html(url) or found_in_page(url, domains.get(expression.domain_id)):
+            continue
+        rule = _platform_rule(_host_key(url)) or {}
+        if bool(rule.get('oembed')) != oembed:
+            continue
+        targets.append(url)
+        if limit and len(targets) >= limit:
+            break  # stop scanning early: no full-table walk on big lands
+    return targets
+
+
+def channel_from_author(url: str, author_url: Optional[str]) -> Optional[str]:
+    """The channel an oEmbed ``author_url`` names for the page at ``url``.
+
+    The author must be on the page's own platform and name an entity
+    (``youtube.com/@name``, not the bare host). The address is
+    percent-encoded first: the rules read ``%C3%89``, not ``É``, and an
+    accented name would otherwise be cut at its first accent.
+    """
+    if not author_url or not author_url.strip():
+        return None
+    encoded = quote(author_url.strip(), safe=':/@?=&%#')
+    rule = _platform_rule(_host_key(url))
+    if rule is None or _platform_rule(_host_key(encoded)) is not rule:
+        return None
+    channel = domain_from_url(encoded)
+    return channel if '/' in channel else None
+
+
+async def _oembed_author(session: aiohttp.ClientSession, endpoint: str,
+                         url: str) -> Tuple[Optional[str], str]:
+    """``(author_url, outcome)`` of one oEmbed request.
+
+    Outcome: ``read``, ``refused`` (429), ``none`` (another status, or no
+    author in the answer: a removed or private video) or ``error``.
+    """
+    try:
+        async with session.get(
+                endpoint, params={'url': url, 'format': 'json'},
+                headers={'User-Agent': getattr(settings, 'user_agent', '')},
+                timeout=aiohttp.ClientTimeout(total=10)) as response:
+            if response.status == 429:
+                return None, 'refused'
+            if response.status != 200:
+                return None, 'none'
+            data = await response.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        print(f"[heuristic] oEmbed failed for {url}: {exc}")
+        return None, 'error'
+    author = data.get('author_url') if isinstance(data, dict) else None
+    if isinstance(author, str) and author.strip():
+        return author.strip(), 'read'
+    return None, 'none'
+
+
+async def fetch_missing_channels(land: Optional[model.Land] = None,
+                                 limit: Optional[int] = None,
+                                 minrel: Optional[int] = None) -> Dict[str, str]:
+    """Ask a platform's oEmbed endpoint who published each page left.
+
+    Same selection as :func:`fetch_missing_opaque_html`, restricted to the
+    platforms that declare an ``oembed`` endpoint (YouTube): its answer is a
+    few bytes of JSON whose ``author_url`` is the channel. Returns
+    ``{url: author_url}`` for the answers that name one and prints the count
+    of each outcome. Network only, no DB writes.
+    """
+    targets = _missing_targets(land, limit, minrel, oembed=True)
+    if not targets:
+        return {}
+    authors: Dict[str, str] = {}
+    outcomes = {'read': 0, 'refused': 0, 'none': 0, 'error': 0}
+    concurrency = max(1, int(settings.parallel_connections))
+    semaphore = asyncio.Semaphore(concurrency)
+    connector = aiohttp.TCPConnector(limit=concurrency)
+    async with aiohttp.ClientSession(connector=connector) as session:
+        async def _one(u: str):
+            rule = _platform_rule(_host_key(u)) or {}
+            async with semaphore:
+                author, outcome = await _oembed_author(session, rule['oembed'], u)
+            outcomes[outcome] += 1
+            if author:
+                authors[u] = author
+        await asyncio.gather(*[_one(u) for u in targets])
+    print(f"oEmbed: {outcomes['read']} channel(s) read, {outcomes['refused']} "
+          f"refused (429), {outcomes['none']} without author, "
+          f"{outcomes['error']} error(s)")
+    return authors
+
+
 async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
                                     limit: Optional[int] = None,
                                     minrel: Optional[int] = None) -> Dict[str, str]:
@@ -4243,26 +4364,11 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
     ``settings.parallel_connections``. Returns ``{url: html}`` for successful
     fetches only. Network only — no DB writes — so it is safe to run before the
     write transaction of :func:`update_heuristic`. A per-URL failure is logged
-    and skipped (never raises for a single URL).
+    and skipped (never raises for a single URL). A platform that declares an
+    ``oembed`` endpoint is left to :func:`fetch_missing_channels`: reading
+    its pages drew refusals (YouTube, 429, 2026-12-21).
     """
-    query = (model.Expression
-             .select()
-             .where(model.Expression.html.is_null(True))
-             .order_by(model.Expression.id))  # deterministic selection (JOSS)
-    if land is not None:
-        query = query.where(model.Expression.land == land)
-    if minrel is not None:
-        query = query.where(model.Expression.relevance >= minrel)
-    targets = []
-    domains = {d.id: d.name for d in model.Domain.select(model.Domain.id, model.Domain.name)}
-    for expression in query:
-        url = str(expression.url)
-        # Only where the URL didn't resolve the entity, and the page did not
-        # either: a run bounded by `limit` moves on to the pages left.
-        if _needs_html(url) and not found_in_page(url, domains.get(expression.domain_id)):
-            targets.append(url)
-            if limit and len(targets) >= limit:
-                break  # stop scanning early: no full-table walk on big lands
+    targets = _missing_targets(land, limit, minrel, oembed=False)
     if not targets:
         return {}
 

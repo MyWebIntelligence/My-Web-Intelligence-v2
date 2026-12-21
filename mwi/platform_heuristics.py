@@ -162,6 +162,6 @@ PLATFORM_HEURISTICS = {
     'xooit.org': {"url": None, "html": None},
     'yelp.fr': {"url": r"yelp\.fr/biz/([\w%-]+)", "html": 'canonical'},
     'youtu.be': {"url": None, "html": 'ldjson_author'},
-    'youtube.com': {"url": r"([a-z0-9\-_]*\.?youtube\.com/(?:@[a-zA-Z0-9%\.\-_]+|(?:channel|c|user)/[a-zA-Z0-9%\.\-_]+))", "html": 'itemprop_author'},  # noqa: E501
+    'youtube.com': {"url": r"([a-z0-9\-_]*\.?youtube\.com/(?:@[a-zA-Z0-9%\.\-_]+|(?:channel|c|user)/[a-zA-Z0-9%\.\-_]+))", "html": 'itemprop_author', "oembed": 'https://www.youtube.com/oembed'},  # noqa: E501
     'zenodo.org': {"url": None, "html": 'ldjson_author'},
 }

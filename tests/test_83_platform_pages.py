@@ -8,6 +8,7 @@ a client without JavaScript: that notice is not the text of a page.
 """
 import asyncio
 import datetime
+import re
 from argparse import Namespace
 from unittest.mock import patch
 
@@ -403,21 +404,85 @@ def test_a_consent_screen_gives_no_domain():
     assert core.domain_from_html("https://www.youtube.com/watch?v=x", youtube) is None
 
 
-def test_the_catch_up_reads_again_no_page_whose_channel_is_known(fresh_db):
-    # A run bounded by --limit must move on: a video whose channel was read
-    # is not fetched again (2026-12-21: YouTube answered 429 to the reruns).
-    from mwi.fetcher import FetchResult
+OEMBED = re.compile(r"^https://www\.youtube\.com/oembed\?.*$")
+
+
+def _channels(core, land, limit=10):
+    return asyncio.run(core.fetch_missing_channels(land, limit=limit))
+
+
+def test_a_video_takes_its_channel_from_oembed(fresh_db):
+    # 2026-12-21: YouTube answered 429 to the reading of its pages; its
+    # oEmbed answer names the channel in a few bytes.
+    m, core = fresh_db["model"], fresh_db["core"]
+    land = _land(m)
+    page = _page(m, land, "https://www.youtube.com/watch?v=b", "www.youtube.com")
+    with aioresponses() as mocked:
+        mocked.get(OEMBED, payload={"author_url": "https://www.youtube.com/@rtl_france"})
+        authors = _channels(core, land)
+    assert authors == {str(page.url): "https://www.youtube.com/@rtl_france"}
+    assert core.update_heuristic(land, use_html=True, author_map=authors) == 1
+    assert m.Expression.get_by_id(page.id).domain.name == "www.youtube.com/@rtl_france"
+
+
+def test_an_accented_channel_is_kept_whole():
+    from mwi import core
+    url = "https://www.youtube.com/watch?v=a"
+    assert (core.channel_from_author(url, "https://www.youtube.com/@ChaîneÉtéExemple")
+            == "www.youtube.com/@ChaîneÉtéExemple")
+
+
+def test_an_author_of_another_site_is_not_a_channel():
+    from mwi import core
+    url = "https://www.youtube.com/watch?v=a"
+    assert core.channel_from_author(url, "https://consent.youtube.com/m") is None
+    assert core.channel_from_author(url, "https://example.org/@x") is None
+    assert core.channel_from_author(url, "https://www.youtube.com/") is None
+
+
+def test_the_catch_up_asks_again_no_video_whose_channel_is_known(fresh_db):
+    # A run bounded by --limit must move on to the videos left.
     m, core = fresh_db["model"], fresh_db["core"]
     land = _land(m)
     _page(m, land, "https://www.youtube.com/watch?v=a", "www.youtube.com/@rtl_france")
     _page(m, land, "https://www.youtube.com/watch?v=b", "www.youtube.com")
+    with aioresponses() as mocked:
+        mocked.get(OEMBED, payload={"author_url": "https://www.youtube.com/@x"})
+        authors = _channels(core, land, limit=1)
+        asked = sum(len(calls) for calls in mocked.requests.values())
+    assert list(authors) == ["https://www.youtube.com/watch?v=b"]
+    assert asked == 1
+
+
+def test_a_refused_or_removed_video_gives_no_channel(fresh_db, capsys):
+    m, core = fresh_db["model"], fresh_db["core"]
+    land = _land(m)
+    _page(m, land, "https://www.youtube.com/watch?v=a", "www.youtube.com")
+    _page(m, land, "https://www.youtube.com/watch?v=b", "www.youtube.com")
+    _page(m, land, "https://www.youtube.com/watch?v=c", "www.youtube.com")
+    with aioresponses() as mocked:
+        mocked.get(OEMBED, status=429)
+        mocked.get(OEMBED, status=404)
+        mocked.get(OEMBED, exception=aiohttp.ClientConnectionError("down"))
+        assert _channels(core, land) == {}
+    out = capsys.readouterr().out
+    assert "0 channel(s) read, 1 refused (429), 1 without author, 1 error(s)" in out
+
+
+def test_the_page_of_a_video_is_no_longer_fetched(fresh_db):
+    # Its channel comes from oEmbed: fetching the page drew the 429.
+    from mwi.fetcher import FetchResult
+    m, core = fresh_db["model"], fresh_db["core"]
+    land = _land(m)
+    _page(m, land, "https://www.youtube.com/watch?v=b", "www.youtube.com")
+    _page(m, land, "https://www.dailymotion.com/video/x1", "www.dailymotion.com")
     fetched = []
 
     async def fetch(url, session=None, **kw):
-        fetched.append(url)
+        fetched.append(url)  # an exception here would be swallowed and logged
         return FetchResult(url=url, status_code='200', html=WATCH, method_used='aiohttp')
 
     with patch.object(core, 'fetch_html', side_effect=fetch):
-        html_map = asyncio.run(core.fetch_missing_opaque_html(land, limit=1))
-    assert fetched == ["https://www.youtube.com/watch?v=b"]
-    assert list(html_map) == fetched
+        html_map = asyncio.run(core.fetch_missing_opaque_html(land, limit=5))
+    # The video of a platform without oEmbed is still read in its page.
+    assert fetched == ["https://www.dailymotion.com/video/x1"] == list(html_map)

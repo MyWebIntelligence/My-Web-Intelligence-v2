@@ -3144,8 +3144,12 @@ class HeuristicController:
             return 0
 
         html_map = {}
+        author_map = {}
         if fetch_missing and not dry_run:  # dry-run stays offline
             loop = _get_event_loop()
+            # oEmbed platforms (YouTube) first: --limit bounds each kind.
+            author_map = loop.run_until_complete(
+                core.fetch_missing_channels(land, limit, minrel))
             html_map = loop.run_until_complete(
                 core.fetch_missing_opaque_html(land, limit, minrel))
             print(f'Volatile fetch: {len(html_map)} page(s) retrieved')
@@ -3153,7 +3157,7 @@ class HeuristicController:
         core.update_heuristic(
             land, use_html=use_html, fetch_missing=fetch_missing,
             limit=(None if fetch_missing else limit), html_map=html_map,
-            minrel=minrel, dry_run=dry_run)
+            author_map=author_map, minrel=minrel, dry_run=dry_run)
         return 1
 
 

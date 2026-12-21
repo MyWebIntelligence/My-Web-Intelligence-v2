@@ -23,6 +23,11 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   `land redomain` and `heuristic update` keep a domain found so. The
   consent screen Google or Yahoo shows a client in Europe instead of the
   page gives no domain.
+- **`heuristic update --fetch-missing` asks YouTube's oEmbed, not its
+  pages.** Reading the pages of the videos left drew refusals (429) after a
+  few hundred. The catch-up now asks `youtube.com/oembed` for each, whose
+  answer names the channel in a few bytes, and reports the count of
+  channels read, refusals, answers without author and errors.
 - **The notice of X is not the text of a page.** X answers a client
   without JavaScript with a notice instead of the post. The crawl keeps no
   text of such a page, and takes away the text stored before.
