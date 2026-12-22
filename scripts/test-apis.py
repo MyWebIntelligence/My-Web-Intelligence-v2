@@ -20,6 +20,7 @@ Usage:
 import sys
 import argparse
 from pathlib import Path
+from urllib.parse import quote
 
 # Add parent directory to path to import install_utils and settings
 sys.path.insert(0, str(Path(__file__).parent))
@@ -32,6 +33,7 @@ from install_utils import (
     error,
     info,
     warning,
+    truncate_secret,
 )
 
 
@@ -113,6 +115,12 @@ def main():
     return 0 if all_passed else 1
 
 
+def without_key(text, api_key: str) -> str:
+    """The text of an answer or of an exception, which may repeat the address
+    or the key of the request, with `***` in the place of the key."""
+    return str(text).replace(api_key, "***").replace(quote(api_key, safe=""), "***")
+
+
 def test_serpapi(settings, verbose: bool = False) -> bool:
     """
     Test SerpAPI connection.
@@ -133,7 +141,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
         print(info("Configure in settings.py or run: python scripts/install-api.py"))
         return False
 
-    print(info(f"API key: {api_key[:10]}..."))
+    print(info(f"API key: {truncate_secret(api_key)}"))
 
     try:
         import requests
@@ -156,7 +164,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
             data = response.json()
 
             if 'error' in data:
-                print(error(f"API error: {data['error']}"))
+                print(error(f"API error: {without_key(data['error'], api_key)}"))
                 return False
 
             # Check for results
@@ -175,7 +183,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
             else:
                 print(warning("Unexpected response format"))
                 if verbose:
-                    print(f"Response: {data}")
+                    print(f"Response: {without_key(data, api_key)}")
                 return False
 
         elif response.status_code == 401:
@@ -187,7 +195,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
             return False
 
         else:
-            print(error(f"HTTP {response.status_code}: {response.text[:200]}"))
+            print(error(f"HTTP {response.status_code}: {without_key(response.text, api_key)[:200]}"))
             return False
 
     except requests.exceptions.Timeout:
@@ -199,10 +207,10 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {e}"))
+        print(error(f"Test failed: {without_key(e, api_key)}"))
         if verbose:
             import traceback
-            traceback.print_exc()
+            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
         return False
 
 
@@ -231,12 +239,11 @@ def test_seorank(settings, verbose: bool = False) -> bool:
         print(warning("SEO Rank API base URL not configured"))
         return False
 
-    print(info(f"API key: {api_key[:10]}..."))
+    print(info(f"API key: {truncate_secret(api_key)}"))
     print(info(f"Base URL: {base_url}"))
 
     try:
         import requests
-        from urllib.parse import quote
 
         timeout = getattr(settings, 'seorank_timeout', 15)
 
@@ -271,13 +278,13 @@ def test_seorank(settings, verbose: bool = False) -> bool:
                 else:
                     print(warning("Unexpected response format"))
                     if verbose:
-                        print(f"Response: {data}")
+                        print(f"Response: {without_key(data, api_key)}")
                     return False
 
             except ValueError:
                 print(error("Invalid JSON response"))
                 if verbose:
-                    print(f"Response text: {response.text[:200]}")
+                    print(f"Response text: {without_key(response.text, api_key)[:200]}")
                 return False
 
         elif response.status_code == 401:
@@ -289,7 +296,7 @@ def test_seorank(settings, verbose: bool = False) -> bool:
             return False
 
         else:
-            print(error(f"HTTP {response.status_code}: {response.text[:200]}"))
+            print(error(f"HTTP {response.status_code}: {without_key(response.text, api_key)[:200]}"))
             return False
 
     except requests.exceptions.Timeout:
@@ -301,10 +308,10 @@ def test_seorank(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {e}"))
+        print(error(f"Test failed: {without_key(e, api_key)}"))
         if verbose:
             import traceback
-            traceback.print_exc()
+            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
         return False
 
 
@@ -346,7 +353,7 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
         if match:
             model = match.group(1)
 
-    print(info(f"API key: {api_key[:10]}..."))
+    print(info(f"API key: {truncate_secret(api_key)}"))
     print(info(f"Model: {model}"))
 
     try:
@@ -392,7 +399,7 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
             else:
                 print(warning("Unexpected response format"))
                 if verbose:
-                    print(f"Response: {data}")
+                    print(f"Response: {without_key(data, api_key)}")
                 return False
 
         elif response.status_code == 401:
@@ -408,7 +415,7 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
             return False
 
         else:
-            print(error(f"HTTP {response.status_code}: {response.text[:200]}"))
+            print(error(f"HTTP {response.status_code}: {without_key(response.text, api_key)[:200]}"))
             return False
 
     except requests.exceptions.Timeout:
@@ -420,10 +427,10 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {e}"))
+        print(error(f"Test failed: {without_key(e, api_key)}"))
         if verbose:
             import traceback
-            traceback.print_exc()
+            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
         return False
 
 

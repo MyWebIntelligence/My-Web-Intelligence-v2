@@ -248,6 +248,88 @@ class TestInstallWizardSerialization:
         assert self._generated_data_location(tmp_path, windows) == windows
 
 
+class TestNoKeyIsShown:
+    """The installers and `test-apis.py` say that a key is there, never a
+    part of it: their output is copied into messages and bug reports."""
+
+    KEY = "sk-Zq8Wv3Kp7Lm2Xc9Rt5"
+
+    @staticmethod
+    def _load(name, monkeypatch):
+        import importlib.util
+        import sys
+        from pathlib import Path
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        monkeypatch.setattr(sys, "path", list(sys.path))    # the scripts add to it
+        monkeypatch.syspath_prepend(str(scripts))
+        spec = importlib.util.spec_from_file_location("script_under_test", scripts / name)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def _assert_hidden(self, capsys):
+        captured = capsys.readouterr()
+        shown = captured.out + captured.err
+        pieces = {self.KEY[i:i + 4] for i in range(len(self.KEY) - 3)}
+        assert not [piece for piece in pieces if piece in shown], shown
+        return shown
+
+    def test_the_summary_of_an_installer(self, monkeypatch, capsys):
+        install_utils = self._load("install_utils.py", monkeypatch)
+        monkeypatch.setattr(install_utils, "ask_bool", lambda *args, **kwargs: True)
+
+        assert install_utils.confirm_config(
+            {"serpapi_api_key": self.KEY, "embed_provider": "mistral"},
+            ["serpapi_api_key", "embed_provider"])
+        print(install_utils.truncate_secret(self.KEY))
+
+        shown = self._assert_hidden(capsys)
+        assert "serpapi_api_key: ***" in shown
+        assert "embed_provider: mistral" in shown
+
+    def test_the_docker_installer(self, monkeypatch, capsys):
+        wizard = self._load("install-docker-compose.py", monkeypatch)
+        monkeypatch.setattr(wizard, "ask_bool", lambda *args, **kwargs: True)
+        monkeypatch.setattr(wizard, "ask_secret", lambda *args, **kwargs: self.KEY)
+        monkeypatch.setattr(wizard, "ask_string", lambda *args, default="", **kwargs: default)
+        monkeypatch.setattr(wizard, "ask_choice", lambda *args, default="", **kwargs: default)
+        config = {}
+
+        wizard.configure_api_docker(config)
+        wizard.display_env_summary(config)
+
+        shown = self._assert_hidden(capsys)
+        assert config["MWI_SERPAPI_API_KEY"] == self.KEY
+        assert "SerpAPI: ***" in shown
+
+    @pytest.mark.parametrize("answer", ["exception", "refusal", "unexpected"])
+    @pytest.mark.parametrize("service", ["serpapi", "seorank", "openrouter"])
+    def test_the_api_tester(self, monkeypatch, capsys, service, answer):
+        """The address of a request holds the key, and so may an exception or
+        an answer that repeats the address."""
+        from types import SimpleNamespace
+
+        import requests
+        tester = self._load("test-apis.py", monkeypatch)
+        echo = "GET https://api.test/%s/page?api_key=%s" % (self.KEY, self.KEY)
+
+        def request(url, **kwargs):
+            if answer == "exception":
+                raise requests.exceptions.InvalidURL(echo)
+            return SimpleNamespace(status_code=500 if answer == "refusal" else 200,
+                                   text=echo, json=lambda: {"request": echo})
+
+        monkeypatch.setattr(requests, "get", request)
+        monkeypatch.setattr(requests, "post", request)
+        settings = SimpleNamespace(
+            serpapi_api_key=self.KEY, seorank_api_key=self.KEY, openrouter_api_key=self.KEY,
+            seorank_api_base_url="https://api.test", openrouter_enabled=True)
+
+        assert getattr(tester, "test_" + service)(settings, verbose=True) is False
+
+        assert "API key: ***" in self._assert_hidden(capsys)
+
+
 class TestSettingsTemplateEnvironment:
     """In the template, a variable defined but empty is unset.
 

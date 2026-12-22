@@ -581,10 +581,7 @@ def confirm_config(config: dict, keys: List[str]) -> bool:
 
         # Mask secrets
         if any(secret in key.lower() for secret in ['key', 'secret', 'password', 'token']):
-            if value and isinstance(value, str):
-                display_value = value[:8] + "..." if len(value) > 8 else "***"
-            else:
-                display_value = "***"
+            display_value = "***"
         else:
             display_value = value
 
@@ -660,10 +657,6 @@ def ensure_directory(path: str) -> Path:
     return p
 
 
-def truncate_secret(secret: str, visible: int = 8) -> str:
-    """Truncate a secret for display purposes."""
-    if not secret:
-        return "***"
-    if len(secret) <= visible:
-        return "***"
-    return secret[:visible] + "..."
+def truncate_secret(secret: str) -> str:
+    """What to display in place of a secret: its length, no part of it."""
+    return f"*** ({len(secret)} characters)" if secret else "***"
