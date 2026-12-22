@@ -137,6 +137,19 @@ class TestWorkflowsAreVersioned:
             '!.github/', '!.env.example', '!/data/.gitkeep']
 
 
+class TestActionsAreFixed:
+
+    def test_every_action_is_named_by_its_commit(self):
+        """A tag can be moved to other code; a commit cannot. The version stays
+        readable in a comment on the same line."""
+        used = [(path.name, line.strip()) for path in _workflows()
+                for line in _uncommented(path).splitlines() if 'uses:' in line]
+        assert used, "no action found in the workflows"
+        loose = [u for u in used if not re.search(
+            r'uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$', u[1])]
+        assert not loose, loose
+
+
 class TestNoStaleWorkflowReference:
 
     def test_documentation_does_not_reference_tests_yml(self):

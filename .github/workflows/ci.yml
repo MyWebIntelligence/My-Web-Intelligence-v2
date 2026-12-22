@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout du code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Installer uv (+ cache)
         # Version EXACTE, pas un tag majeur flottant : astral-sh/setup-uv
@@ -59,7 +59,7 @@ jobs:
         # toute première exécution de cette CI l'a montré, aucun job ne
         # démarrant. Épingler une version exacte est de toute façon plus
         # cohérent avec `version: "0.11.23"` juste en dessous.
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
           # Épinglé sur la version du Dockerfile et du poste de développement.
@@ -91,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout du code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Installer uv (+ cache)
         # Version EXACTE, pas un tag majeur flottant : astral-sh/setup-uv
@@ -100,7 +100,7 @@ jobs:
         # toute première exécution de cette CI l'a montré, aucun job ne
         # démarrant. Épingler une version exacte est de toute façon plus
         # cohérent avec `version: "0.11.23"` juste en dessous.
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
           # Épinglé sur la version du Dockerfile et du poste de développement.
@@ -124,7 +124,7 @@ jobs:
         python-version: ["3.10", "3.11", "3.12"]
     steps:
       - name: Checkout du code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Installer uv (+ cache)
         # Version EXACTE, pas un tag majeur flottant : astral-sh/setup-uv
@@ -133,7 +133,7 @@ jobs:
         # toute première exécution de cette CI l'a montré, aucun job ne
         # démarrant. Épingler une version exacte est de toute façon plus
         # cohérent avec `version: "0.11.23"` juste en dessous.
-        uses: astral-sh/setup-uv@v10.1.0
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
           version: "0.11.23"
