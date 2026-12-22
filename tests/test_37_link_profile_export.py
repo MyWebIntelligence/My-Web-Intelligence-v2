@@ -120,6 +120,47 @@ class TestProfileFiltering:
         assert strict != wide
 
 
+class TestProfilesOfTheSettings:
+    """`settings.link_profiles` names link kinds, and only those: a name goes
+    into the SQL of the export, and a mistyped one emptied the network."""
+
+    @pytest.mark.parametrize('kinds', [('body', "x') OR 1=1 --"), ('body', 'referance'), 'body'],
+                             ids=['a quote', 'a typing error', 'a string, not a list'])
+    def test_an_unknown_kind_is_refused_before_anything_is_written(
+            self, linked_land, tmp_path, monkeypatch, kinds):
+        monkeypatch.setattr(export_module.settings, 'link_profiles',
+                            {'citation': kinds, 'all': None})
+
+        with pytest.raises(ValueError, match='unknown link kind.*body, nav, toc, reco, ref'):
+            _export(linked_land['land'], tmp_path, 'e')
+
+        assert not list(tmp_path.glob('e_*'))
+
+    def test_a_profile_of_known_kinds_is_applied(self, linked_land, tmp_path, monkeypatch):
+        monkeypatch.setattr(export_module.settings, 'link_profiles', {'menus': ['nav', 'toc']})
+
+        _export(linked_land['land'], tmp_path, 'e', profile='menus')
+
+        rows = _rows(str(tmp_path / 'e_pageslinks.csv'))
+        kinds = sorted(r[rows[0].index('kind')] for r in rows[1:])
+        assert kinds == ['body', 'nav', 'toc']          # the edge without a kind stays
+
+    @pytest.mark.parametrize('profiles, asked, said', [
+        ({'citation': ('body', 'referance')}, None, 'unknown link kind'),
+        ({'mine': ('body',)}, None, 'Unknown link profile "citation" [mine]'),
+        ({'mine': ('body',)}, 'other', 'Unknown link profile "other" [mine]'),
+    ], ids=['kind', 'default profile taken away', 'profile'])
+    def test_the_command_says_it_and_fails(self, linked_land, monkeypatch, capsys,
+                                           profiles, asked, said):
+        monkeypatch.setattr(export_module.settings, 'link_profiles', profiles)
+
+        done = linked_land['controller'].LandController.export(linked_land['core'].Namespace(
+            name='L', type='nodelinkcsv', minrel=1, link_profile=asked))
+
+        assert done == 0
+        assert said in capsys.readouterr().out
+
+
 class TestWholePageNetworkIsNeverFiltered:
 
     def test_fullhtml_output_is_identical_under_every_profile(self, linked_land,

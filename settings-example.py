@@ -146,6 +146,7 @@ link_kind_cout_min = 0.50
 # Les references restent DEDANS : le jeu de verite les compte comme des
 # citations, et les exclure convertirait des citations authentiques en pertes
 # (rappel 0,92 -> 0,76 mesure).
+# Natures connues : body, nav, toc, reco, ref ; tout autre nom est refuse a l export.
 # `None` = aucun filtre. Le fichier page entiere (*pageslinksfullhtml.csv)
 # n est JAMAIS filtre : c est le comparateur qui valide le sprint.
 link_profiles = {

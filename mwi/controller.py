@@ -17,7 +17,7 @@ from . import core
 from . import local_network
 from . import model
 from . import trash
-from .export import _link_profiles
+from .export import DEFAULT_LINK_PROFILE, profile_kinds
 
 
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
@@ -2484,9 +2484,10 @@ class LandController:
                     return 0
                 link_profile = core.get_arg_option('link_profile', args,
                                                    set_type=str, default=None)
-                if link_profile and link_profile not in _link_profiles():
-                    print('Unknown link profile "%s" [%s]'
-                          % (link_profile, ', '.join(_link_profiles())))
+                try:
+                    profile_kinds(link_profile or DEFAULT_LINK_PROFILE)
+                except ValueError as exc:
+                    print(exc)
                     return 0
                 method = core.get_arg_option('method', args, set_type=str,
                                              default=None)

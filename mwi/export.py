@@ -20,7 +20,7 @@ import csv
 import datetime
 import json
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import unicodedata
 from lxml import etree
 from zipfile import ZipFile
@@ -52,8 +52,22 @@ DEFAULT_LINK_PROFILES = {
 }
 
 
-def _link_profiles() -> dict:
-    return getattr(settings, 'link_profiles', None) or DEFAULT_LINK_PROFILES
+def profile_kinds(name: str) -> Optional[Sequence[str]]:
+    """The link kinds that a profile keeps, or None when it keeps them all.
+
+    Raises ValueError for a profile that does not exist, and for one of
+    `settings.link_profiles` that names anything else than a link kind: the
+    names go into the SQL of the exports, and a mistyped one matches no link.
+    """
+    profiles = getattr(settings, 'link_profiles', None) or DEFAULT_LINK_PROFILES
+    if name not in profiles:
+        raise ValueError('Unknown link profile "%s" [%s]' % (name, ', '.join(profiles)))
+    kinds = profiles[name]
+    unknown = [str(kind) for kind in kinds or () if kind not in body_links.KINDS]
+    if unknown:
+        raise ValueError('Link profile "%s" of settings.link_profiles: unknown link kind(s) %s [%s]'
+                         % (name, ', '.join(unknown), ', '.join(body_links.KINDS)))
+    return kinds
 
 
 class Export:
@@ -92,9 +106,10 @@ class Export:
                 raw-HTML link network files (*fullhtml.csv) instead of the
                 MyWI ones. Ignored otherwise.
             link_profile: which structural link kinds belong to the exported
-                network (sprint body-links). An unknown name raises
-                ValueError before anything is written: a network exported
-                under another profile than the one asked is a wrong result.
+                network (sprint body-links). An unknown name, or an unknown
+                kind in the profile, raises ValueError before anything is
+                written: a network exported under another profile than the
+                one asked is a wrong result.
             method: for pseudolinks, restrict the export to one similarity
                 method. None (default) exports them all. Unknown names fall
                 back to all with a warning. NEVER interpolated into SQL: it is
@@ -120,10 +135,7 @@ class Export:
         self.method = method
         self.resolve_twins = resolve_twins
         self.ids = ids
-        profiles = _link_profiles()
-        if link_profile not in profiles:
-            raise ValueError('Unknown link profile "%s" [%s]'
-                             % (link_profile, ', '.join(profiles)))
+        profile_kinds(link_profile)
         self.link_profile = link_profile
 
     def _kind_clause(self) -> Optional[str]:
@@ -132,10 +144,10 @@ class Export:
         NULL is always accepted: every edge written before migration 014 has
         no kind, and an export must not exclude them retroactively.
 
-        The kind names are module constants, never user input — the profile
-        NAME is user input, but it is only ever used as a dict key.
+        `profile_kinds` lets through the kinds of `body_links.KINDS` only —
+        the profile NAME is user input, but it is only ever used as a dict key.
         """
-        kinds = _link_profiles().get(self.link_profile)
+        kinds = profile_kinds(self.link_profile)
         if kinds is None:
             return None
         quoted = ', '.join("'{}'".format(k) for k in kinds)
@@ -909,7 +921,7 @@ class Export:
             if current is None or key < current[0]:
                 best[(sid, tid)] = (key, stored, kind)
 
-        kinds = _link_profiles().get(self.link_profile) if apply_profile else None
+        kinds = profile_kinds(self.link_profile) if apply_profile else None
         edges = []
         added = upgraded = 0
         for (sid, tid), (_, stored, kind) in best.items():

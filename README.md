@@ -1304,7 +1304,8 @@ migration 014) are always treated as `body`, and the **whole-page network**
 (`*pageslinksfullhtml.csv`) is **never filtered** — it is the comparator you
 use to judge the body network, so filtering it would remove the measurement.
 
-Override the profiles in `settings.py` via `link_profiles`.
+Override the profiles in `settings.py` via `link_profiles`. The kinds are `body`,
+`nav`, `toc`, `reco` and `ref`; an export refuses a profile that names another one.
 
 #### Twin re-attachment (`--resolve-twins`)
 
