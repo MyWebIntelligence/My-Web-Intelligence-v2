@@ -49,6 +49,14 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   (`http://%31%32%37.0.0.1/`), refuses an address that is not http(s) with a
   host, and judges the address each connection of `requests` and trafilatura
   reaches.
+- **The engine follows the redirections `curl_cffi` meets**, each address judged
+  before it is asked and after it is reached: curl let `0.0.0.0` and
+  `[::ffff:127.0.0.1]` through. Behind a proxy with a local address, public
+  redirections are followed again.
+- An address is judged the same way under every supported Python, and a host
+  over 253 characters is refused.
+- The `Report:` line of `land resolution`, `land redomain` and `land malformed`
+  masks the credentials of an address; the file of `--report` keeps them.
 - **The copy of archive.org and the home pages of `domain crawl`** are
   decompressed under the 20,000,000 byte limit of the crawl; so are the direct
   requests of `domain crawl`.
