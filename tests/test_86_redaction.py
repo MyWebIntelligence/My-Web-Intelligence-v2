@@ -16,6 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -43,6 +44,10 @@ class TestAnAddress:
         "https://www.google.com/maps/@44.83,-0.57,13z",
         "https://x.org/token/secret=no/key",
         "https://x.org/a?token=&b=1",
+        "https://x.org/a?api%5Fversion=2&auth%6Fr=b&%6Beyword=c&email=a%40b.org",
+        "https://twitter.com/share?url=https://lemonde.fr&via=@lemondefr",
+        "https://x.org/s?u=https%3A%2F%2Flemonde.fr%26via%3D%40lemondefr",
+        "https://x.org/s?u=https%253A%252F%252Fa.fr%252F%2540b",
         "http://localhost:8888/search?format=json",
         "",
     ])
@@ -56,6 +61,8 @@ class TestAnAddress:
         "client_secret", "sig", "pwd", "passwd", "mdp", "PHPSESSID", "session_id",
         "X-Amz-Signature", "X-Amz-Credential", "X-Amz-Security-Token", "AWSAccessKeyId",
         "oauth_signature", "user[password]", "user%5Btoken%5D", "jwt",
+        "api%5Fkey", "api%255fkey", "%74oken", "%61%75%74%68", "Authorization",
+        "X-Authorization", "authorisation", "authentication", "bearer",
     ])
     def test_the_value_of_a_sensitive_parameter_is_masked(self, name):
         assert (redact_url(f"https://x.org/a?id=1&{name}=v%26a+l;u e&utm_source=n#top")
@@ -66,7 +73,8 @@ class TestAnAddress:
                 == "https://x.org/cb#access_token=***&state=9")
         assert redact_url("https://x.org/a;jsessionid=ABC") == "https://x.org/a;jsessionid=***"
 
-    @pytest.mark.parametrize("credentials", ["ana:hunter2", "tok3n", "a:p@ss", "ana:"])
+    @pytest.mark.parametrize("credentials", [
+        "ana:hunter2", "tok3n", "a:p@ss", "ana:", "a:p&b=1", "a:p%2Fs%40s", 'a:p"w'])
     def test_the_credentials_are_masked(self, credentials):
         assert (redact_url(f"https://{credentials}@x.org:8443/a?b=1")
                 == "https://***@x.org:8443/a?b=1")
@@ -79,6 +87,21 @@ class TestAnAddress:
         # Encoded twice: the `&` of the value is one level below the next one.
         assert (redact_url("https://a.org/?u=x%253Ftoken%253Dab%25252Bc%2526b%253D2&k=1")
                 == "https://a.org/?u=x%253Ftoken%253D***%2526b%253D2&k=1")
+
+    @pytest.mark.parametrize("credentials", [
+        "ana:hunter2", "a:p@ss", "a:p%2Fs%40s", "a:p&s", "tok3n"])
+    @pytest.mark.parametrize("times", [0, 1, 2, 3, 5])
+    def test_the_credentials_of_an_address_carried_by_another_one(self, credentials, times):
+        address, shown = f"https://{credentials}@x.org/a", "https://***@x.org/a"
+        for _ in range(times):
+            address, shown = quote(address, safe=""), quote(shown, safe="*")
+        carrier = "https://y.org/s?u=%s&via=@z"
+        assert redact_url(carrier % address) == carrier % shown
+        assert redact_text(carrier % address) == carrier % shown
+
+    def test_a_name_encoded_in_an_address_carried_by_another_one(self):
+        assert (redact_url("https://y.org/?u=x%3Fapi%5Fkey%3Dabc%26b%3D2&k=1")
+                == "https://y.org/?u=x%3Fapi%5Fkey%3D***%26b%3D2&k=1")
 
     def test_what_is_no_address_passes(self):
         assert redact_url(None) == "None"
@@ -102,6 +125,16 @@ class TestAText:
         line = "sorted(rows, key=len); max_tokens=16, author=b; token: none"
         assert redact_text(line) == line
 
+    @pytest.mark.parametrize("text", [
+        '{"url":"https://a.org","mail":"bob@c.org"}', "<a href=https://a.org>bob@c.org</a>"])
+    def test_an_address_ends_at_a_quote_or_a_bracket(self, text):
+        assert redact_text(text) == text
+
+    def test_the_token_of_a_service(self, monkeypatch):
+        monkeypatch.setenv("HF_TOKEN", "hf_0123456789")
+        assert redact_text("401 for hf_0123456789 (header: 'Bearer hf_0123456789')") == (
+            "401 for *** (header: 'Bearer ***')")
+
     def test_the_keys_of_the_settings_wherever_they_are(self, key_of_the_settings, monkeypatch):
         monkeypatch.setenv("BRAVE_API_KEY", "br/ave+0123456789")
         assert (redact_text(f"HTTPError: 500 for url: https://seo.example/api2/{KEY}/https://x.org")
@@ -124,6 +157,10 @@ class TestAText:
         ("", "?"), ("", "&token"), ("", "?token="), ("", "?token=) "), ("", "://"),
         ("", "%3A%2F%2F"), ("?", "a"), ("?", "api"), ("https://", "a@"), ("https://", "a"),
         ("%3A%2F%2F", "a%3A"), ("?token=", ")"), ("?a", "%5B"), ("?u=", "%26token%3Db"),
+        ("?a", "%25"), ("?", "%2561"), ("=https://a", "&a"), ("=", "a"), ("", "=a://"),
+        ("%3A%2F%2F", "%26a"), ("%3A%2F%2Fa", "%40"), ("%", "25"), ("", "a://b"),
+        ("".join(f"%{'25' * level}3A%{'25' * level}2F%{'25' * level}2F" for level in range(300)),
+         "a%3A"),
     ])
     def test_a_hostile_address_costs_a_time_of_its_length(self, start, piece):
         hostile = start + piece * (400_000 // len(piece))
@@ -149,7 +186,8 @@ class TestTheLogs:
         return stream.getvalue()
 
     @pytest.mark.parametrize("name", [
-        "mwi.search", "mwi.search.router", "mwi.readable_pipeline", "trafilatura.downloads"])
+        "mwi.search", "mwi.search.router", "mwi.readable_pipeline", "trafilatura.downloads",
+        "trafilatura.core", "urllib3.connection", "urllib3.poolmanager", "urllib3.util.retry"])
     def test_a_warning_is_masked(self, name):
         import mwi.readable_pipeline  # noqa: F401  its logger takes the filter
         import mwi.search.router  # noqa: F401

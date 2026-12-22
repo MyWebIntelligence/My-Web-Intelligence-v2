@@ -22,36 +22,51 @@ MASK = '***'
 # Below this length a value is no key: it would mask every word that holds it.
 _MIN_KEY_LENGTH = 8
 
+# A letter, a digit or a sign of a name, as such or encoded once or more.
+_LETTER = (r'(?:[\w.\[\]-]'
+           r'|%(?:25)*(?:2[de]|3\d|4[1-9a-f]|5[0-9abdf]|6[1-9a-f]|7[0-9a]))')
+_ENCODED = re.compile(r'%(?:25)*([2-7][0-9a-f])', re.IGNORECASE)
+
 # A name of a parameter, and the sign that follows it. In an address carried by
 # another one both are encoded, once or more: `?u=https%3A%2F%2Fa%3Ftoken%3Db`.
-_NAMED = re.compile(r'(?:[?&;#]|%(?:25)*(?:3f|26|3b|23))((?:[\w.\[\]-]|%5[bd])+)(=|%(?:25)*3d)',
+_NAMED = re.compile(rf'(?:[?&;#]|%(?:25)*(?:3f|26|3b|23))({_LETTER}+)(=|%(?:25)*3d)',
                     re.IGNORECASE)
 
 # The words of a name: `X-Amz-Signature`, `accessToken`, `user[password]`.
-_WORDS = re.compile(r'%5[bdBD]|([A-Z]+(?![a-z])|[A-Z]?[a-z]+)')
+_WORDS = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
 
 # A whole word: `key` and `apikey` are sensitive, `keyword` and `author` are not.
 _SENSITIVE = re.compile(
     r'.*(?:token|secret|passw(?:or)?d|passphrase|motdepasse|signature|credentials?|sess(?:ion)?id)'
-    r'|(?:api|app|access|auth|secret|private|client|user)*(?:key|o?auth|pass|pwd|mdp|sig|jwt)')
+    r'|(?:api|app|access|auth|secret|private|client|user)*(?:key|o?auth|pass|pwd|mdp|sig|jwt)'
+    r'|authori[sz]ation|authentication|bearer')
 
-# `user:password@`, after `://` or the same encoded.
-_CREDENTIALS = re.compile(
-    r'(?<=://)[^/?#\s\\]+(?=@)'
-    r'|(?<=%3a%2f%2f)(?:(?!%(?:2f|3f|23|26|40))[^/?#&@\s])+(?=%40)', re.IGNORECASE)
+# What ends an address quoted by a text, besides what ends its parts.
+_IN_A_TEXT = r'\s"<>'
+
+# `user:password@`, after `://`. The second form is that of an address carried by
+# another one as such, which ends where the next parameter begins:
+# `?url=https://a.org&via=@b`. The third one is encoded, up to six times.
+_CREDENTIALS = {ends: re.compile(
+    rf'((?<![=\w])\w*://)[^/?#\s\\{ends}]+(?=@)'
+    rf'|(=\w*://)(?:(?!&{_LETTER}+=)[^/?#\s\\{ends}])+(?=@)'
+    rf'|(%(?P<level>(?:25){{0,5}})3a%(?P=level)2f%(?P=level)2f)'
+    rf'(?:(?!%(?P=level)(?:2f|3f|23|26{_LETTER}+%(?P=level)3d))[^/?#&@\s{ends}])+'
+    rf'(?=%(?P=level)40)', re.IGNORECASE) for ends in ('', _IN_A_TEXT)}
 
 
 def _is_sensitive(name: str) -> bool:
-    words = [word.lower() for word in _WORDS.findall(name) if word]
+    name = _ENCODED.sub(lambda letter: chr(int(letter[1], 16)), name)
+    words = [word.lower() for word in _WORDS.findall(name)]
     return any(map(_SENSITIVE.fullmatch, [*words, ''.join(words)]))
 
 
 def _keys() -> List[str]:
-    """The keys given to the engine, the longest first."""
+    """The keys and the tokens given to the engine, the longest first."""
     found = {value.strip()
              for source in (vars(settings), os.environ)
              for name, value in source.items()
-             if name.lower().endswith('api_key') and isinstance(value, str)}
+             if name.lower().endswith(('api_key', 'token')) and isinstance(value, str)}
     found |= {quote(key, safe='') for key in found}
     return sorted((key for key in found if len(key) >= _MIN_KEY_LENGTH),
                   key=lambda key: (-len(key), key))
@@ -61,7 +76,7 @@ def _redact(text: str, ends: str) -> str:
     """`text` masked; `ends` is the set of characters that end an address."""
     for key in _keys():
         text = text.replace(key, MASK)
-    text = _CREDENTIALS.sub(MASK, text)
+    text = _CREDENTIALS[ends].sub(lambda found: (found[1] or found[2] or found[3]) + MASK, text)
     shown: List[str] = []
     position = 0
     for named in _NAMED.finditer(text):
@@ -93,7 +108,7 @@ def redact_domain(name: Any) -> str:
 def redact_text(text: Any) -> str:
     """A text as it may be shown, an exception for example: the addresses it
     quotes end at a blank, a double quote or an angle bracket."""
-    return _redact(str(text), r'\s"<>')
+    return _redact(str(text), _IN_A_TEXT)
 
 
 class _RedactRecords(logging.Filter):
@@ -107,7 +122,8 @@ class _RedactRecords(logging.Filter):
 LOG_FILTER = _RedactRecords()
 
 # The libraries that name in their log the address they ask.
-for _library in ('trafilatura.downloads', 'urllib3.connectionpool'):
+for _library in ('trafilatura.core', 'trafilatura.downloads', 'urllib3.connection',
+                 'urllib3.connectionpool', 'urllib3.poolmanager', 'urllib3.util.retry'):
     logging.getLogger(_library).addFilter(LOG_FILTER)
 
 

@@ -2326,7 +2326,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Async Batching**: Polite concurrency for crawling.
 - **Media Extraction**: images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, any case), video and audio URLs are recorded in `Media`; measuring them (dimensions, EXIF, hashes, colors) is a separate step, `land medianalyse`.
 - **Export**: Multiple formats, dynamic SQL, GEXF with attributes.
-- **Printed addresses** (`mwi/redaction.py`): the lines and the errors printed show `***` for the credentials of an address, the value of its sensitive parameters (`token`, `key`, `password`, `signature`, etc.) and the keys of `settings.py`. The other parameters (`utm_source`, `fbclid`, etc.) stay visible. The base and the exports keep every address whole.
+- **Printed addresses** (`mwi/redaction.py`): the lines and the errors printed show `***` for the credentials of an address, the value of its sensitive parameters (`token`, `key`, `password`, `signature`, etc.) and the keys and tokens of `settings.py` and of the environment. The other parameters (`utm_source`, `fbclid`, etc.) stay visible. The base and the exports keep every address whole.
 
 ### Settings
 
