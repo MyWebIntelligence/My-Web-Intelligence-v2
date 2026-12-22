@@ -58,6 +58,10 @@ _GLOBAL_IPV6 = ipaddress.IPv6Network('2000::/3')
 _IPV4_CARRIERS = tuple(ipaddress.IPv6Network(block) for block in (
     '::/96', '::ffff:0:0/96', '::ffff:0:0:0/96', '64:ff9b::/96'))
 
+# The longest name there is, a final dot aside. A letter written `%XX` counts
+# for one, as it does in the name: it takes three to twelve signs.
+_LONGEST_NAME = 253
+
 # The slashes a browser reads between the scheme and the host, however many.
 _SLASHES = re.compile(r'^\s*(https?):[/\\]*', re.IGNORECASE)
 
@@ -80,10 +84,19 @@ def is_local_address(address: str) -> bool:
     return any(ip in block for block in _LOCAL_BLOCKS)
 
 
+def _too_long(host: str) -> bool:
+    """True when `host` is no name: what reads it as one takes a time that grows
+    with the square of its length."""
+    return len(unquote(host).rstrip('.')) > _LONGEST_NAME
+
+
 def refused_host(host: Optional[str]) -> bool:
-    """True when `host` is written as a local address; no name is looked up."""
+    """True when `host` is written as a local address, or is too long to be a
+    name; no name is looked up."""
     if not host or allowed():
         return False
+    if _too_long(host):
+        return True
     host = host.strip('[]').rstrip('.').lower()
     # `unix` is no name: Mercury Parser reads what follows as a socket file.
     if host in ('localhost', 'unix') or host.endswith('.localhost'):
@@ -110,9 +123,10 @@ def _hosts(url: str) -> List[str]:
             host = urlsplit(reading).hostname or ''
         except ValueError:
             continue
-        decoded = unicodedata.normalize('NFKC', unquote(host)).replace('\u3002', '.')
-        found += [name for name in (host, decoded) if name]
-    return list(dict.fromkeys(found))
+        found.append(host)
+        if not _too_long(host):
+            found.append(unicodedata.normalize('NFKC', unquote(host)).replace('\u3002', '.'))
+    return list(dict.fromkeys(filter(None, found)))
 
 
 def names_local(url: str) -> bool:

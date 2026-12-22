@@ -10,10 +10,11 @@ import json
 import shutil
 import socket
 import subprocess
+import unicodedata
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 import pytest
@@ -159,6 +160,27 @@ class TestWhatIsLocal:
             raise AssertionError("name looked up")
         monkeypatch.setattr(local_network, "_addresses", never)
         assert core.is_crawlable("https://www.example.org/")
+
+    @pytest.mark.parametrize("host, local", [
+        ("a." * 126 + "a", False), ("a." * 126 + "a.", False), ("a." * 126 + "aa", True),
+        # Public names whose writing takes three to twelve signs a letter.
+        ("%61%2E" * 126 + "%61", False), ("%C3%A9" * 60 + ".example.org", False),
+        ("%F0%A0%80%80" * 10 + ".example.org", False),
+        ("a" + "%CC%81%CC%96" * 5000, True), ("\ufdfa" * 5000, True)],
+        ids=["253", "253 and a dot", "254", "253 encoded", "accents", "ideograms",
+             "20000 encoded", "5000 letters"])
+    def test_a_host_too_long_is_no_name(self, names, monkeypatch, host, local):
+        """It is refused before what costs the square of its length."""
+        real = unicodedata.normalize
+
+        def bounded(form, text):
+            assert len(text) <= 253 + len(".")
+            return real(form, text)
+        url = "http://%s/p" % host
+        urlsplit(url)  # the standard library normalizes too, once
+        monkeypatch.setattr(local_network.unicodedata, "normalize", bounded)
+        assert local_network.refused(url) == local_network.not_to_ask(url) == local
+        assert core.is_crawlable(url) != local
 
     def test_an_address_without_a_host_does_not_raise(self, names):
         for url in ("http://", "data:text/html,x", "http://[bad/", ""):
