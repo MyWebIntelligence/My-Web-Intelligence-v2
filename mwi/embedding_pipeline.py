@@ -197,6 +197,20 @@ def _mistral_embed(texts: List[str]) -> List[List[float]]:
     return [item.get("embedding", []) for item in data]
 
 
+_GEMINI_KEY_HEADER = "x-goog-api-key"
+
+
+class _GeminiSession(requests.Session):
+    """Keep the key from the host a redirection leads to: `requests` does it
+    for the `Authorization` header of the other providers, not for this one."""
+
+    def rebuild_auth(self, prepared_request: requests.PreparedRequest,
+                     response: requests.Response) -> None:
+        if self.should_strip_auth(str(response.request.url), str(prepared_request.url)):
+            prepared_request.headers.pop(_GEMINI_KEY_HEADER, None)
+        super().rebuild_auth(prepared_request, response)
+
+
 def _gemini_embed(texts: List[str]) -> List[List[float]]:
     """Generate embeddings using Google Gemini API.
 
@@ -220,7 +234,7 @@ def _gemini_embed(texts: List[str]) -> List[List[float]]:
     # If caller passes short model name, prepend 'models/'
     if not model_name.startswith("models/"):
         model_name = f"models/{model_name}"
-    url = f"{base}/{model_name}:batchEmbedContents?key={settings.embed_gemini_api_key}"
+    url = f"{base}/{model_name}:batchEmbedContents"
     reqs = []
     for t in texts:
         reqs.append({
@@ -228,7 +242,9 @@ def _gemini_embed(texts: List[str]) -> List[List[float]]:
             "content": {"parts": [{"text": t}]}
         })
     payload: Dict[str, Any] = {"requests": reqs}
-    resp = requests.post(url, json=payload, timeout=settings.default_timeout)
+    headers = {_GEMINI_KEY_HEADER: settings.embed_gemini_api_key}
+    with _GeminiSession() as session:
+        resp = session.post(url, json=payload, headers=headers, timeout=settings.default_timeout)
     resp.raise_for_status()
     embeddings = resp.json().get("embeddings", [])
     # each item: {"values": [..]}

@@ -712,3 +712,78 @@ class TestEmbeddingCheck:
         assert ret in [0, 1]
         output = capsys.readouterr().out
         assert "Embedding provider" in output
+
+
+class TestTheKeyOfAProvider:
+    """A key travels in a header, never in an address, and stays with the host
+    it was given for when the service redirects."""
+
+    KEY = "k3y-0f-the-provider"
+    PROVIDERS = {
+        "gemini": ("x-goog-api-key", KEY, "/models/m:batchEmbedContents"),
+        "openai": ("Authorization", f"Bearer {KEY}", "/embeddings"),
+    }
+
+    def _embed(self, provider, monkeypatch, moved_to=None):
+        """The requests a loopback server gets; the first one is redirected to
+        `moved_to`, a name of the same server, when there is one."""
+        import asyncio
+
+        import requests
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        from mwi import embedding_pipeline
+        asked = []
+
+        async def answer(request):
+            asked.append((request.url.host, request.path_qs, request.headers))
+            if moved_to and len(asked) == 1:
+                raise web.HTTPPermanentRedirect(
+                    f"http://{moved_to}:{request.url.port}/moved")
+            if provider.endswith("refused"):
+                raise web.HTTPForbidden()
+            return web.json_response({"data": [{"embedding": [1.0]}],
+                                      "embeddings": [{"values": [1.0]}]})
+
+        async def run():
+            app = web.Application()
+            app.router.add_post("/{path:.*}", answer)
+            async with TestServer(app, host="127.0.0.1") as server:
+                for name in self.PROVIDERS:
+                    monkeypatch.setattr(embedding_pipeline.settings, f"embed_{name}_base_url",
+                                        f"http://127.0.0.1:{server.port}")
+                    monkeypatch.setattr(embedding_pipeline.settings, f"embed_{name}_api_key",
+                                        self.KEY)
+                monkeypatch.setattr(embedding_pipeline.settings, "embed_provider",
+                                    provider.split()[0])
+                monkeypatch.setattr(embedding_pipeline.settings, "embed_model_name", "m")
+                return await asyncio.to_thread(embedding_pipeline._embed_texts, ["text"])
+
+        if provider.endswith("refused"):
+            with pytest.raises(requests.HTTPError) as refusal:
+                asyncio.run(run())
+            assert self.KEY not in str(refusal.value)
+        else:
+            assert asyncio.run(run()) == [[1.0]]
+        return asked
+
+    @pytest.mark.parametrize("provider", PROVIDERS)
+    def test_it_is_in_a_header(self, provider, monkeypatch):
+        header, value, path = self.PROVIDERS[provider]
+        ((_host, asked, headers),) = self._embed(provider, monkeypatch)
+        assert (asked, headers.get(header)) == (path, value)
+
+    def test_a_refusal_does_not_show_it(self, monkeypatch):
+        assert len(self._embed("gemini refused", monkeypatch)) == 1
+
+    @pytest.mark.parametrize("moved_to, kept", [("localhost", False), ("127.0.0.1", True)],
+                             ids=["another host", "the same host"])
+    @pytest.mark.parametrize("provider", PROVIDERS)
+    def test_a_redirection(self, provider, moved_to, kept, monkeypatch):
+        header, value, _path = self.PROVIDERS[provider]
+        first, second = self._embed(provider, monkeypatch, moved_to)
+        assert first[2].get(header) == value
+        assert (second[0], second[1]) == (moved_to, "/moved")
+        assert second[2].get(header) == (value if kept else None)
+        assert kept or self.KEY not in str(second)

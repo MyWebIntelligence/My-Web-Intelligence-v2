@@ -2267,7 +2267,7 @@ Variables clés de `settings.py` :
 Clés propres à chaque fournisseur :
 - OpenAI : `embed_openai_base_url` (défaut `https://api.openai.com/v1`), `embed_openai_api_key`
 - Mistral : `embed_mistral_base_url` (défaut `https://api.mistral.ai/v1`), `embed_mistral_api_key`
-- Gemini : `embed_gemini_base_url` (défaut `https://generativelanguage.googleapis.com/v1beta`), `embed_gemini_api_key` (paramètre de requête)
+- Gemini : `embed_gemini_base_url` (défaut `https://generativelanguage.googleapis.com/v1beta`), `embed_gemini_api_key` (envoyée dans l'en-tête `x-goog-api-key`)
 - Hugging Face : `embed_hf_base_url` (défaut `https://api-inference.huggingface.co/models`), `embed_hf_api_key`
 - Ollama : `embed_ollama_base_url` (défaut `http://localhost:11434`)
   
