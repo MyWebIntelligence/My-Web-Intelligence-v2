@@ -7,8 +7,8 @@ address when a page is given its domain; it writes nothing. `redomain` and
 a real run takes that fingerprint with `--expect` and refuses when the plan it
 computes again is another one.
 
-Each verb prints one machine line, `Report: {json}`, last; `--report PATH`
-also writes every row as CSV.
+Each verb prints one machine line, `Report: {json}`, last, where the credentials
+of an address are masked; `--report PATH` also writes every row as CSV, whole.
 """
 import asyncio
 import contextlib
@@ -26,7 +26,7 @@ from peewee import fn
 import settings
 
 from . import core, model, shorteners, trash
-from .redaction import redact_text
+from .redaction import redact_domain, redact_text, redact_url
 
 Row = dict[str, Any]
 
@@ -161,7 +161,10 @@ def resolution(args: core.Namespace) -> int:
     _report({'land_pages': len(pages), **totals,
              'rate_read': _share(totals['changed'], totals['read']),
              'rate_pages': _share(totals['changed'], totals['pages']),
-             'platforms': platforms, 'samples': shown})
+             'platforms': platforms,
+             'samples': [{**line, 'domain_by_address': redact_domain(line['domain_by_address']),
+                          'domain_by_html': redact_domain(line['domain_by_html'])}
+                         for line in shown]})
     return 1
 
 
@@ -325,7 +328,7 @@ def redomain(args: core.Namespace) -> int:
         'less_precise': sum('/' in (r['old_domain'] or '')
                             and '/' not in r['new_domain'] for r in moves),
         'transitions': len(counts),
-        'top': [{'old': old, 'new': new, 'pages': n}
+        'top': [{'old': old and redact_domain(old), 'new': redact_domain(new), 'pages': n}
                 for (old, new), n in top],
         **({} if dry else {'moved': moved, 'already_moved': len(done),
                            'skipped': skipped})})
@@ -425,8 +428,9 @@ def malformed(args: core.Namespace) -> int:
         'dry_run': dry, 'plan': plan, 'malformed': len(rows),
         'removable': reasons['unused'],
         **{reason: reasons[reason] for reason in KEPT},
-        'shown': sorted(rows, key=lambda r: (r['decision'] == 'keep',
-                                             r['page_id']))[:SHOWN],
+        'shown': [{**r, 'address': redact_url(r['address'])}
+                  for r in sorted(rows, key=lambda r: (r['decision'] == 'keep',
+                                                       r['page_id']))[:SHOWN]],
         **({} if dry else {'removed': len(pages)})})
     return 1
 

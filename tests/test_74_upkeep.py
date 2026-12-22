@@ -417,3 +417,56 @@ class TestMalformed:
         monkeypatch.setattr(upkeep.trash, 'check_keys', lacking)
         assert upkeep.malformed(args(expect=plan)) == 0
         assert 'cascades' in capsys.readouterr().out
+
+
+class TestTheReportLine:
+    """It is shown: no credentials there. The file of `--report` keeps them."""
+
+    def test_the_names_of_the_domains(self, land, capsys, tmp_path):
+        m, lnd = land
+        page(m, lnd, 'https://ana:hunter2@www.youtube.com/watch?v=1',
+             'bob:hunter2@old.org', html=channel('Ana'))
+        path = tmp_path / 'r.csv'
+        assert upkeep.resolution(args(report=str(path))) == 1
+        r, out = report(capsys)
+        assert 'hunter2' not in out
+        assert r['samples'][0]['domain_by_address'] == '***@www.youtube.com'
+        assert 'ana:hunter2@www.youtube.com' in path.read_text(encoding='utf-8')
+
+        assert upkeep.redomain(args(dry_run=True, report=str(path))) == 1
+        r, out = report(capsys)
+        assert 'hunter2' not in out
+        assert r['top'] == [{'old': '***@old.org', 'new': '***@www.youtube.com', 'pages': 1}]
+        text = path.read_text(encoding='utf-8')
+        assert 'bob:hunter2@old.org' in text and 'ana:hunter2@www.youtube.com' in text
+        assert upkeep.redomain(args(expect=r['plan'])) == 1
+        assert 'hunter2' not in report(capsys)[1]
+        assert m.Expression.get().domain.name == 'ana:hunter2@www.youtube.com'
+
+    def test_two_names_shown_alike_keep_their_lines(self, land, capsys):
+        m, lnd = land
+        for n, old in enumerate(('ana:one@old.org', 'ana:two@old.org')):
+            page(m, lnd, 'https://new.org/%d' % n, old)
+        upkeep.redomain(args(dry_run=True))
+        r, _ = report(capsys)
+        assert (r['transitions'], [line['pages'] for line in r['top']]) == (2, [1, 1])
+
+    def test_a_page_without_a_domain(self, land, capsys):
+        m, lnd = land
+        page(m, lnd, 'https://new.org/a')
+        m.DB.execute_sql('PRAGMA foreign_keys = OFF')
+        m.DB.execute_sql('UPDATE expression SET domain_id = 999')
+        upkeep.redomain(args(dry_run=True))
+        assert report(capsys)[0]['top'] == [{'old': None, 'new': 'new.org', 'pages': 1}]
+
+    def test_the_malformed_addresses(self, land, capsys, tmp_path):
+        m, lnd = land
+        url = 'https://ana:hunter2@h.org/a](b?id=7&token=t0k3n'
+        page(m, lnd, url)
+        path = tmp_path / 'r.csv'
+        assert upkeep.malformed(args(dry_run=True, report=str(path))) == 1
+        r, _ = report(capsys)
+        assert [line['address'] for line in r['shown']] == [
+            'https://***@h.org/a](b?id=7&token=***']
+        assert url in path.read_text(encoding='utf-8')
+        assert m.Expression.get().url == url

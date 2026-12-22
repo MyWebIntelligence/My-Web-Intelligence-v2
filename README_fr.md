@@ -2299,7 +2299,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Lots asynchrones** : concurrence polie pour le crawl.
 - **Extraction des médias** : les URL d'images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, quelle que soit la casse), de vidéos et de sons sont enregistrées dans `Media` ; leur mesure (dimensions, EXIF, empreintes, couleurs) est une étape distincte, `land medianalyse`.
 - **Export** : formats multiples, SQL dynamique, GEXF avec attributs.
-- **Adresses imprimées** (`mwi/redaction.py`) : les lignes et les erreurs imprimées montrent `***` à la place des identifiants d'une adresse, de la valeur de ses paramètres sensibles (`token`, `key`, `password`, `signature`, etc.) et des clés et jetons de `settings.py` et de l'environnement. Les autres paramètres (`utm_source`, `fbclid`, etc.) restent visibles. La base et les exports gardent chaque adresse entière.
+- **Adresses imprimées** (`mwi/redaction.py`) : les lignes et les erreurs imprimées montrent `***` à la place des identifiants d'une adresse, de la valeur de ses paramètres sensibles (`token`, `key`, `password`, `signature`, etc.) et des clés et jetons de `settings.py` et de l'environnement. Les autres paramètres (`utm_source`, `fbclid`, etc.) restent visibles. La base, les exports et les fichiers de `--report` gardent chaque adresse entière.
 
 ### Réglages
 
