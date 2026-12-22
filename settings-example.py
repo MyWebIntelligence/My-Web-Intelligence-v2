@@ -334,7 +334,8 @@ openrouter_readable_max_chars = int(_env("MWI_OPENROUTER_MAX_CHARS", "12000"))
 # bound. 0: no limit of words.
 openrouter_readable_max_words = int(_env("MWI_OPENROUTER_MAX_WORDS", "1000"))
 # Per-run safety cap on LLM gate calls. Set to 0 (or MWI_OPENROUTER_MAX_CALLS=0)
-# for no limit — e.g. a full `land llm validate` over a large land in one run.
+# for no limit — e.g. a full `land llm validate` over a large land in one run:
+# one line says so before the first call.
 openrouter_max_calls_per_run = int(_env("MWI_OPENROUTER_MAX_CALLS", "500"))
 # Address of the OpenRouter API (chat completions are posted under it). Change
 # it only to point the gate at a compatible service or a local test double.

@@ -303,3 +303,24 @@ class TestCallBudget:
 
         assert verdict is True        # gate ran despite the high counter
         assert len(called) == 1
+
+    @pytest.mark.parametrize("cap, said", [(0, 1), (-1, 1), (5, 0)])
+    def test_a_run_without_a_cap_says_so_once(self, cap, said, fresh_db, monkeypatch, capsys):
+        import settings
+        from mwi import llm_openrouter
+        _enable_openrouter(monkeypatch)
+        monkeypatch.setattr(settings, "openrouter_max_calls_per_run", cap)
+        monkeypatch.setattr(llm_openrouter, "_call_count", 0)
+        monkeypatch.setattr(llm_openrouter, "ask_openrouter_yesno",
+                            lambda prompt: print("asked") or "oui")
+        _, land = _make_land(fresh_db)
+        expr = _make_expr(fresh_db, land)
+        capsys.readouterr()
+
+        for _ in range(2):
+            assert llm_openrouter.is_relevant_via_openrouter(land, expr) is True
+
+        out = capsys.readouterr().out
+        assert out.count("no limit on the calls of this run") == said
+        assert out.index("asked") >= out.find("no limit")
+        assert f"(openrouter_max_calls_per_run={cap})" in out or not said

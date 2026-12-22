@@ -2313,7 +2313,7 @@ Variables configurables par l'environnement :
 - `MWI_OPENROUTER_TIMEOUT` (défaut `15` secondes)
 - `MWI_OPENROUTER_MAX_WORDS` (défaut `1000`) — premiers mots d'une page envoyés au modèle ; `0` : aucune limite de mots
 - `MWI_OPENROUTER_MAX_CHARS` (défaut `12000`) — seconde borne du même texte, en caractères
-- `MWI_OPENROUTER_MAX_CALLS` (défaut `500`)
+- `MWI_OPENROUTER_MAX_CALLS` (défaut `500`) — plafond des appels d'une exécution ; `0` : aucune limite, ce qu'une ligne dit avant le premier appel
 - `MWI_OPENROUTER_BASE_URL` (défaut `https://openrouter.ai/api/v1`) — adresse de l'API, lue par chaque appel à la gate ; à changer seulement pour un service compatible ou un double de test local
 - `MWI_OPENROUTER_ISSUE_MODE` (défaut `false`) — mode analyse de controverse global, pour chaque appel à la gate (`openrouter_issue_mode` dans `settings.py`)
 

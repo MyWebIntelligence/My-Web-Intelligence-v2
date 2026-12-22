@@ -328,6 +328,9 @@ def _gate_prompt(land: model.Land, expression: model.Expression,
         print("OpenRouter budget reached for this run; skipping gate")
         outcomes['budget_skipped'] += 1
         return None
+    if _call_count == 0 and settings.openrouter_max_calls_per_run <= 0:
+        print("Warning: OpenRouter gate with no limit on the calls of this run "
+              f"(openrouter_max_calls_per_run={settings.openrouter_max_calls_per_run})")
 
     if issue_mode is None:
         issue_mode = getattr(settings, "openrouter_issue_mode", False)
