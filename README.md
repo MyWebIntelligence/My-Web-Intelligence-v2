@@ -185,7 +185,9 @@ docker exec -it mwi python mywi.py land list
 
 > ⚠️ The image makes its `settings.py` from `settings-example.py`: pass settings as environment variables (`-e NAME=value`, `--env-file .env`), or mount a personal file read-only (`-v "$PWD/settings.py:/app/settings.py:ro"`). The container runs as uid `10001`: on a Linux host, `~/mywi_data` must be writable by that uid.
 
-**Build and check with `make`.** `make image` builds `MWI_IMAGE` (default `mwi:latest`) with the build arguments `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` and `MYWI_UID` (defaults `0`, `0`, `10001`), each settable on the command line: `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (same `MWI_IMAGE`) runs five checks on the built image and stops at the first failure: the uid, the content of `/app`, `settings.py` equal to the template, `import settings`, and `python mywi.py search check` without network nor NLTK fallback warning; its last line is `image-check: OK`. Both need Docker.
+**Build and check with `make`.** `make image` builds `MWI_IMAGE` (default `mwi:latest`) with the build arguments `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` and `MYWI_UID` (defaults `0`, `0`, `10001`), each settable on the command line: `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (same `MWI_IMAGE`) runs seven checks on the built image and stops at the first failure: the uid, the content of `/app`, `settings.py` equal to the template, `import settings`, `python mywi.py search check` without network nor NLTK fallback warning, the version of SQLite, and a page extracted by `mercury-parser`; its last line is `image-check: OK`. Both need Docker.
+
+**Same sources at every build.** The base images and `uv` are named by digest, Python packages come from `uv.lock`, Mercury Parser from `scripts/mercury/package-lock.json` (no package script runs), the NLTK tokenizers and SQLite are checked against their digest. The packages of Debian are the current ones of the distribution. Security fixes of the base images come with a new digest: the header of the `Dockerfile` says how to change it. `docker-compose.yml` starts the containers without any Linux capability (`cap_drop: ALL`, `no-new-privileges`) and keeps at most 30 MB of logs; for `docker run`, add `--cap-drop ALL --security-opt no-new-privileges`.
 
 **Management:** `docker stop mwi` · `docker start mwi` · `docker rm mwi`
 
@@ -232,14 +234,19 @@ other than `Y` prints `Aborted` and exits `1`.
 `uv run <cmd>` executes inside the project venv and re-syncs it on the fly — no
 `source .venv/bin/activate` required (you may still activate `.venv` manually if
 you prefer). Editing dependencies? Change `pyproject.toml`, then run `make lock`
-(or `uv lock`) to refresh `uv.lock` and the generated `requirements.txt`.
+to refresh `uv.lock` and the two generated files, `requirements.txt` and
+`requirements-ml.txt`. `make audit` compares the lock with the published
+advisories. Prefer Python 3.11 or later: Pillow, soupsieve and filelock no longer
+publish security fixes for 3.10.
 
-**pip fallback (without uv).** A pinned, lock-matching `requirements.txt` is still
-generated, so the classic flow keeps working:
+**pip fallback (without uv).** Two files are generated from the lock, with the
+version and the digests of every package (pip refuses an archive that differs):
+`requirements.txt`, and `requirements-ml.txt`, the same plus the ML extras. The
+classic flow keeps working:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\activate
 python -m pip install -U pip
-python -m pip install -r requirements.txt            # base (add -r requirements-ml.txt for ML)
+python -m pip install -r requirements.txt            # or requirements-ml.txt: base + ML
 python scripts/install-basic.py
 python mywi.py db setup
 ```
@@ -1750,7 +1757,8 @@ Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` 
 | `make test-apis` | Tests gated by `MWI_SERPAPI_API_KEY`, `MWI_SEORANK_API_KEY`, `MWI_OPENROUTER_API_KEY` |
 | `make test-integration` | Slow end-to-end tests (network) |
 | `make lint` / `make lint-all` / `make typecheck` | flake8 bug class / full flake8 / mypy — all three block CI |
-| `make image` / `make image-check` | Build the container image, then check it (uid, content of `/app`, settings, CLI); both need Docker |
+| `make audit` | Compare the lock with the published security advisories (network) |
+| `make image` / `make image-check` | Build the container image, then check it (uid, content of `/app`, settings, CLI, SQLite, Mercury); both need Docker |
 | `make test-01` … `make test-05` | Single file shortcuts |
 | `make check` | `test-quick` + `test-cov` (recommended for CI) |
 | `make joss-test` | Replays the JOSS evaluation flow |
@@ -1772,7 +1780,7 @@ make test-apis
 
 **`--db PATH`** rebinds the SQLite file and **nothing else**: the file must already exist, and exports plus `lands/<id>/` still go to `settings.data_location`. Pointing `--db` at another project's database therefore writes that project's exports into the *current* data directory.
 
-For pytest marker definitions, see `pytest.ini`. For CI configuration, see `.github/workflows/ci.yml`.
+For pytest marker definitions, see `pytest.ini`. For CI configuration, see `.github/workflows/ci.yml`; `.github/workflows/security.yml` runs `make audit` and builds the image every week and when the lock or the `Dockerfile` changes, without holding back a merge.
 
 CI blocks on three checks: `make lint` (the flake8 bug class: syntax errors,
 undefined names, impossible comparisons), `make lint-all` (full flake8) and

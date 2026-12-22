@@ -185,7 +185,9 @@ docker exec -it mwi python mywi.py land list
 
 > ⚠️ L'image fabrique son `settings.py` à partir de `settings-example.py` : passez les réglages en variables d'environnement (`-e NOM=valeur`, `--env-file .env`), ou montez un fichier personnel en lecture seule (`-v "$PWD/settings.py:/app/settings.py:ro"`). Le conteneur tourne sous l'uid `10001` : sur un hôte Linux, `~/mywi_data` doit être inscriptible par cet uid.
 
-**Construire et contrôler avec `make`.** `make image` construit `MWI_IMAGE` (par défaut `mwi:latest`) avec les arguments de build `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` et `MYWI_UID` (par défaut `0`, `0`, `10001`), chacun réglable en ligne de commande : `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (même `MWI_IMAGE`) joue cinq contrôles sur l'image construite et s'arrête au premier échec : l'uid, le contenu de `/app`, `settings.py` identique au gabarit, `import settings`, et `python mywi.py search check` sans réseau ni avertissement de repli NLTK ; sa dernière ligne est `image-check: OK`. Les deux demandent Docker.
+**Construire et contrôler avec `make`.** `make image` construit `MWI_IMAGE` (par défaut `mwi:latest`) avec les arguments de build `WITH_ML`, `WITH_PLAYWRIGHT_BROWSERS` et `MYWI_UID` (par défaut `0`, `0`, `10001`), chacun réglable en ligne de commande : `make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright`. `make image-check` (même `MWI_IMAGE`) joue sept contrôles sur l'image construite et s'arrête au premier échec : l'uid, le contenu de `/app`, `settings.py` identique au gabarit, `import settings`, `python mywi.py search check` sans réseau ni avertissement de repli NLTK, la version de SQLite, et une page extraite par `mercury-parser` ; sa dernière ligne est `image-check: OK`. Les deux demandent Docker.
+
+**Les mêmes sources à chaque construction.** Les images de base et `uv` sont nommés par empreinte, les paquets Python viennent de `uv.lock`, Mercury Parser de `scripts/mercury/package-lock.json` (aucun script de paquet ne tourne), les tokenizers NLTK et SQLite sont contrôlés contre leur empreinte. Les paquets Debian sont ceux du jour dans la distribution. Les correctifs de sécurité des images de base arrivent avec une nouvelle empreinte : l'en-tête du `Dockerfile` dit comment la changer. `docker-compose.yml` lance les conteneurs sans aucune capacité Linux (`cap_drop: ALL`, `no-new-privileges`) et garde au plus 30 Mo de journaux ; avec `docker run`, ajoutez `--cap-drop ALL --security-opt no-new-privileges`.
 
 **Gestion :** `docker stop mwi` · `docker start mwi` · `docker rm mwi`
 
@@ -232,15 +234,19 @@ neuf) ; toute autre réponse que `Y` imprime `Aborted` et sort en code `1`.
 `uv run <cmd>` s'exécute dans le venv du projet et le re-synchronise à la volée —
 pas besoin de `source .venv/bin/activate` (vous pouvez toujours activer `.venv`
 manuellement si vous préférez). Vous modifiez les dépendances ? Changez
-`pyproject.toml`, puis lancez `make lock` (ou `uv lock`) pour rafraîchir
-`uv.lock` et le `requirements.txt` généré.
+`pyproject.toml`, puis lancez `make lock` pour rafraîchir `uv.lock` et les deux
+fichiers générés, `requirements.txt` et `requirements-ml.txt`. `make audit`
+compare le verrou aux avis de sécurité publiés. Préférez Python 3.11 ou plus
+récent : Pillow, soupsieve et filelock ne publient plus de correctif pour 3.10.
 
-**Repli pip (sans uv).** Un `requirements.txt` épinglé, aligné sur le lockfile,
-est toujours généré, donc le flux classique continue de fonctionner :
+**Repli pip (sans uv).** Deux fichiers sont générés depuis le verrou, avec la
+version et les empreintes de chaque paquet (pip refuse une archive différente) :
+`requirements.txt`, et `requirements-ml.txt`, le même plus les extras ML. Le flux
+classique continue de fonctionner :
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Windows : .\.venv\Scripts\activate
 python -m pip install -U pip
-python -m pip install -r requirements.txt            # base (ajouter -r requirements-ml.txt pour le ML)
+python -m pip install -r requirements.txt            # ou requirements-ml.txt : base + ML
 python scripts/install-basic.py
 python mywi.py db setup
 ```
@@ -1766,7 +1772,8 @@ Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `
 | `make test-apis` | Tests conditionnés par `MWI_SERPAPI_API_KEY`, `MWI_SEORANK_API_KEY`, `MWI_OPENROUTER_API_KEY` |
 | `make test-integration` | Tests de bout en bout lents (réseau) |
 | `make lint` / `make lint-all` / `make typecheck` | flake8 classe bugs / flake8 complet / mypy — les trois bloquent la CI |
-| `make image` / `make image-check` | Construire l'image du conteneur, puis la contrôler (uid, contenu de `/app`, réglages, CLI) ; les deux demandent Docker |
+| `make audit` | Comparer le verrou aux avis de sécurité publiés (réseau) |
+| `make image` / `make image-check` | Construire l'image du conteneur, puis la contrôler (uid, contenu de `/app`, réglages, CLI, SQLite, Mercury) ; les deux demandent Docker |
 | `make test-01` … `make test-05` | Raccourcis par fichier |
 | `make check` | `test-quick` + `test-cov` (recommandé pour la CI) |
 | `make joss-test` | Rejoue le flux d'évaluation JOSS |
@@ -1788,7 +1795,7 @@ make test-apis
 
 **`--db PATH`** redirige le fichier SQLite et **rien d'autre** : le fichier doit déjà exister, et les exports ainsi que `lands/<id>/` vont toujours dans `settings.data_location`. Pointer `--db` vers la base d'un autre projet écrit donc les exports de ce projet dans le dossier de données *courant*.
 
-Pour la définition des marqueurs pytest, voir `pytest.ini`. Pour la configuration de la CI, voir `.github/workflows/ci.yml`.
+Pour la définition des marqueurs pytest, voir `pytest.ini`. Pour la configuration de la CI, voir `.github/workflows/ci.yml` ; `.github/workflows/security.yml` joue `make audit` et construit l'image chaque semaine et quand le verrou ou le `Dockerfile` change, sans retenir une fusion.
 
 La CI bloque sur trois contrôles : `make lint` (la classe bugs de flake8 : erreurs de
 syntaxe, noms non définis, comparaisons impossibles), `make lint-all` (flake8 complet) et
