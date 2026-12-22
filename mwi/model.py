@@ -115,22 +115,6 @@ class BaseModel(Model):
         database = DB
 
 
-def are_foreign(names) -> bool:
-    """Tell whether these tables are those of a database of another program.
-
-    A database of the engine has `land` and `expression`, whatever else was
-    added to it. One that a stopped `db setup` left half built has none but
-    tables of the engine. A file without a table is nobody's. SQLite names
-    are compared without their case.
-    """
-    names = {name.lower() for name in names}
-    if {'land', 'expression'} <= names:
-        return False
-    ours = {table._meta.table_name for table in BaseModel.__subclasses__()}
-    return any(not name.startswith('sqlite_')
-               for name in names - ours - {'schema_migrations'})
-
-
 class Land(BaseModel):
     """Research project or thematic collection model.
 

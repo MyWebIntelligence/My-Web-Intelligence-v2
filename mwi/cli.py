@@ -557,17 +557,16 @@ def _switch_database(db_path: str) -> None:
 
 
 def _is_foreign_database(path: str) -> bool:
-    """`model.are_foreign` on the tables of a file, read without a write.
+    """`is_foreign` of the migration module, on a file read without a write.
 
-    False when they cannot be read: the command then says why, and `db setup`
-    asks again through its own connection.
+    False when it cannot be read: the command then says why, and `db setup`
+    asks again.
     """
-    from . import model
     migrate_module = _migration_module()
     if migrate_module is None:
         return False  # Every command that opens a database refuses to run.
     try:
-        return model.are_foreign(migrate_module.table_names(path))
+        return migrate_module.is_foreign(path)
     except sqlite3.Error:
         return False
 

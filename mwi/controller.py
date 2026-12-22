@@ -370,14 +370,23 @@ class DbController:
             print("[setup] Error: unable to locate migration manager module")
             return 0
 
+        # Asked before the engine connection opens, which turns the file into
+        # a WAL database.
+        path = os.path.abspath(model.DB.database)
+        try:
+            foreign = migrate_module.is_foreign(path)
+        except sqlite3.Error:
+            # Locked, or left with a journal to roll back: asked again as any
+            # program would, with the wait and the right to write.
+            foreign = migrate_module.is_foreign(path, sqlite3.connect)
+        if foreign:
+            print('[setup] Error: %s is a database of another program' % path)
+            return 0
+
         # The prompt names the file and what it holds: with --db or another
         # data folder, nothing else on the screen says which corpus goes. A
         # table that is not there yet (a new file) counts 0.
         present = set(model.DB.get_tables())
-        if model.are_foreign(present):
-            print('[setup] Error: %s is a database of another program'
-                  % os.path.abspath(model.DB.database))
-            return 0
 
         def rows(table):
             if table._meta.table_name not in present:
@@ -388,8 +397,8 @@ class DbController:
         prompt = ("Warning, existing data will be lost: every table of %s is "
                   "dropped, with %d land(s), %d expression(s) and %d tagged "
                   "content(s), type 'Y' to proceed : "
-                  % (os.path.abspath(model.DB.database), rows(model.Land),
-                     rows(model.Expression), rows(model.TaggedContent)))
+                  % (path, rows(model.Land), rows(model.Expression),
+                     rows(model.TaggedContent)))
         if core.confirm(prompt):
             # Filter out None entries (older versions)
             tables_clean = [t for t in tables if t is not None]

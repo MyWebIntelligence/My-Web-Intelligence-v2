@@ -1740,6 +1740,9 @@ uv run python mywi.py land export --name=bar --db /tmp/incoming.db --type=pagecs
 Un fichier qui porte les tables d'un autre programme (les comptes d'une
 interface web, par exemple) est refusé par toute commande, `db setup` compris,
 et laissé tel quel : `--db: not a MyWebIntelligence database: <chemin>`, code `1`.
+Une base se reconnaît aux colonnes de sa table `land` ou à son historique de
+migrations, non au nom de ses tables ; celles que vous y avez ajoutées ne
+comptent pas.
 
 Alternative sans modification du code : `MYWI_DATA_DIR=/some/dir uv run python mywi.py …`
 (le fichier doit alors s'appeler `mwi.db` dans ce dossier, et `settings.py`

@@ -4,6 +4,7 @@ a file it cannot read, a database of another program, a merge nobody reviewed.
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ import pytest
 
 from mwi import normalize_pipeline
 from tests.test_38_normalize_pipeline import _land_with_variants, dedup_rules  # noqa: F401
-from tests.test_45_exit_code import _run_mywi
+from tests.test_45_exit_code import REPO_ROOT, _run_mywi
 from tests.test_56_write_lock import _write_lock, short_timeout_db  # noqa: F401
 
 
@@ -180,6 +181,54 @@ def _accounts_database(path):
     con.close()
 
 
+def _make(path, *statements):
+    con = sqlite3.connect(path)
+    for statement in statements:
+        con.execute(statement)
+    con.commit()
+    con.close()
+
+
+def _leave_a_hot_journal(path):
+    """What a program killed in the middle of a write leaves."""
+    con = sqlite3.connect(path, isolation_level=None)
+    con.execute("PRAGMA cache_size = 1")
+    con.execute("BEGIN")
+    con.execute("UPDATE users SET username = 'half written'")
+    con.executemany("INSERT INTO sessions VALUES (?)", [("x" * 4000,)] * 50)
+    files = [(name, open(name, "rb").read()) for name in (str(path), "%s-journal" % path)]
+    con.execute("ROLLBACK")
+    con.close()
+    for name, content in files:
+        with open(name, "wb") as out:
+            out.write(content)
+
+
+LAND = ("CREATE TABLE land (id INTEGER PRIMARY KEY, name TEXT, description TEXT,"
+        " lang TEXT, created_at DATETIME)")
+HISTORY = "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT)"
+OURS = {
+    "no table": (),
+    "a table of someone else": (LAND, "CREATE TABLE notes (a)"),
+    "capitals": (LAND.upper(), "CREATE TABLE NOTES (a)"),
+    # Left by the `db setup` of an earlier version, stopped after its drops.
+    "half built": (HISTORY, "INSERT INTO schema_migrations VALUES"
+                            " ('018_phase_c_schema', '2026-12-01')",
+                   "CREATE TABLE notes (a)"),
+}
+THEIRS = {
+    "tag and media": ("CREATE TABLE tag (id, name)", "CREATE TABLE media (id, url)"),
+    "word": ("CREATE TABLE word (id, term, lemma)",),
+    "domain": ("CREATE TABLE domain (id, name)",),
+    "journal": ("CREATE TABLE journal (id, at)",),
+    "land and expression": ("CREATE TABLE land (id, name, capital)",
+                            "CREATE TABLE expression (id, text)"),
+    "a history of its own": (HISTORY, "INSERT INTO schema_migrations VALUES"
+                                      " ('20260101120000', '')", "CREATE TABLE tag (id)"),
+    "a history without a version": ("CREATE TABLE schema_migrations (id)",),
+}
+
+
 class TestDatabaseOfAnotherProgram:
 
     @pytest.mark.parametrize("argv", [
@@ -198,29 +247,38 @@ class TestDatabaseOfAnotherProgram:
         assert path.read_bytes() == before
         assert [p.name for p in tmp_path.glob("admin.db*")] == ["admin.db"]
 
-    def test_setup_refuses_it_in_the_data_folder_too(self, fresh_db, tmp_path, capsys):
-        """No --db: the file is the one of the data folder. Its history table
-        has the name of the engine's, not its columns."""
-        from mwi import model
-        path = str(tmp_path / "mwi.db")
+    def test_setup_refuses_it_in_the_data_folder_too(self, fresh_db, tmp_path):
+        """No --db: the file is the one of the data folder. It is asked before
+        the engine opens it, which would turn it into a WAL database."""
+        path = tmp_path / "mwi.db"
         _accounts_database(path)
-        con = sqlite3.connect(path)
-        con.execute("CREATE TABLE schema_migrations (id INTEGER)")
-        con.commit()
-        con.close()
-        original = model.DB.database
-        model.DB.close()
-        model.DB.init(path, pragmas=model.SQLITE_PRAGMAS)
-        try:
-            # `fresh_db` answers Y to every question.
-            assert fresh_db["controller"].DbController.setup(
-                fresh_db["core"].Namespace()) == 0
-            assert set(model.DB.get_tables()) == {
-                "users", "sessions", "schema_migrations", "sqlite_sequence"}
-        finally:
-            model.DB.close()
-            model.DB.init(original, pragmas=model.SQLITE_PRAGMAS)
-        assert "of another program" in capsys.readouterr().out
+        before = path.read_bytes()
+
+        proc = subprocess.run([sys.executable, "mywi.py", "db", "setup"], cwd=REPO_ROOT,
+                              env={**os.environ, "MYWI_DATA_DIR": str(tmp_path)},
+                              input="Y\n", capture_output=True, text=True)
+
+        assert proc.returncode == 1
+        assert proc.stdout == "[setup] Error: %s is a database of another program\n" % path
+        assert path.read_bytes() == before
+        assert [p.name for p in tmp_path.glob("mwi.db*")] == ["mwi.db"]
+
+    def test_setup_asks_again_when_the_file_cannot_be_read_only(
+            self, fresh_db, tmp_path):
+        """An interrupted transaction left its journal: only a connection that
+        may write reads the file."""
+        path = tmp_path / "mwi.db"
+        _accounts_database(path)
+        _leave_a_hot_journal(path)
+
+        proc = _run_mywi(["db", "setup"], path, stdin="Y\n")
+
+        assert proc.returncode == 1
+        assert proc.stdout.endswith(
+            "[setup] Error: %s is a database of another program\n" % path)
+        with sqlite3.connect(path) as con:
+            assert con.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+            assert con.execute("SELECT username FROM users").fetchall() == [("someone",)]
 
     @pytest.fixture
     def switch(self, fresh_db):
@@ -231,26 +289,36 @@ class TestDatabaseOfAnotherProgram:
             model.DB.close()
         model.DB.init(original, pragmas=model.SQLITE_PRAGMAS)
 
-    @pytest.mark.parametrize("tables", [
-        (),
-        ("land", "expression", "added_by_hand"),
-        ("Land", "Expression", "Added"),
-        # Left by a `db setup` stopped between its drops and its creations.
-        ("word", "schema_migrations"),
-    ], ids=["no table", "a table of someone else", "capitals", "half built"])
-    def test_a_database_of_the_engine_is_taken(self, switch, tmp_path, tables):
+    @pytest.mark.parametrize("statements", OURS.values(), ids=OURS)
+    def test_a_database_of_the_engine_is_taken(self, switch, tmp_path, statements):
+        from mwi import model
+        path = str(tmp_path / "corpus.db")
+        _make(path, *statements)
+
+        switch(path)
+
+        assert model.DB.database == path
+
+    def test_the_schema_before_the_last_migration_is_taken(self, switch, tmp_path):
         from mwi import model
         path = str(tmp_path / "corpus.db")
         con = sqlite3.connect(path)
-        for table in tables:
-            con.execute("CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                        " version TEXT)" % table)
-        con.commit()
+        with open(os.path.join(os.path.dirname(__file__), "fixtures",
+                               "schema_017.sql"), encoding="utf-8") as schema:
+            con.executescript(schema.read())
         con.close()
 
         switch(path)
 
         assert model.DB.database == path
+
+    @pytest.mark.parametrize("statements", THEIRS.values(), ids=THEIRS)
+    def test_a_table_name_does_not_make_it_ours(self, switch, tmp_path, statements):
+        path = str(tmp_path / "library.db")
+        _make(path, *statements)
+
+        with pytest.raises(SystemExit, match="not a MyWebIntelligence database"):
+            switch(path)
 
     def test_an_empty_file_is_taken(self, switch, tmp_path):
         from mwi import model

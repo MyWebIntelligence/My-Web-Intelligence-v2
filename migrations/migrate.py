@@ -36,13 +36,40 @@ def _table_names(connection):
         "SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
-def table_names(path):
-    """The tables of any SQLite file, read as `schema_status` reads its own."""
+# What the `land` table has had in every version of the engine.
+LAND_COLUMNS = {'id', 'name', 'description', 'lang', 'created_at'}
+
+
+def is_foreign(path, connect=_open_read_only):
+    """Tell whether a file is the database of another program.
+
+    The name of a table proves nothing: `tag`, `media` or `word` are those of
+    many programs. A database is the engine's when its `land` table has the
+    columns every version gave it, or when its history records one of
+    `available_versions()`: the `db setup` of an earlier version, stopped
+    halfway, left no more than that. Whatever else was added to it does not
+    count. A file without a table is nobody's.
+
+    `connect` opens the file; by default nothing is written to it, as in
+    `schema_status`, and `sqlite3.Error` is raised when it cannot be read.
+    """
     if not _holds_bytes(path):
-        return set()
-    connection = _open_read_only(path)
+        return False
+    connection = connect(path)
     try:
-        return _table_names(connection)
+        def columns(table):
+            return {row[1].lower() for row in connection.execute(
+                'PRAGMA table_info("%s")' % table)}
+
+        if LAND_COLUMNS <= columns('land'):
+            return False
+        if 'version' in columns('schema_migrations'):
+            recorded = {row[0] for row in connection.execute(
+                'SELECT version FROM schema_migrations')}
+            if not recorded.isdisjoint(available_versions()):
+                return False
+        return any(not name.lower().startswith('sqlite_')
+                   for name in _table_names(connection))
     finally:
         connection.close()
 

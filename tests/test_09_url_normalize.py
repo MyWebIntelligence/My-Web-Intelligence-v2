@@ -824,10 +824,15 @@ class TestDbOverride:
         # Snapshot the original path for later restore
         original_path = model.DB.database
 
-        # Build a separate SQLite file with a minimal expression schema
+        # Build a separate SQLite file with a minimal expression schema, and
+        # the land table that tells a database of the engine
         alt_path = str(tmp_path / "other_project.db")
         import peewee
         alt_db = peewee.SqliteDatabase(alt_path)
+        alt_db.execute_sql("""CREATE TABLE land (
+            id INTEGER PRIMARY KEY, name TEXT, description TEXT, lang TEXT,
+            created_at DATETIME
+        )""")
         alt_db.execute_sql("""CREATE TABLE expression (
             id INTEGER PRIMARY KEY, url TEXT NOT NULL
         )""")

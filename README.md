@@ -1718,7 +1718,9 @@ uv run python mywi.py land export --name=bar --db /tmp/incoming.db --type=pagecs
 
 A file that holds the tables of another program (accounts of a web interface,
 for instance) is refused by every command, `db setup` included, and left as it
-was: `--db: not a MyWebIntelligence database: <path>`, exit `1`.
+was: `--db: not a MyWebIntelligence database: <path>`, exit `1`. A database is
+recognised by the columns of its `land` table or by its migration history, not
+by the names of its tables; the tables you added to it do not matter.
 
 Alternative without code change: `MYWI_DATA_DIR=/some/dir uv run python mywi.py …`
 (the file must then be named `mwi.db` inside that directory, and `settings.py`
