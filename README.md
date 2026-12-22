@@ -265,7 +265,7 @@ python mywi.py db setup
     of how many pages need it.
 
 **Cascade fetch dependency (sprint-403):** `requirements.txt` now includes
-`curl_cffi>=0.7.0`. It enables TLS impersonation (Chrome 120) so that pages
+`curl_cffi>=0.15.0`. It enables TLS impersonation (Chrome 120) so that pages
 returning `403`/`429` to plain `aiohttp` due to Cloudflare fingerprinting can
 still be retrieved without launching a full browser. Enabled by default; can be
 turned off with `crawl_fallback_curl_cffi = False` in `settings.py`.
@@ -885,12 +885,14 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > `crawl_allow_local_addresses = True` in `settings.py` to crawl an intranet.
 > The host is judged as the clients read it (`http://%31%32%37.0.0.1/` is
 > `127.0.0.1`), then the address each connection reaches, at every redirection.
-> Three limits. Chromium follows a redirection before it can be judged: the
-> local address is asked, its answer dropped. The first address `curl_cffi` asks
-> is judged on its name alone: one that changes its address just after is not
-> seen. Behind an HTTP proxy named in the environment, which opens the
-> connections itself, the names alone are judged, and the redirections Mercury
-> Parser follows are not checked.
+> Four limits. `curl_cffi` and Chromium look a name up again after it was
+> judged: one that changes its address in between is asked, its answer dropped.
+> Chromium follows a redirection before it can be judged: here too the local
+> address is asked, its answer dropped. A script of a page read by Chromium may
+> open a WebSocket to a local address and write in the page what it answers:
+> nothing stops it. Behind an HTTP proxy named in the environment, which opens
+> the connections itself, the names alone are judged, and the redirections
+> Mercury Parser follows are not checked.
 >
 > **TLS certificates are not verified during `land crawl`.** This is a
 > deliberate trade-off, not an oversight: institutional sites with expired or

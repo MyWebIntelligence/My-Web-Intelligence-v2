@@ -9,16 +9,16 @@ SearXNG) do not. ``settings.crawl_allow_local_addresses = True`` turns it off.
 The host of an address is read as each client reads it: a backslash, `%31` or a
 letter of Unicode may write a local one. Beyond the name, aiohttp, `get` and
 trafilatura (the pools of urllib3 below) and Mercury Parser judge the address
-each connection reaches, at every redirection; so does curl_cffi for the
-redirections alone.
+each connection reaches, at every redirection, before anything is asked.
 
-What it does not see. The first address asked by curl_cffi and those asked by
-Chromium are judged on their name, looked up just before the client looks it up
-again: one that changes its address in between is asked. The answer Chromium
-got from a local address, after a redirection too, is dropped; that of curl_cffi
-is read. Behind a proxy named in the environment, which opens the connections
-itself, `get` judges the names alone, and Mercury Parser none of the
-redirections it follows.
+What it does not see. The addresses curl_cffi asks, those of the redirections
+included, and the ones Chromium asks are judged on their name, looked up just
+before the client looks it up again: one that changes its address in between is
+asked, its answer dropped. Chromium follows a redirection without asking: here
+too the answer alone is dropped. A script of a page may open there a WebSocket
+to a local address, which nothing judges. Behind a proxy named in the
+environment, which opens the connections itself, `get` and curl_cffi judge the
+names alone, and Mercury Parser none of the redirections it follows.
 """
 from __future__ import annotations
 

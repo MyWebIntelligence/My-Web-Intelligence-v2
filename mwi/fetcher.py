@@ -20,7 +20,7 @@ import time
 import zlib
 from dataclasses import dataclass
 from typing import Any, List, Optional
-from urllib.parse import quote, urldefrag
+from urllib.parse import quote, urldefrag, urlsplit
 
 import aiohttp
 import requests
@@ -331,6 +331,20 @@ class AiohttpStrategy(FetchStrategy):
 # Strategy 1: curl_cffi (TLS-impersonating retry on bot-detection codes)
 # ---------------------------------------------------------------------------
 
+# Redirections followed for one page: the default of curl_cffi.
+MAX_REDIRECTIONS = 30
+
+
+def _with_credentials_of(asked: str, redirection: str) -> str:
+    """`redirection` with the `user:password@` of the address asked when it stays
+    on the same server, as curl does: another one must not receive them."""
+    before, after = urlsplit(asked), urlsplit(redirection)
+    credentials, _at, server = before.netloc.rpartition('@')
+    if credentials and (before.scheme, server) == (after.scheme, after.netloc):
+        return redirection.replace('://', f'://{credentials}@', 1)
+    return redirection
+
+
 class CurlCffiStrategy(FetchStrategy):
     """Retry using ``curl_cffi`` with a real browser TLS fingerprint.
 
@@ -339,6 +353,11 @@ class CurlCffiStrategy(FetchStrategy):
     caused by Cloudflare TLS/JA3 detection). Imitates Chrome's TLS
     handshake via curl-impersonate, which passes most Cloudflare
     deployments.
+
+    The redirections are followed here, not by curl, whose own guard lets
+    `0.0.0.0` or an IPv4 address written in IPv6 through: each address is judged
+    before it is asked, then the one the connection reached before its answer
+    is used.
 
     Failures are non-fatal: any unexpected exception (network, parsing,
     library missing) yields a ``FetchResult(status_code='ERR', html=None)``
@@ -358,6 +377,7 @@ class CurlCffiStrategy(FetchStrategy):
 
     async def fetch(self, url: str) -> Optional[FetchResult]:
         try:
+            from curl_cffi.const import CurlInfo
             from curl_cffi.curl import CURL_WRITEFUNC_ERROR
             from curl_cffi.requests import AsyncSession
         except ImportError:
@@ -376,16 +396,39 @@ class CurlCffiStrategy(FetchStrategy):
             body.extend(chunk)
             return len(chunk)
 
+        def refused() -> FetchResult:
+            print(f"Page dropped for {redact_url(url)}: {local_network.REFUSED}")
+            return FetchResult(url=url, status_code="000", html=None,
+                               method_used=self.name, error=local_network.REFUSED)
+
+        judged = not local_network.allowed()
+        address, deadline = url, time.monotonic() + self._timeout
         try:
-            async with AsyncSession() as s:
-                r = await s.get(
-                    url,
-                    impersonate=self._impersonate,
-                    timeout=self._timeout,
-                    content_callback=keep,
-                    # curl refuses a redirection to a local address itself.
-                    allow_redirects=True if local_network.allowed() else 'safe',
-                )
+            async with AsyncSession(curl_infos=[CurlInfo.USED_PROXY]) as s:
+                for _ in range(MAX_REDIRECTIONS + 1):
+                    if await asyncio.to_thread(local_network.not_to_ask, address):
+                        return refused()
+                    body.clear()
+                    r = await s.get(
+                        address,
+                        impersonate=self._impersonate,
+                        # Zero would be no limit at all.
+                        timeout=max(deadline - time.monotonic(), 0.001),
+                        content_callback=keep,
+                        allow_redirects=not judged,
+                        # curl gives a redirection already encoded.
+                        quote='' if address is url else False,
+                    )
+                    # A proxy opens the connection, and may be a local one itself.
+                    if (judged and not r.infos[CurlInfo.USED_PROXY]
+                            and local_network.is_local_address(r.primary_ip)):
+                        return refused()
+                    # The address curl would ask next, a relative one resolved.
+                    if not judged or not r.redirect_url:
+                        break
+                    address = _with_credentials_of(address, r.redirect_url)
+                else:
+                    raise requests.TooManyRedirects(f"over {MAX_REDIRECTIONS} redirections")
             status = str(r.status_code)
             content_type = (r.headers.get('content-type') or '').lower()
             if r.status_code == 200 and 'html' in content_type:

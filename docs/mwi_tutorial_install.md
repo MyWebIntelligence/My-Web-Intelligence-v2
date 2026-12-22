@@ -328,7 +328,7 @@ uv sync
 
 > 💡 **Pas besoin d'« activer » le venv.** Avec `uv`, on préfixe chaque commande par `uv run`, qui choisit automatiquement le bon Python : `uv run python mywi.py …`. (Si vous préférez l'activation classique, le venv créé par `uv` reste un venv standard : `source .venv/bin/activate` fonctionne aussi.)
 
-> 💡 **Sur la cascade fetch (sprint-403)** — les dépendances incluent `curl_cffi>=0.7.0`. Cette bibliothèque imite l'empreinte TLS de Chrome 120 et permet à MWI de récupérer les pages bloquées par Cloudflare (codes `403`/`429`) sans lancer de navigateur. Aucune action supplémentaire requise : `uv sync` l'installe automatiquement.
+> 💡 **Sur la cascade fetch (sprint-403)** — les dépendances incluent `curl_cffi>=0.15.0`. Cette bibliothèque imite l'empreinte TLS de Chrome 120 et permet à MWI de récupérer les pages bloquées par Cloudflare (codes `403`/`429`) sans lancer de navigateur. Aucune action supplémentaire requise : `uv sync` l'installe automatiquement.
 
 > 💡 **Après modification de `pyproject.toml`** (ajout d'une dépendance), régénérez le verrou avec `make lock`, puis `uv sync`. Les fichiers `requirements.txt` et `requirements-ml.txt` sont, eux, **générés** depuis le verrou, avec l'empreinte de chaque paquet : c'est un repli `pip`, pas la source de vérité.
 

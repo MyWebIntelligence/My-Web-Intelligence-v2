@@ -267,7 +267,7 @@ python mywi.py db setup
     soit le nombre de pages qui en ont besoin.
 
 **Dépendance de la cascade de fetch (sprint-403) :** `requirements.txt` inclut
-désormais `curl_cffi>=0.7.0`. Elle permet l'imitation TLS (Chrome 120), afin que
+désormais `curl_cffi>=0.15.0`. Elle permet l'imitation TLS (Chrome 120), afin que
 les pages qui renvoient `403`/`429` à un simple `aiohttp` à cause de l'empreinte
 Cloudflare puissent tout de même être récupérées sans lancer un navigateur complet.
 Activée par défaut ; peut être désactivée avec `crawl_fallback_curl_cffi = False`
@@ -894,13 +894,15 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > Mettez `crawl_allow_local_addresses = True` dans `settings.py` pour crawler un
 > intranet. L'hôte est jugé comme les clients le lisent
 > (`http://%31%32%37.0.0.1/` est `127.0.0.1`), puis l'adresse que chaque
-> connexion atteint, à chaque redirection. Trois limites. Chromium suit une
-> redirection avant qu'on puisse la juger : l'adresse locale est demandée, sa
-> réponse écartée. La première adresse que demande `curl_cffi` n'est jugée que
-> sur son nom : un nom qui change d'adresse juste après n'est pas vu. Derrière un
-> proxy HTTP nommé dans l'environnement, qui ouvre lui-même les connexions, seuls
-> les noms sont jugés, et les redirections que suit Mercury Parser ne sont pas
-> contrôlées.
+> connexion atteint, à chaque redirection. Quatre limites. `curl_cffi` et
+> Chromium cherchent de nouveau l'adresse d'un nom après qu'il a été jugé : un nom
+> qui en change entre-temps est demandé, sa réponse écartée. Chromium suit une
+> redirection avant qu'on puisse la juger : là aussi, l'adresse locale est
+> demandée, sa réponse écartée. Un script d'une page lue par Chromium peut ouvrir
+> une WebSocket vers une adresse locale et écrire dans la page ce qu'elle répond :
+> rien ne l'arrête. Derrière un proxy HTTP nommé dans l'environnement, qui ouvre
+> lui-même les connexions, seuls les noms sont jugés, et les redirections que suit
+> Mercury Parser ne sont pas contrôlées.
 >
 > **Les certificats TLS ne sont pas vérifiés pendant `land crawl`.** C'est un
 > arbitrage assumé, pas un oubli : les sites institutionnels à certificat expiré

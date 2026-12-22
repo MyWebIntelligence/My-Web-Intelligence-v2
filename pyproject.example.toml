@@ -86,7 +86,7 @@ dependencies = [
     "langdetect>=1.0.9",
     "PyMuPDF>=1.24.4",
     "playwright>=1.42.0",
-    "curl_cffi>=0.7.0",
+    "curl_cffi>=0.15.0",
 ]
 
 [project.optional-dependencies]

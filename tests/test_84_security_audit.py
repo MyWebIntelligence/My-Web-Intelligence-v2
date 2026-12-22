@@ -34,6 +34,12 @@ def fetch_page(handler, strategy=AiohttpStrategy):
 class TestPageSizeLimit:
     """A page is third-party content: its size is bounded while it is read."""
 
+    @pytest.fixture(autouse=True)
+    def the_server_is_public(self, monkeypatch):
+        """It listens on 127.0.0.1, which the second strategy does not read."""
+        monkeypatch.setattr(fetcher.local_network, "is_local_address",
+                            lambda address: address != "127.0.0.1")
+
     def test_a_small_compressed_page_that_grows(self, strategy):
         packed = gzip.compress(b"x" * (fetcher.MAX_PAGE_BYTES + 1))
         assert len(packed) < 100_000

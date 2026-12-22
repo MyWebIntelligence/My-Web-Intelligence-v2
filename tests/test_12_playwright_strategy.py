@@ -208,6 +208,8 @@ class _FakeCurlResponse:
         self.charset = 'utf-8'
         self.body = text.encode()
         self.headers = {'content-type': content_type}
+        self.primary_ip, self.redirect_url = '93.184.216.34', ''
+        self.infos = {'used_proxy': 0}
 
 
 class _FakeCurlSession:
@@ -230,12 +232,15 @@ def _install_fake_curl(fake_session):
     import types
     fake_module = types.ModuleType('curl_cffi')
     fake_requests = types.ModuleType('curl_cffi.requests')
-    fake_requests.AsyncSession = lambda: fake_session
+    fake_requests.AsyncSession = lambda **_options: fake_session
     fake_module.requests = fake_requests
+    fake_const = types.ModuleType('curl_cffi.const')
+    fake_const.CurlInfo = types.SimpleNamespace(USED_PROXY='used_proxy')
     fake_curl = types.ModuleType('curl_cffi.curl')
     fake_curl.CURL_WRITEFUNC_ERROR = 0xFFFFFFFF
     return patch.dict(sys.modules, {
         'curl_cffi': fake_module,
+        'curl_cffi.const': fake_const,
         'curl_cffi.curl': fake_curl,
         'curl_cffi.requests': fake_requests,
     })
