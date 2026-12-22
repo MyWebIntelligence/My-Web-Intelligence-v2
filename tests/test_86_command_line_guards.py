@@ -581,18 +581,28 @@ class TestNormalizeIsReviewed:
         assert "Warning" not in capsys.readouterr().out
         assert self.urls(fresh_db) == ["https://a.eu/p", "https://a.eu/q"]
 
-    def test_a_program_that_gives_nothing_is_warned_and_served(self, fresh_db):
-        """The way a pilot launches it: stdin closed, neither --expect nor
-        --force. The run goes on, and says that nobody reviewed it."""
+    def test_a_program_that_gives_nothing_is_refused(self, fresh_db, tmp_path):
+        """The way a script launches it: stdin closed, neither --expect nor
+        --force. Nobody reviewed the plan: nothing is written."""
         model = fresh_db["model"]
         land, _ = _land_with_variants(fresh_db, ["https://a.eu/p", "https://a.eu/p#top"])
 
-        proc = _run_mywi(["land", "normalize", "--name=L"], _db_path(fresh_db), stdin="")
+        mapping = tmp_path / "map.csv"
+
+        proc = _run_mywi(["land", "normalize", "--name=L", f"--mapping-out={mapping}"],
+                         _db_path(fresh_db), stdin="")
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert ("Refused: the plan was not reviewed, give the --expect of its dry run, "
+                "or --force") in proc.stdout.splitlines()
+        assert model.Expression.select().count() == 2
+        assert list(tmp_path.glob("map*")) == []
+
+        proc = _run_mywi(["land", "normalize", "--name=L", "--force"],
+                         _db_path(fresh_db), stdin="")
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "Done. renamed: 0, merged: 1" in proc.stdout.splitlines()
-        assert sum(line.startswith("Warning: plan applied without a review")
-                   for line in proc.stdout.splitlines()) == 1
         assert model.Expression.select().count() == 1
 
     # The plan is compared and applied in one write transaction, whether the dry run

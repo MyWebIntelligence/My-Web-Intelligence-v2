@@ -369,6 +369,7 @@ class TestLandNormalizeCLI:
         ctx = self._make_land_with_legacy_archives(fresh_db)
 
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=ctx['land'].name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
 
@@ -388,6 +389,7 @@ class TestLandNormalizeCLI:
             source=ctx['other'], target=ctx['archive_dup'])
 
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=ctx['land'].name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
 
@@ -422,6 +424,7 @@ class TestLandNormalizeCLI:
             url="https://example.com/page", depth=0)
 
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=land.name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
 
@@ -447,6 +450,7 @@ class TestLandNormalizeCLI:
             depth=0)
 
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=land.name, dry_run=None,
             reset_status='TRUE', verbose=None, limit=0))
 
@@ -462,6 +466,7 @@ class TestLandNormalizeCLI:
         ctx = self._make_land_with_legacy_archives(fresh_db)
 
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=ctx['land'].name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
 
@@ -470,6 +475,7 @@ class TestLandNormalizeCLI:
 
         # 2nd run should produce 0 changes
         controller.LandController.normalize(core.Namespace(
+            force=True,
             name=ctx['land'].name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
 
@@ -518,6 +524,7 @@ class TestNormalizeCollisionPromotion:
         controller = fresh_db["controller"]
         core = fresh_db["core"]
         ret = controller.LandController.normalize(core.Namespace(
+            force=True,
             name=land.name, dry_run=None,
             reset_status=None, verbose=None, limit=0))
         assert ret == 1
@@ -722,6 +729,7 @@ class TestNormalizeMergeBackfill:
         controller = fresh_db["controller"]
         core = fresh_db["core"]
         ret = controller.LandController.normalize(core.Namespace(
+            force=True,
             name=land.name, dry_run=None,
             reset_status=reset_status, verbose=None, limit=0))
         assert ret == 1

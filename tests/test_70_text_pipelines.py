@@ -531,6 +531,7 @@ def _trash(env, url):
 def _normalize(env, tmp_path, dry_run=None):
     out = str(tmp_path / "mapping.csv")
     ret = env["controller"].LandController.normalize(env["core"].Namespace(
+        force=True,
         name="t", dry_run=dry_run, reset_status=None, verbose=None, limit=0,
         mapping_out=out))
     with open(out, encoding="utf-8") as handle:
@@ -619,7 +620,7 @@ class TestMappingAfterSuccess:
 
         with pytest.raises(KeyboardInterrupt):
             tland["controller"].LandController.normalize(
-                tland["core"].Namespace(name="t", dry_run=None,
+                tland["core"].Namespace(force=True, name="t", dry_run=None,
                                         reset_status=None, verbose=None,
                                         limit=0, mapping_out=out))
 

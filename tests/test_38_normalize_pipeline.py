@@ -195,6 +195,7 @@ class TestControllerWiring:
         out = str(tmp_path / 'mapping.csv')
 
         ret = controller.LandController.normalize(core.Namespace(
+            force=True,
             name='L', dry_run=None, reset_status=None, verbose=None,
             limit=0, mapping_out=out))
 
@@ -214,6 +215,7 @@ class TestControllerWiring:
         before = model.Expression.select().count()
 
         ret = controller.LandController.normalize(core.Namespace(
+            force=True,
             name='L', dry_run=None, reset_status=None, verbose=None,
             limit=0, mapping_out=str(tmp_path / 'nope' / 'x.csv')))
 
@@ -228,6 +230,7 @@ class TestControllerWiring:
         _land_with_variants(fresh_db, ['http://www.a.eu/p'])
 
         ret = controller.LandController.normalize(core.Namespace(
+            force=True,
             name='L', dry_run=None, reset_status=None, verbose=None, limit=0))
 
         assert ret == 1
@@ -335,7 +338,7 @@ class TestDryRunCascadeCounts:
         capsys.readouterr()
 
         ret = fresh_db['controller'].LandController.normalize(
-            fresh_db['core'].Namespace(name='L'))
+            fresh_db['core'].Namespace(force=True, name='L'))
 
         out = capsys.readouterr().out
         assert ret == 1, out
@@ -494,7 +497,7 @@ class TestAnnotatedDuplicates:
         capsys.readouterr()
 
         ret = fresh_db['controller'].LandController.normalize(
-            fresh_db['core'].Namespace(name='L'))
+            fresh_db['core'].Namespace(force=True, name='L'))
 
         out = capsys.readouterr().out
         assert '  Merges skipped (annotated duplicate): 1\n' in out
@@ -556,7 +559,7 @@ class TestAnnotatedDuplicates:
         capsys.readouterr()
 
         ret = fresh_db['controller'].LandController.normalize(
-            fresh_db['core'].Namespace(name='L'))
+            fresh_db['core'].Namespace(force=True, name='L'))
 
         out = capsys.readouterr().out
         assert ret == 1, out

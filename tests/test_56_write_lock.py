@@ -360,7 +360,7 @@ class TestLockErrors:
 
         with _write_lock(m.DB.database):
             ret = controller.LandController.normalize(
-                core.Namespace(name="lock_normalize"))
+                core.Namespace(force=True, name="lock_normalize"))
 
         out = capsys.readouterr().out
         assert "renamed: 0, merged: 0" in out
@@ -387,7 +387,7 @@ class TestLockErrors:
 
         with _write_lock(m.DB.database):
             ret = controller.LandController.normalize(
-                core.Namespace(name="lock_merge"))
+                core.Namespace(force=True, name="lock_merge"))
 
         out = capsys.readouterr().out
         assert "renamed: 0, merged: 0" in out
@@ -417,7 +417,7 @@ class TestLockErrors:
 
         with _write_lock(m.DB.database):
             ret = controller.LandController.normalize(
-                core.Namespace(name="lock_twice"))
+                core.Namespace(force=True, name="lock_twice"))
 
         out = capsys.readouterr().out
         assert "link metadata absorption skipped: database is locked" in out
@@ -505,7 +505,7 @@ class TestLockErrors:
         monkeypatch.setattr(normalize_pipeline, "_rename_one", failing_rename)
 
         ret = controller.LandController.normalize(
-            core.Namespace(name="plain_failure"))
+            core.Namespace(force=True, name="plain_failure"))
 
         out = capsys.readouterr().out
         assert "renamed: 1, merged: 0" in out
@@ -628,7 +628,7 @@ class TestSwallowedLockErrors:
                             absorb_under_lock)
 
         ret = controller.LandController.normalize(
-            core.Namespace(name="lock_absorb"))
+            core.Namespace(force=True, name="lock_absorb"))
 
         out = capsys.readouterr().out
         assert "link metadata absorption skipped: database is locked" in out

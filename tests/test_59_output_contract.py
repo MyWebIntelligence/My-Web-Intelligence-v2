@@ -449,7 +449,7 @@ def _normalize(env, monkeypatch):
     _page(m, land, "https://b.example/x", depth=0)
     _page(m, land, "http://www.b.example/x", depth=0)
     env["controller"].LandController.normalize(
-        env["core"].Namespace(name="result_normalize"))
+        env["core"].Namespace(force=True, name="result_normalize"))
     return {0: ("1",), 1: ("1",)}
 
 

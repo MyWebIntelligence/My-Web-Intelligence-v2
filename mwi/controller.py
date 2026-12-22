@@ -1207,9 +1207,9 @@ class LandController:
         (Z6). A simulation prints the fingerprint of its plan. A real run is
         bound to it by `expect`, or asked for at a terminal: it is then done
         whole or not at all, and so is its mapping, written beside
-        (`.partial`) and named at the end. With `force`, or from a program
-        that gives nothing (after a warning: it was launched so before
-        `expect` existed), each change is kept as soon as it is made.
+        (`.partial`) and named at the end. With `force`, each change is
+        kept as soon as it is made. A program that gives neither, without a
+        terminal, is refused: nobody saw what the merges delete.
 
         Args:
             args: Namespace with `name` (required), optional `dry_run`,
@@ -1218,8 +1218,8 @@ class LandController:
 
         Returns:
             int: 1 if normalization completed (even with 0 changes), 0 if
-            land not found, if the plan is not the one expected or the user
-            declined it, if nothing was renamed or merged while some
+            land not found, if the plan was not reviewed, is not the one
+            expected or was declined, if nothing was renamed or merged while some
             changes were skipped on an error, if a write was lost to a lock
             held by another writer, or if a real run is refused because the
             database file lacks a cascade to expression (a dry run prints
@@ -1254,8 +1254,9 @@ class LandController:
             if sys.stdin is not None and sys.stdin.isatty():
                 review = _confirm_normalize
             else:
-                print('Warning: plan applied without a review, give the '
-                      '--expect of its dry run')
+                print('Refused: the plan was not reviewed, give the --expect '
+                      'of its dry run, or --force')
+                return 0
         whole = expect is not None or review is not None
         draft = mapping_out
         if mapping_out and whole:
