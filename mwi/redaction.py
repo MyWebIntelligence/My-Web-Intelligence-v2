@@ -122,8 +122,9 @@ class _RedactRecords(logging.Filter):
 LOG_FILTER = _RedactRecords()
 
 # The libraries that name in their log the address they ask.
-for _library in ('trafilatura.core', 'trafilatura.downloads', 'urllib3.connection',
-                 'urllib3.connectionpool', 'urllib3.poolmanager', 'urllib3.util.retry'):
+for _library in ('trafilatura.core', 'trafilatura.downloads', 'trafilatura.external',
+                 'trafilatura.utils', 'urllib3.connection', 'urllib3.connectionpool',
+                 'urllib3.poolmanager', 'urllib3.util.retry'):
     logging.getLogger(_library).addFilter(LOG_FILTER)
 
 

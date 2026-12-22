@@ -187,7 +187,8 @@ class TestTheLogs:
 
     @pytest.mark.parametrize("name", [
         "mwi.search", "mwi.search.router", "mwi.readable_pipeline", "trafilatura.downloads",
-        "trafilatura.core", "urllib3.connection", "urllib3.poolmanager", "urllib3.util.retry"])
+        "trafilatura.core", "trafilatura.external", "trafilatura.utils", "urllib3.connection",
+        "urllib3.poolmanager", "urllib3.util.retry"])
     def test_a_warning_is_masked(self, name):
         import mwi.readable_pipeline  # noqa: F401  its logger takes the filter
         import mwi.search.router  # noqa: F401
