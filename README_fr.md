@@ -229,7 +229,9 @@ uv run python mywi.py land list
 `db setup` supprime toutes les tables de la base avant de construire le
 schéma. Son invite donne le chemin absolu du fichier et ce qui serait perdu
 (nombre de lands, d'expressions et d'extraits tagués ; `0` pour un fichier
-neuf) ; toute autre réponse que `Y` imprime `Aborted` et sort en code `1`.
+neuf) ; toute autre réponse que `Y` imprime `Aborted` et sort en code `1`. Les
+suppressions et le nouveau schéma forment une seule transaction : interrompue,
+la commande laisse la base telle qu'elle était.
 
 `uv run <cmd>` s'exécute dans le venv du projet et le re-synchronise à la volée —
 pas besoin de `source .venv/bin/activate` (vous pouvez toujours activer `.venv`

@@ -330,6 +330,41 @@ class TestDatabaseOfAnotherProgram:
         assert model.DB.database == str(path)
 
 
+class TestSetupIsOneTransaction:
+
+    @pytest.mark.parametrize("step", ["create_tables", "ensure_schema_018", "stamp_all"])
+    def test_stopped_halfway_it_leaves_the_corpus(self, fresh_db, tmp_path, monkeypatch,
+                                                  step):
+        from migrations import migrate
+        model, controller = fresh_db["model"], fresh_db["controller"]
+        setup = lambda: controller.DbController.setup(fresh_db["core"].Namespace())  # noqa: E731
+        path = _db_path(fresh_db)
+        model.Land.create(name="kept", description="d", lang="fr")
+        _write(path, "CREATE TABLE notes (a)", timeout=5)
+
+        def schema():
+            with sqlite3.connect(path) as con:
+                return con.execute("SELECT name, sql FROM sqlite_master ORDER BY 1").fetchall()
+        before = schema()
+
+        def stop(*args, **kwargs):
+            raise KeyboardInterrupt
+        with monkeypatch.context() as patch:
+            owner = {"create_tables": model.DB, "ensure_schema_018": model,
+                     "stamp_all": migrate.MigrationManager}[step]
+            patch.setattr(owner, step, stop)
+            with pytest.raises(KeyboardInterrupt):
+                setup()
+
+        assert [land.name for land in model.Land.select()] == ["kept"]
+        assert schema() == before
+        assert _run_mywi(["land", "list"], path).returncode == 0
+        # And it can be done again, the added table notwithstanding.
+        proc = _run_mywi(["db", "setup"], path, stdin="Y\n")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert model.Land.select().count() == 0
+
+
 def _write(path, sql, timeout=0):
     """One write of another program."""
     con = sqlite3.connect(path, timeout=timeout)

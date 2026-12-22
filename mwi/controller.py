@@ -324,8 +324,9 @@ class DbController:
                 holds the tables of another program.
 
         Notes:
-            This method destroys all existing data. The 21 tables dropped
-            and created: Land, Domain, Expression, ExpressionLink, Word,
+            This method destroys all existing data, in one transaction: an
+            interruption undoes it all. The 21 tables dropped and
+            created: Land, Domain, Expression, ExpressionLink, Word,
             LandDictionary, Media, Paragraph, ParagraphEmbedding,
             ParagraphSimilarity, Tag, TaggedContent, SearchQuery,
             SearchResultLog, and the seven of migration 018
@@ -402,14 +403,16 @@ class DbController:
         if core.confirm(prompt):
             # Filter out None entries (older versions)
             tables_clean = [t for t in tables if t is not None]
-            # The full text table is no model: dropped by name, or the
-            # index of the dropped pages would survive. Triggers go with
-            # their tables.
-            model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
-            model.DB.drop_tables(tables_clean)
-            model.DB.create_tables(tables_clean)
-            model.ensure_schema_018(model.DB)
-            migrate_module.MigrationManager().stamp_all()
+            # One transaction: stopped halfway, it leaves the corpus as it was.
+            with model.DB.atomic('IMMEDIATE'):
+                # The full text table is no model: dropped by name, or the
+                # index of the dropped pages would survive. Triggers go with
+                # their tables.
+                model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
+                model.DB.drop_tables(tables_clean)
+                model.DB.create_tables(tables_clean)
+                model.ensure_schema_018(model.DB)
+                migrate_module.MigrationManager().stamp_all()
             print("Model created, setup complete")
             return 1
         # A09: this was the ONE dispatch target that fell through to None on a

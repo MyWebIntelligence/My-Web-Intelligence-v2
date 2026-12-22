@@ -229,7 +229,8 @@ uv run python mywi.py land list
 `db setup` drops every table of the database before it builds the schema. Its
 prompt gives the absolute path of the file and what would be lost (the number
 of lands, expressions and tagged contents; `0` for a new file); any answer
-other than `Y` prints `Aborted` and exits `1`.
+other than `Y` prints `Aborted` and exits `1`. The drops and the new schema are
+one transaction: interrupted, the command leaves the database as it was.
 
 `uv run <cmd>` executes inside the project venv and re-syncs it on the fly — no
 `source .venv/bin/activate` required (you may still activate `.venv` manually if
