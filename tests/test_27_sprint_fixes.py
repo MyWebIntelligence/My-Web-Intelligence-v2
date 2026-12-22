@@ -9,6 +9,7 @@ Covers:
 """
 
 import json
+import sqlite3
 
 import pytest
 from datetime import datetime
@@ -109,6 +110,60 @@ class TestDomainCrawlErrFilter:
         core.crawl_domains(limit=0, http='404')
         touched = {u.split('//')[1].split('/')[0] for u in crawled}
         assert touched == {'only404.example'}
+
+
+class TestDomainCrawlSelection:
+    """What a bounded run takes, and what it saves while others write."""
+
+    def _crawl(self, fresh_db, monkeypatch, fetch, **kwargs):
+        core = fresh_db["core"]
+
+        def offline(*a, **k):
+            raise core.requests.RequestException("offline")
+
+        monkeypatch.setattr(core, "_fetch_url_with_retry_and_timeout", fetch)
+        monkeypatch.setattr(core.requests, "get", offline)
+        return core.crawl_domains(**kwargs)
+
+    def test_a_second_run_takes_the_domains_the_first_one_left(self, fresh_db, monkeypatch):
+        """A domain read again keeps its status 200: without an order, every
+        run took the same first ones and never reached the others."""
+        m = fresh_db["model"]
+        for i in range(4):
+            m.Domain.create(name=f"d{i}.example", http_status='200',
+                            fetched_at=datetime(2020, 5, 15 + i))
+        crawled = []
+
+        def fetch(url, timeout=None):
+            crawled.append(url.split('//')[1])
+            return "<html><head><title>Home</title></head><body><p>x</p></body></html>"
+
+        self._crawl(fresh_db, monkeypatch, fetch, limit=2, http='200')
+        self._crawl(fresh_db, monkeypatch, fetch, limit=2, http='200')
+
+        assert crawled == ["d0.example", "d1.example", "d2.example", "d3.example"]
+
+    def test_a_write_made_elsewhere_during_the_run_loses_no_domain(self, fresh_db, monkeypatch):
+        """The selection left open held a read snapshot: one write by another
+        connection, a tag set in the interface, and every later save failed."""
+        m = fresh_db["model"]
+        for i in range(300):
+            m.Domain.create(name=f"d{i}.example")
+        other = sqlite3.connect(m.DB.database, isolation_level=None)
+        fetched = []
+
+        def fetch(url, timeout=None):
+            fetched.append(url)
+            if len(fetched) == 2:
+                other.execute("CREATE TABLE elsewhere(x)")
+            return "<html><head><title>Home</title></head><body><p>x</p></body></html>"
+
+        try:
+            self._crawl(fresh_db, monkeypatch, fetch, limit=250)
+        finally:
+            other.close()
+
+        assert m.Domain.select().where(m.Domain.fetched_at.is_null(False)).count() == 250
 
 
 class TestDomainCrawlKeepsHandEdits:

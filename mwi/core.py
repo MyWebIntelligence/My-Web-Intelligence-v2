@@ -1109,8 +1109,11 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         - Updates domain.fetched_at, domain.http_status, and metadata fields.
         - Sets custom error codes (ERR_TRAFI, ERR_ARCHIVE, etc.) for failures.
         - Keeps a title, description or keywords corrected by hand.
+        - Takes the domains read longest ago first, so a next run goes on.
     """
-    domains_query = model.Domain.select()
+    # Oldest reading first: a domain read again often keeps its status, so
+    # without an order every bounded run took the same ones.
+    domains_query = model.Domain.select().order_by(model.Domain.fetched_at, model.Domain.id)
     if limit > 0:
         domains_query = domains_query.limit(limit)
     if http is not None:  # If http is specified, we are likely recrawling specific statuses
@@ -1127,7 +1130,9 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         domains_query = domains_query.where(model.Domain.fetched_at.is_null())
 
     processed_count = 0
-    for domain in domains_query:
+    # Read whole before the first fetch: a cursor left open keeps a read
+    # snapshot, and one write by another connection then fails every save.
+    for domain in list(domains_query):
         domain_url_https = f"https://{domain.name}"
         domain_url_http = f"http://{domain.name}"
         html_content = None

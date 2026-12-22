@@ -1184,7 +1184,7 @@ uv run python mywi.py domain crawl --http=404
 uv run python mywi.py domain crawl --http=ERR   # retry every failed domain
 ```
 
-A title, description or keywords corrected by hand in MyWebAPI (a `journal` row on the domain) is kept: the crawl fills the other fields and records the HTTP status.
+A title, description or keywords corrected by hand in MyWebAPI (a `journal` row on the domain) is kept: the crawl fills the other fields and records the HTTP status. The domains read longest ago come first, so the next bounded run goes on where the last one stopped.
 
 ---
 

@@ -5,6 +5,17 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Fixed — `domain crawl` on a bounded run
+
+- **A next run goes on where the last one stopped.** With `--http`, a domain
+  read again usually keeps its status, and the selection had no order: every
+  run with the same `--limit` took the same domains and never reached the
+  others. The domains read longest ago now come first.
+- **A write made elsewhere during the run loses no domain.** The selection
+  was read row by row while the domains were saved; one write by another
+  connection, such as a tag set in the interface, and every later save failed
+  with "database is locked". The selection is now read before the first fetch.
+
 ### Fixed — shortened addresses, video channels and the notice of X
 
 - **A page at a shortened address takes the address it leads to.** A link
