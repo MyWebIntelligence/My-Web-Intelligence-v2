@@ -188,6 +188,15 @@ class TestDockerComposeSetup:
         ('HOST_DATA_DIR=./`touch run`', './`touch run`'),
         ('HOST_DATA_DIR=', './data'),
         ('#HOST_DATA_DIR=./other\nMY_HOST_DATA_DIR=./other', './shell'),
+        ('HOST_DATA_DIR: ./corpus', './corpus'),
+        ('HOST_DATA_DIR: "./my corpus"  # on the disk', './my corpus'),
+        ('HOST_DATA_DIR=./first\nHOST_DATA_DIR : ./corpus', './corpus'),
+        ("HOST_DATA_DIR='./prix$5'", './prix$5'),
+        ('HOST_DATA_DIR="./corpus"  # not $HOME', './corpus'),
+        ('NOTE="two lines\nHOST_DATA_DIR=./other\n"', './shell'),
+        ("NOTE: 'two lines\nHOST_DATA_DIR: ./other\n'\nHOST_DATA_DIR: ./corpus", './corpus'),
+        ('NOTE=it\'s\nNOTE="a \\" b"\nHOST_DATA_DIR=./corpus', './corpus'),
+        ('NOTE="ends with \\\\"\nHOST_DATA_DIR=./corpus', './corpus'),
     ])
     def test_the_data_folder_is_the_one_compose_mounts(self, tmp_path, line, expected):
         result, calls = self._setup(tmp_path, 'TZ=UTC\n%s' % line)
@@ -197,6 +206,16 @@ class TestDockerComposeSetup:
         started = [folder for folder, command in calls if command == 'compose up -d --build']
         assert started == [expected]
         assert not (tmp_path / 'run').exists()
+
+    @pytest.mark.parametrize('locale', ['C', 'en_US.UTF-8'])
+    @pytest.mark.parametrize('line', ['HOST_DATA_DIR=./corpus', 'HOST_DATA_DIR: ./corpus\r'])
+    def test_a_file_saved_with_a_byte_order_mark(self, tmp_path, monkeypatch, line, locale):
+        monkeypatch.setenv('LC_ALL', locale)
+
+        result, calls = self._setup(tmp_path, '\ufeff%s\n' % line)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert ['./corpus', 'compose up -d --build'] in calls
 
     def test_the_default_folder(self, tmp_path):
         result, calls = self._setup(tmp_path, 'TZ=UTC\n', shell='')
@@ -223,8 +242,10 @@ class TestDockerComposeSetup:
         assert (tmp_path / 'corpus').is_dir()
         assert not list(tmp_path.glob('run*'))
 
-    @pytest.mark.parametrize('value', ['$(touch run)', '"$(touch run)"', '${HOME}/corpus', '$X'])
-    def test_a_folder_that_holds_a_variable_is_refused(self, tmp_path, value):
+    @pytest.mark.parametrize('value', [
+        '$(touch run)', '"$(touch run)"', '${HOME}/corpus', '$X',
+        '"./a\\"b"', '"C:\\temp"', '"./two\nlines"', "'./not closed"])
+    def test_a_folder_that_is_not_plainly_written_is_refused(self, tmp_path, value):
         """The script would look for the database in another folder than the
         one Compose mounts, and create one over it."""
         result, calls = self._setup(tmp_path, 'HOST_DATA_DIR=%s\n' % value)

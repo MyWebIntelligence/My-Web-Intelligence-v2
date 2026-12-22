@@ -149,29 +149,49 @@ fi
 section "Data Directory Setup"
 
 # Read HOST_DATA_DIR from .env, as data: the file holds values, it is never
-# run. The value is the one Docker Compose reads: last line of that name,
-# quotes and end-of-line comment taken off, ~ for the home directory. Without
-# such a line, the variable of the shell, then ./data.
+# run. As for Docker Compose, the last `NAME=` or `NAME:` line counts, quotes
+# and end-of-line comment are taken off, ~ is the home directory, and a value
+# in quotes may go over several lines. Without such a line, the variable of the
+# shell, then ./data. What Compose would read otherwise is refused.
 DATA_DIR="${HOST_DATA_DIR:-}"
-LINE_RE='^[[:space:]]*(export[[:space:]]+)?HOST_DATA_DIR[[:space:]]*=[[:space:]]*(.*)$'
-ENV_LINE=""
+LINE_RE='^[[:space:]]*(export[[:space:]]+)?([^[:space:]=:#]+)[[:space:]]*[=:][[:space:]]*(.*)$'
+FOUND="" VALUE="" UNCLOSED="" OPEN=""
+closes() {  # does this text hold the quote $OPEN, other than escaped?
+    local REST="${1//\\\\/}"
+    [[ "${REST//\\$OPEN/}" == *"$OPEN"* ]]
+}
 if [ -f .env ]; then
     while IFS= read -r LINE || [ -n "$LINE" ]; do
-        if [[ "$LINE" =~ $LINE_RE ]]; then
-            ENV_LINE="$LINE"
+        LINE="${LINE#$'\xef\xbb\xbf'}"      # the byte order mark of some editors
+        if [ -n "$OPEN" ]; then             # inside a value of several lines
+            if closes "$LINE"; then OPEN=""; fi
+            continue
+        fi
+        if [[ ! "$LINE" =~ $LINE_RE ]]; then continue; fi
+        NAME="${BASH_REMATCH[2]}" TEXT="${BASH_REMATCH[3]}"
+        if [[ "$TEXT" == [\"\']* ]]; then
+            OPEN="${TEXT:0:1}"
+            if closes "${TEXT:1}"; then OPEN=""; fi
+        fi
+        if [ "$NAME" = "HOST_DATA_DIR" ]; then
+            FOUND=1 VALUE="$TEXT" UNCLOSED="$OPEN"
         fi
     done < .env
 fi
-if [[ "$ENV_LINE" =~ $LINE_RE ]]; then
-    DATA_DIR="${BASH_REMATCH[2]}"
-    case "$DATA_DIR" in
-        \"*) DATA_DIR="${DATA_DIR#\"}"; DATA_DIR="${DATA_DIR%%\"*}" ;;
-        \'*) DATA_DIR="${DATA_DIR#\'}"; DATA_DIR="${DATA_DIR%%\'*}" ;;
-        *) DATA_DIR="${DATA_DIR%% #*}"
-           DATA_DIR="${DATA_DIR%"${DATA_DIR##*[![:space:]]}"}" ;;
+if [ -n "$FOUND" ]; then
+    case "$VALUE" in        # UNSAFE: a variable, or an escape between quotes
+        \'*) DATA_DIR="${VALUE#\'}"; DATA_DIR="${DATA_DIR%%\'*}"
+             UNSAFE='\\$' ;;
+        \"*) DATA_DIR="${VALUE#\"}"; DATA_DIR="${DATA_DIR%%\"*}"
+             UNSAFE='\$|\\([abcfnrtv0\\]|$)' ;;
+        *) DATA_DIR="${VALUE%% #*}"
+           DATA_DIR="${DATA_DIR%"${DATA_DIR##*[![:space:]]}"}"
+           UNSAFE='\$' ;;
     esac
-    if [[ "$DATA_DIR" == *'$'* ]]; then
-        error "HOST_DATA_DIR in .env holds a variable ($DATA_DIR): write the full path"
+    if [ -n "$UNCLOSED" ] || [[ "$DATA_DIR" =~ $UNSAFE ]]; then
+        error "HOST_DATA_DIR in .env holds a variable, a \\ sequence or an open quote:"
+        printf '  %s\n' "$VALUE"
+        info "Write the full path on one line, with / between the folders"
         exit 1
     fi
     if [[ "$DATA_DIR" == "~" || "$DATA_DIR" == "~/"* ]]; then
