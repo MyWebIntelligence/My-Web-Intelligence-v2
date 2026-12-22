@@ -43,7 +43,7 @@ COUNTED_TABLES = ('paragraph', 'paragraph_embedding', 'paragraph_similarity')
 
 def _index_columns(name):
     return [row[2] for row in
-            model.DB.execute_sql("PRAGMA index_info('%s')" % name).fetchall()]
+            model.DB.execute_sql("SELECT * FROM pragma_index_info(?)", (name,)).fetchall()]
 
 
 def _global_unique_index():
@@ -152,7 +152,7 @@ def upgrade():
     if origin == 'c':
         print("  dropping named unique index %s (origin=c)" % name)
         with model.DB.atomic():
-            model.DB.execute_sql("DROP INDEX %s" % name)
+            model.DB.execute_sql('DROP INDEX "%s"' % name.replace('"', '""'))
             _create_target_indexes()
     else:
         print("  inline UNIQUE constraint (origin=%s): rebuilding the table"

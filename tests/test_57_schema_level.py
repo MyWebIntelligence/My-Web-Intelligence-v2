@@ -407,6 +407,28 @@ class TestMigration013:
         finally:
             db.close()
 
+    def test_an_index_name_with_quotes_is_read(self, fresh_db, tmp_path,
+                                               monkeypatch):
+        """The names come from the file, which may be anybody's."""
+        m = fresh_db["model"]
+        db = _expression_db_without_indexes(tmp_path)
+        try:
+            db.execute_sql('CREATE INDEX "l\'index ""deep""" '
+                           'ON expression(land_id, depth)')
+            db.execute_sql('CREATE INDEX "l\'adresse" ON expression(url)')
+            migration = _load_migration(MIGRATION_013)
+            monkeypatch.setattr(m, "DB", db)
+
+            migration.upgrade()
+
+            names = {row[1] for row in db.execute_sql(
+                "PRAGMA index_list('expression')").fetchall()}
+            assert 'l\'index "deep"' in names
+            assert not names & {'idx_expression_land_depth', 'idx_expression_url'}
+            assert 'idx_expression_land_status' in names
+        finally:
+            db.close()
+
     def test_a_neighbouring_index_is_not_a_duplicate(self, fresh_db,
                                                      tmp_path, monkeypatch):
         """Guard: only the same columns in the same order make a duplicate.

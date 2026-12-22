@@ -465,6 +465,24 @@ class TestMigration015:
         ).fetchone()[0] == 0
         db.close()
 
+    def test_a_unique_index_with_quotes_in_its_name_is_dropped(
+            self, fresh_db, tmp_path, monkeypatch):
+        """The name comes from the file, which may be anybody's."""
+        m = fresh_db["model"]
+        db = _legacy_db(tmp_path, DDL_PEEWEE_OLD)
+        db.execute_sql("DROP INDEX paragraph_text_hash")
+        db.execute_sql('CREATE UNIQUE INDEX "l\'index ""unique""" '
+                       'ON paragraph(text_hash)')
+        migration = _load_migration('015_paragraph_occurrences.py')
+        monkeypatch.setattr(m, "DB", db)
+
+        migration.upgrade()
+
+        assert _unique_indexes(db) == {
+            'paragraph_expression_id_text_hash': ['expression_id', 'text_hash']}
+        assert db.execute_sql("SELECT COUNT(*) FROM paragraph").fetchone()[0] == 3
+        db.close()
+
     def test_two_pages_can_share_a_hash_after_upgrade(self, fresh_db,
                                                       tmp_path, monkeypatch):
         m = fresh_db["model"]

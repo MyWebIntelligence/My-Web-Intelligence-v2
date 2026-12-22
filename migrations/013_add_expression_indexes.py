@@ -59,7 +59,7 @@ def _leading_columns(table: str) -> set:
     for row in rows:
         index_name = row[1]
         info = model.DB.execute_sql(
-            f"PRAGMA index_info('{index_name}')").fetchall()
+            "SELECT * FROM pragma_index_info(?)", (index_name,)).fetchall()
         if info:
             cols.add(info[0][2])  # column name at the first index position
     return cols
@@ -79,7 +79,7 @@ def _index_columns(table: str) -> dict:
         if row[4]:  # partial
             continue
         info = model.DB.execute_sql(
-            f"PRAGMA index_info('{row[1]}')").fetchall()
+            "SELECT * FROM pragma_index_info(?)", (row[1],)).fetchall()
         indexes[row[1]] = [col[2] for col in info]
     return indexes
 
