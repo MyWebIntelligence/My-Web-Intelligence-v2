@@ -665,6 +665,7 @@ Would renamed: 212, merged: 87
   Cascade-deleted Paragraph: 0
   Cascade-deleted TaggedContent: 0
 Run again without --dry-run to apply.
+[dry-run] --expect=3f0c5a1be2d94786 binds the run to this plan
 ```
 
 > 💡 En `--dry-run`, `renamed`/`merged` sont estimés et les trois lignes `Cascade-deleted` comptent
@@ -676,8 +677,9 @@ Run again without --dry-run to apply.
 Si l'aperçu est cohérent (pas de fusion aberrante), on applique :
 
 ```bash
-# 3) Application réelle
-uv run python mywi.py land normalize --name=$LAND --mapping-out=normalize_map_${LAND}.csv
+# 3) Application réelle, liée au plan relu : --expect prend l'empreinte imprimée par l'aperçu
+#    (sans elle, la commande demande confirmation dans le terminal)
+uv run python mywi.py land normalize --name=$LAND --expect=EMPREINTE --mapping-out=normalize_map_${LAND}.csv
 # --mapping-out écrit old_id,new_id,old_url,canonical_url — produit AUSSI en --dry-run (il décrit
 #   alors le plan). old_id == new_id = renommage ; old_id != new_id = fusion. À archiver : c'est la
 #   seule trace permettant de raccorder un export antérieur au corpus normalisé.
@@ -1447,7 +1449,7 @@ uv run python mywi.py land list  --name=regulation_ia
 
 # §6 — Normalisation (backup + dry-run d'abord !)
 uv run python mywi.py land normalize --name=regulation_ia --dry-run --verbose
-uv run python mywi.py land normalize --name=regulation_ia
+uv run python mywi.py land normalize --name=regulation_ia --expect=EMPREINTE
 uv run python mywi.py db fix_archive_domains
 
 # §7 — Texte éditorial

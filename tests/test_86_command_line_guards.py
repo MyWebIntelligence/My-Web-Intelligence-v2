@@ -2,11 +2,15 @@
 a file it cannot read, a database of another program, a merge nobody reviewed.
 """
 import os
+import re
 import sqlite3
+import sys
+from types import SimpleNamespace
 
 import peewee
 import pytest
 
+from tests.test_38_normalize_pipeline import _land_with_variants, dedup_rules  # noqa: F401
 from tests.test_45_exit_code import _run_mywi
 
 
@@ -254,3 +258,127 @@ class TestDatabaseOfAnotherProgram:
         switch(str(path))
 
         assert model.DB.database == str(path)
+
+
+VARIANTS = ["https://a.eu/p", "http://www.a.eu/p", "http://www.a.eu/q"]
+
+
+class TestNormalizeIsReviewed:
+    """A merge deletes a page: a real run is bound to a dry run, or asked for."""
+
+    @pytest.fixture
+    def land(self, fresh_db, dedup_rules):  # noqa: F811
+        return _land_with_variants(fresh_db, VARIANTS)
+
+    def run(self, env, **options):
+        return env["controller"].LandController.normalize(
+            env["core"].Namespace(name="L", **options))
+
+    def urls(self, env):
+        return sorted(row.url for row in env["model"].Expression.select())
+
+    def plan(self, env, capsys, **options):
+        """The fingerprint a dry run prints."""
+        capsys.readouterr()
+        assert self.run(env, dry_run="TRUE", **options) == 1
+        return re.search(r"^\[dry-run\] --expect=([0-9a-f]{16}) binds the run to this plan$",
+                         capsys.readouterr().out, re.MULTILINE).group(1)
+
+    def terminal(self, monkeypatch, env, answer):
+        """A person at the keyboard; returns the questions asked."""
+        asked = []
+
+        def confirm(message):
+            asked.append(message)
+            return answer
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+        monkeypatch.setattr(env["core"], "confirm", confirm)
+        return asked
+
+    def test_the_plan_of_the_dry_run_is_applied(self, fresh_db, land, capsys):
+        plan = self.plan(fresh_db, capsys)
+        assert self.plan(fresh_db, capsys) == plan
+
+        assert self.run(fresh_db, expect=plan) == 1
+
+        assert "Warning" not in capsys.readouterr().out
+        assert self.urls(fresh_db) == ["https://a.eu/p", "https://a.eu/q"]
+
+    def test_another_plan_writes_nothing(self, fresh_db, land, tmp_path, capsys):
+        plan = self.plan(fresh_db, capsys)
+        page = fresh_db["model"].Expression.get(url="http://www.a.eu/q")
+        page.url = "http://www.a.eu/r"
+        page.save()
+        before = self.urls(fresh_db)
+        mapping = tmp_path / "mapping.csv"
+
+        assert self.run(fresh_db, expect=plan, mapping_out=str(mapping)) == 0
+
+        assert "Refused: the plan is not the one expected" in capsys.readouterr().out
+        assert self.urls(fresh_db) == before
+        # The same command can name the same file again.
+        assert not mapping.exists()
+
+    @pytest.mark.parametrize("options", [{"limit": 1}, {"reset_status": "TRUE"}],
+                             ids=["limit", "reset_status"])
+    def test_the_options_of_the_dry_run_are_part_of_it(self, fresh_db, land, capsys,
+                                                       options):
+        plan = self.plan(fresh_db, capsys, **options)
+
+        assert self.run(fresh_db, expect=plan) == 0
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert self.run(fresh_db, expect=plan, **options) == 1
+
+    def test_a_person_who_declines_changes_nothing(self, fresh_db, land, monkeypatch,
+                                                   capsys):
+        asked = self.terminal(monkeypatch, fresh_db, False)
+
+        assert self.run(fresh_db) == 0
+
+        assert len(asked) == 1
+        assert "1 page(s) will be renamed, 1 merged into another and deleted" in asked[0]
+        assert "Aborted" in capsys.readouterr().out.splitlines()
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+
+    def test_a_person_who_accepts(self, fresh_db, land, monkeypatch):
+        asked = self.terminal(monkeypatch, fresh_db, True)
+
+        assert self.run(fresh_db) == 1
+
+        assert len(asked) == 1
+        assert self.urls(fresh_db) == ["https://a.eu/p", "https://a.eu/q"]
+
+    def test_no_question_when_it_is_answered_or_pointless(self, fresh_db, land,
+                                                          monkeypatch, capsys):
+        plan = self.plan(fresh_db, capsys)
+        asked = self.terminal(monkeypatch, fresh_db, False)
+
+        assert self.run(fresh_db, expect="0" * 16, force=True) == 0
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert self.run(fresh_db, dry_run="TRUE") == 1
+        assert self.run(fresh_db, expect=plan) == 1
+        assert self.run(fresh_db) == 1      # nothing left to do
+        assert asked == []
+
+    def test_force_asks_nothing(self, fresh_db, land, monkeypatch, capsys):
+        asked = self.terminal(monkeypatch, fresh_db, False)
+
+        assert self.run(fresh_db, force=True) == 1
+
+        assert asked == []
+        assert "Warning" not in capsys.readouterr().out
+        assert self.urls(fresh_db) == ["https://a.eu/p", "https://a.eu/q"]
+
+    def test_a_program_that_gives_nothing_is_warned_and_served(self, fresh_db):
+        """The way a pilot launches it: stdin closed, neither --expect nor
+        --force. The run goes on, and says that nobody reviewed it."""
+        model = fresh_db["model"]
+        land, _ = _land_with_variants(fresh_db, ["https://a.eu/p", "https://a.eu/p#top"])
+
+        proc = _run_mywi(["land", "normalize", "--name=L"], _db_path(fresh_db), stdin="")
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "Done. renamed: 0, merged: 1" in proc.stdout.splitlines()
+        assert sum(line.startswith("Warning: plan applied without a review")
+                   for line in proc.stdout.splitlines()) == 1
+        assert model.Expression.select().count() == 1

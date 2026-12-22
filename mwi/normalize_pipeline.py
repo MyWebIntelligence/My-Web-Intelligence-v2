@@ -55,7 +55,8 @@ idempotent, kept as defense in depth.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Set, Tuple
+import hashlib
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from . import core, model
 from .redaction import redact_text, redact_url
@@ -452,13 +453,29 @@ def _merge_one(duplicate: model.Expression,
     }
 
 
+def plan_fingerprint(land: model.Land, reset_status: bool,
+                     to_rename: List[Tuple[int, str, str, bool]],
+                     to_merge: List[Tuple[int, str, int, str]]) -> str:
+    """Digest of what a run is about to do, in the order it does it."""
+    lines = ['%s|%d' % (land.name, reset_status)]
+    lines += ['%d|%s|%s' % row[:3] for row in to_rename]
+    lines += ['%d|%s|%d|%s' % row for row in to_merge]
+    return hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16]
+
+
 def normalize_land(land: model.Land,
                    dry_run: bool = False,
                    limit: int = 0,
                    reset_status: bool = False,
                    verbose: bool = False,
-                   mapping_sink=None) -> Dict[str, int]:
+                   mapping_sink=None,
+                   approve: Optional[Callable[[str, int, int], bool]] = None,
+                   ) -> Optional[Dict[str, int]]:
     """Apply the URL normalization pipeline retroactively to a Land.
+
+    `approve` receives the plan before the first write, `limit` applied: its
+    fingerprint, the count of its renames and that of its merges. When it
+    answers False, nothing is done and None is returned.
 
     Returns a dict with operation counts. When `dry_run=True`, no DB write
     occurs. A simulation counts the plan (`renamed`, `promoted`, `merged`,
@@ -536,6 +553,11 @@ def normalize_land(land: model.Land,
         chosen = sorted(keep_canonical)[:limit]
         to_rename = [row for row in to_rename if row[2] in chosen]
         to_merge = [row for row in to_merge if row[3] in chosen]
+
+    if approve is not None and not approve(
+            plan_fingerprint(land, reset_status, to_rename, to_merge),
+            len(to_rename), len(to_merge)):
+        return None
 
     totals = {
         'renamed': 0,

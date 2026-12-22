@@ -120,6 +120,34 @@ def _land_name_refusal(name: str) -> Optional[str]:
     return None
 
 
+def _normalize_approved(args: core.Namespace, plan: str, renames: int,
+                        merges: int) -> bool:
+    """Tell whether a real `land normalize` may apply the plan it computed.
+
+    With `expect`, only when the plan is the one of the dry run. Without it,
+    a terminal is asked, as for `land delete`; `force`, or a plan with
+    nothing to do, asks nothing. A program that gives neither is served
+    after a warning: it was launched so before `--expect` existed.
+    """
+    expect = getattr(args, 'expect', None)
+    if expect is not None:
+        if expect != plan:
+            print('Refused: the plan is not the one expected (fingerprint %s): '
+                  'preview again' % plan)
+        return expect == plan
+    if getattr(args, 'force', False) or not renames + merges:
+        return True
+    if sys.stdin is None or not sys.stdin.isatty():
+        print('Warning: plan applied without a review, give the '
+              '--expect of its dry run')
+        return True
+    if core.confirm("%d page(s) will be renamed, %d merged into another and "
+                    "deleted, type 'Y' to proceed : " % (renames, merges)):
+        return True
+    print('Aborted')
+    return False
+
+
 def _cascades_missing() -> bool:
     """Tell, in one printed line, whether a delete of expressions can count
     on the cascades of the database file.
@@ -1178,15 +1206,18 @@ class LandController:
         written before the first, and each row is written and flushed as
         soon as its operation succeeded, so a run stopped by an error or a
         signal keeps the rows of what it did; a simulation maps its plan
-        (Z6).
+        (Z6). A simulation prints the fingerprint of its plan; a real run is
+        bound to it by `expect`, or confirmed (`_normalize_approved`).
 
         Args:
             args: Namespace with `name` (required), optional `dry_run`,
-                `limit`, `reset_status`, `verbose`.
+                `limit`, `reset_status`, `verbose`, `expect` (fingerprint of
+                the dry run), `force` (no confirmation).
 
         Returns:
             int: 1 if normalization completed (even with 0 changes), 0 if
-            land not found, if nothing was renamed or merged while some
+            land not found, if the plan is not the one expected or the user
+            declined it, if nothing was renamed or merged while some
             changes were skipped on an error, if a write was lost to a lock
             held by another writer, or if a real run is refused because the
             database file lacks a cascade to expression (a dry run prints
@@ -1246,17 +1277,32 @@ class LandController:
             except OSError as exc:
                 mapped['error'] = exc
 
+        previewed: List[str] = []
+
+        def approve(plan, renames, merges):
+            """Asked once the plan is made, before the first write."""
+            previewed.append(plan)
+            return dry_run or _normalize_approved(args, plan, renames, merges)
+
         try:
             totals = normalize_pipeline.normalize_land(
                 land, dry_run=dry_run, limit=limit,
                 reset_status=reset_status, verbose=verbose,
-                mapping_sink=write_row if mapping is not None else None)
+                mapping_sink=write_row if mapping is not None else None,
+                approve=approve)
         finally:
             if mapping is not None:
                 try:
                     mapping.close()
                 except OSError as exc:
                     mapped['error'] = mapped['error'] or exc
+
+        if totals is None:
+            # Nothing was done: the header alone would keep the next run from
+            # naming the same file.
+            if mapping_out:
+                os.remove(mapping_out)
+            return 0
 
         if mapping_out:
             if mapped['error'] is None:
@@ -1305,6 +1351,8 @@ class LandController:
                   f'(address in the trash)')
         if dry_run:
             print('Run again without --dry-run to apply.')
+            for plan in previewed:
+                print('[dry-run] --expect=%s binds the run to this plan' % plan)
         outcome = _lock_errors_outcome(totals['lock_errors'])
         done = totals['renamed'] + totals['merged']
         return 0 if _nothing_succeeded(done, totals['skipped']) else outcome

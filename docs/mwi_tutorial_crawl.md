@@ -506,11 +506,12 @@ sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 # Migration de la colonne expression.original_url (idempotent)
 uv run python mywi.py db migrate
 
-# Aperçu : dénombre les renames et les fusions sans rien modifier
+# Aperçu : dénombre les renames et les fusions sans rien modifier,
+# et se termine par l'empreinte du plan
 uv run python mywi.py land normalize --name=melenchon --dry-run
 
-# Application
-uv run python mywi.py land normalize --name=melenchon
+# Application de ce plan précis ; sans --expect, la commande demande confirmation
+uv run python mywi.py land normalize --name=melenchon --expect=EMPREINTE
 
 # Tracer les identités : CSV old_id,new_id,old_url,canonical_url
 # (produit aussi en --dry-run, où il décrit le plan ;
@@ -569,7 +570,7 @@ Le flag s'applique à **toutes** les commandes (`land normalize`, `db migrate`, 
 ```bash
 for db in backups/*.db; do
   uv run python mywi.py db migrate --db "$db"
-  uv run python mywi.py land normalize --name="$(basename $db .db)" --db "$db"
+  uv run python mywi.py land normalize --name="$(basename $db .db)" --db "$db" --force   # sans question
 done
 ```
 

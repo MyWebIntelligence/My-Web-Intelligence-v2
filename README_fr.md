@@ -1577,11 +1577,12 @@ sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 # Aperçu (aucune écriture en base)
 uv run python mywi.py land normalize --name=LAND_NAME --dry-run --verbose
 
-# Application
-uv run python mywi.py land normalize --name=LAND_NAME
+# Application de ce plan précis : l'aperçu se termine par son empreinte
+uv run python mywi.py land normalize --name=LAND_NAME --expect=EMPREINTE
 
 # Application + remise à zéro de http_status pour que les URLs renommées soient recrawlées la fois suivante
-uv run python mywi.py land normalize --name=LAND_NAME --reset-status
+# (l'aperçu et l'application prennent le même --reset-status et le même --limit)
+uv run python mywi.py land normalize --name=LAND_NAME --reset-status --expect=EMPREINTE
 
 # Exporte la correspondance old_id -> new_id (produite aussi en --dry-run)
 uv run python mywi.py land normalize --name=LAND_NAME --dry-run --mapping-out=plan.csv
@@ -1589,6 +1590,15 @@ uv run python mywi.py land normalize --name=LAND_NAME --dry-run --mapping-out=pl
 
 `--mapping-out`, `--report` et `--manifest` écrivent un fichier neuf : un
 fichier déjà présent est refusé avant tout travail, quel que soit son contenu.
+
+**Une application est relue.** Une fusion supprime une page et ne s'annule
+pas. L'aperçu se termine par `[dry-run] --expect=<empreinte> binds the run to
+this plan` ; avec cet `--expect`, une application dont le plan a changé
+entre-temps n'écrit rien et sort en `1`. Sans `--expect`, la commande pose la
+question dans un terminal, après les comptes, et toute réponse autre que `Y`
+ne change rien ; `--force` saute la question. Un programme qui ne donne ni
+l'un ni l'autre, sans terminal, reçoit la ligne `Warning: plan applied without
+a review, give the --expect of its dry run`, et l'application se poursuit.
 
 **Ce que fait `land normalize`** — les Expressions sont planifiées par groupe
 d'URL canonique (toutes les variantes qui convergent vers la même cible
@@ -1675,7 +1685,7 @@ export MWI_URL_STRIP_WWW=true
 
 # 3. Auditer, puis appliquer (interruptible, relançable, converge)
 uv run python mywi.py land normalize --name=LAND_NAME --dry-run --verbose
-uv run python mywi.py land normalize --name=LAND_NAME
+uv run python mywi.py land normalize --name=LAND_NAME --expect=EMPREINTE
 
 # 4. Vérifier : un second dry-run signale 0 changement, et
 #    SELECT url, COUNT(*) FROM expression WHERE land_id=? GROUP BY url
@@ -2434,7 +2444,7 @@ qui la gardent ; une règle qu'aucun test ne garde le dit.
 | 2. Environnement. `MYWI_DATA_DIR`, un chemin absolu, désigne où vont la base par défaut (`mwi.db`), les exports, `lands/<id>/` et `nltk_data/`, quand `settings.py` la lit comme le fait le gabarit ; vide, elle compte comme absente. La sortie standard est mise en tampon par ligne par `mywi.py` lui-même : `PYTHONUNBUFFERED=1` n'y change rien. `PYTHONDONTWRITEBYTECODE=1` évite les fichiers `.pyc` dans l'arbre du code. | `settings-example.py`, `mwi/model.py`, `mwi/core.py`, `mywi.py` | `tests/test_01_installation.py::TestSettingsTemplateEnvironment::test_empty_string_variables_fall_back_to_defaults`, `tests/test_09_url_normalize.py::TestDbOverrideDoesNotMoveExports::test_exports_stay_in_settings_data_location`, `tests/test_45_exit_code.py::TestStdoutIsLineBuffered::test_a_printed_line_survives_a_hard_exit` ; `PYTHONDONTWRITEBYTECODE` : non gardée |
 | 3. `--db CHEMIN` : le chemin absolu d'un fichier qui existe. L'option rebranche la base et rien d'autre : les exports et `lands/<id>/` vont toujours dans le dossier de données. Un fichier absent sort en `1` sur `--db: file not found: <chemin>`, et n'est pas créé. Un fichier qui porte des tables sans être une base du moteur sort en `1` sur `--db: not a MyWebIntelligence database: <chemin>`, et reste tel quel. | `mwi/cli.py` (`_switch_database`) | `tests/test_09_url_normalize.py::TestDbOverride::test_switch_database_rebinds_to_new_path`, `tests/test_09_url_normalize.py::TestDbOverride::test_switch_database_missing_file_raises`, `tests/test_86_command_line_guards.py::TestDatabaseOfAnotherProgram::test_no_command_opens_it`, `tests/test_09_url_normalize.py::TestDbOverrideDoesNotMoveExports::test_exports_stay_in_settings_data_location` |
 | 4. Aucune commande n'est en lecture seule pour le fichier de la base : toute commande qui s'exécute finit par `PRAGMA optimize`, qui peut écrire les statistiques du planificateur, échec compris. `search check` et `settings show` n'ouvrent pas la base. Toute commande sauf `db setup`, `db migrate`, `search check` et `settings show` lit d'abord le niveau de schéma ; quand une migration est en attente, elle sort en `1` sans s'exécuter, et sans `PRAGMA optimize`. `db migrate` sur un fichier sans table `land` sort en `1` avant que le moteur ne l'ouvre, et le laisse tel quel ; de même `db migrate` sur un fichier que SQLite ne lit pas ; de même `db migrate` sur une base laissée avec un journal chaud, sur la consigne du contrôle de niveau. | `mwi/cli.py` (`call`, `_refresh_planner_statistics`) | `tests/test_51_planner_stats.py::TestPlannerStatistics::test_command_leaves_planner_statistics_behind`, `tests/test_57_schema_level.py::TestLevelCheck::test_search_check_is_exempt`, `tests/test_66_settings_view.py::TestDispatch::test_settings_show_is_exempt`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_lagging_database_exits_one`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_migrate_without_a_schema_exits_one`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_migrate_on_a_hot_journal_says_what_to_do` |
-| 5. Entrée standard. Cinq sites posent une question : `db setup`, `land delete`, `land reanalyze --suppress` et les deux de `embedding reset`. `--force` la saute pour `land delete`, `land reanalyze --suppress` et `embedding reset` ; `db setup` n'a pas cette option. Une entrée standard fermée vaut refus : `Aborted (no input)`, code `1`. | `mwi/controller.py` | `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_closed_stdin_aborts_without_a_traceback`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_forced_delete_reads_no_stdin`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_cancelled_confirmation_exits_one_and_keeps_the_land` |
+| 5. Entrée standard. Cinq sites posent une question : `db setup`, `land delete`, `land reanalyze --suppress` et les deux de `embedding reset`. `--force` la saute pour `land delete`, `land reanalyze --suppress` et `embedding reset` ; `db setup` n'a pas cette option. Une entrée standard fermée vaut refus : `Aborted (no input)`, code `1`. Un sixième, `land normalize`, ne la pose que dans un terminal : un programme donne l'`--expect` de l'aperçu, ou `--force` ; sans l'un ni l'autre, l'application se poursuit après une ligne qui commence par `Warning: plan applied without a review`. | `mwi/controller.py` | `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_closed_stdin_aborts_without_a_traceback`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_forced_delete_reads_no_stdin`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_cancelled_confirmation_exits_one_and_keeps_the_land`, `tests/test_86_command_line_guards.py::TestNormalizeIsReviewed` |
 | 6. Codes de sortie : `0` quand le travail est fait ou qu'il n'y avait rien à faire (un échec partiel aussi, ses erreurs comptées dans le bilan), `1` pour une exécution refusée ou en échec, `2` pour une erreur d'usage, sur une ligne de stderr sans trace. La table complète est sous **Codes de sortie**, dans les notes générales. | `mywi.py` | `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_success_exits_zero`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_business_failure_exits_one`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_engine_usage_error_exits_two`, `tests/test_45_exit_code.py::TestRealProcessExitCodes::test_argparse_usage_error_still_exits_two` |
 | 7. Reprise par relance, pour quatre commandes : `land crawl` sélectionne les pages pas encore récupérées, `land readable` celles qui ne sont pas encore passées par le pipeline lisible, `land seorank` celles sans rang SEO (sauf `--force`), et `land urlist` fusionne dans les pages déjà présentes dans le land. Une relance après une exécution tuée reprend là où elle s'est arrêtée. Aucune autre commande n'est documentée comme reprenant ainsi. | `mwi/core.py`, `mwi/readable_pipeline.py`, `mwi/controller.py` | `tests/test_41_batch_pagination.py::TestCrawlLandPagination::test_default_selection_processes_every_pending_expression` (`land crawl`) ; les trois autres : non gardée |
 | 8. Effets d'import, pour toute commande sauf `--version` : le moteur charge `settings.py`, crée `<dossier de données>/nltk_data` et l'ajoute au chemin de recherche de NLTK, télécharge `punkt` et `punkt_tab` quand ils manquent (réseau), pose `SSL_CERT_FILE` s'il est absent et remplace le contexte HTTPS par défaut du processus par un contexte bâti sur `certifi`. Sans les tokenizers, il affiche un avertissement et utilise un tokenizer de repli. `--version` répond avant cet import. | `mwi/core.py`, `mywi.py` | `tests/test_55_version.py::TestVersionOption::test_loads_neither_the_cli_nor_settings` ; les autres effets : non gardée |

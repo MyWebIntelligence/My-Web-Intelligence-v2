@@ -378,8 +378,9 @@ def command_input():
                         help='Force: re-validate previous "non" verdicts (land llm validate), '
                              'refresh existing data (land seorank), '
                              'skip confirmation (embedding reset, land delete, '
-                             'land reanalyze --suppress); land delete --dry-run '
-                             'still previews, the other two read no --dry-run')
+                             'land normalize, land reanalyze --suppress); land '
+                             'delete and land normalize --dry-run still preview, '
+                             'the other two read no --dry-run')
     # Same shape as --dry-run: a bare flag must not swallow the next flag.
     parser.add_argument('--issuecrawl',
                         type=str,
@@ -480,7 +481,9 @@ def command_input():
                              'the same rule. For land redomain and land malformed: '
                              'the fingerprint of the dry run. For land linkcode and '
                              'land linkreference: that of the sheet. For land '
-                             'linkbench: that of the reference set.',
+                             'linkbench: that of the reference set. For land '
+                             'normalize: the fingerprint of the dry run, under the '
+                             'same --limit and --reset-status.',
                         default=None)
     parser.add_argument('--by',
                         type=str,
