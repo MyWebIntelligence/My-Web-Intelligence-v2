@@ -17,7 +17,7 @@ from . import core
 from . import local_network
 from . import model
 from . import trash
-from .export import DEFAULT_LINK_PROFILE, profile_kinds
+from .export import LinkProfileError, _link_profiles
 
 
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
@@ -2484,10 +2484,9 @@ class LandController:
                     return 0
                 link_profile = core.get_arg_option('link_profile', args,
                                                    set_type=str, default=None)
-                try:
-                    profile_kinds(link_profile or DEFAULT_LINK_PROFILE)
-                except ValueError as exc:
-                    print(exc)
+                if link_profile and link_profile not in _link_profiles():
+                    print('Unknown link profile "%s" [%s]'
+                          % (link_profile, ', '.join(_link_profiles())))
                     return 0
                 method = core.get_arg_option('method', args, set_type=str,
                                              default=None)
@@ -2495,10 +2494,14 @@ class LandController:
                                                 set_type=str, default=None)
                 resolve_twins = (twins_raw is not None
                                  and twins_raw.upper() == 'TRUE')
-                count = core.export_land(land, args.type, minimum_relevance,
-                                         fullhtml=store_html, link_profile=link_profile,
-                                         method=method, resolve_twins=resolve_twins,
-                                         ids=ids)
+                try:
+                    count = core.export_land(land, args.type, minimum_relevance,
+                                             fullhtml=store_html, link_profile=link_profile,
+                                             method=method, resolve_twins=resolve_twins,
+                                             ids=ids)
+                except LinkProfileError as exc:
+                    print(exc)
+                    return 0
                 return 1 if count > 0 else 0
             print('Invalid export type "%s" [%s]' % (args.type, ', '.join(valid_types)))
         return 0

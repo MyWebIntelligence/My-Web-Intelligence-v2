@@ -52,21 +52,30 @@ DEFAULT_LINK_PROFILES = {
 }
 
 
+def _link_profiles() -> dict:
+    return getattr(settings, 'link_profiles', None) or DEFAULT_LINK_PROFILES
+
+
+class LinkProfileError(ValueError):
+    """The link profile of an export does not exist or names an unknown kind."""
+
+
 def profile_kinds(name: str) -> Optional[Sequence[str]]:
     """The link kinds that a profile keeps, or None when it keeps them all.
 
-    Raises ValueError for a profile that does not exist, and for one of
+    Raises LinkProfileError for a profile that does not exist, and for one of
     `settings.link_profiles` that names anything else than a link kind: the
     names go into the SQL of the exports, and a mistyped one matches no link.
     """
-    profiles = getattr(settings, 'link_profiles', None) or DEFAULT_LINK_PROFILES
+    profiles = _link_profiles()
     if name not in profiles:
-        raise ValueError('Unknown link profile "%s" [%s]' % (name, ', '.join(profiles)))
+        raise LinkProfileError('Unknown link profile "%s" [%s]' % (name, ', '.join(profiles)))
     kinds = profiles[name]
     unknown = [str(kind) for kind in kinds or () if kind not in body_links.KINDS]
     if unknown:
-        raise ValueError('Link profile "%s" of settings.link_profiles: unknown link kind(s) %s [%s]'
-                         % (name, ', '.join(unknown), ', '.join(body_links.KINDS)))
+        raise LinkProfileError(
+            'Link profile "%s" of settings.link_profiles: unknown link kind(s) %s [%s]'
+            % (name, ', '.join(unknown), ', '.join(body_links.KINDS)))
     return kinds
 
 
@@ -106,10 +115,11 @@ class Export:
                 raw-HTML link network files (*fullhtml.csv) instead of the
                 MyWI ones. Ignored otherwise.
             link_profile: which structural link kinds belong to the exported
-                network (sprint body-links). An unknown name, or an unknown
-                kind in the profile, raises ValueError before anything is
-                written: a network exported under another profile than the
-                one asked is a wrong result.
+                network (sprint body-links). For the exports that filter
+                their links (PROFILED_TYPES), an unknown name or an unknown
+                kind raises LinkProfileError before anything is written: a
+                network exported under another profile than the one asked is
+                a wrong result. The other exports do not read it.
             method: for pseudolinks, restrict the export to one similarity
                 method. None (default) exports them all. Unknown names fall
                 back to all with a warning. NEVER interpolated into SQL: it is
@@ -135,8 +145,13 @@ class Export:
         self.method = method
         self.resolve_twins = resolve_twins
         self.ids = ids
-        profile_kinds(link_profile)
         self.link_profile = link_profile
+        # The raw network of `fullhtml` is never filtered by a profile.
+        if export_type in self.PROFILED_TYPES and not (fullhtml and export_type == 'nodelinkcsv'):
+            profile_kinds(link_profile)
+
+    # The types that read the stored links, each under a link profile.
+    PROFILED_TYPES = ('nodelinkcsv', 'nodesjson', 'pagesjson', 'nodegexf', 'pagegexf')
 
     def _kind_clause(self) -> Optional[str]:
         """SQL predicate for the active link profile, or None when unfiltered.
@@ -233,8 +248,9 @@ class Export:
             Formats column_map as "sql_expression AS output_name" clauses.
         """
         cols = ",\n".join(["{1} AS {0}".format(*i) for i in column_map.items()])
-        clause = self._kind_clause()
-        if clause is not None and 'FROM expressionlink AS link' in sql:
+        reads_links = 'FROM expressionlink AS link' in sql
+        clause = self._kind_clause() if reads_links else None
+        if clause is not None:
             # One substitution, one place: the six link queries all route
             # through here. The whole-page network (*fullhtml.csv) executes
             # its SQL directly and is therefore never filtered by a profile.

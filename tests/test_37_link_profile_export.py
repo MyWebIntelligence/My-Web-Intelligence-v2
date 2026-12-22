@@ -11,6 +11,7 @@ Sprint body-links, T4. Two contracts matter here:
 """
 import csv
 import os
+import re
 
 import pytest
 
@@ -122,7 +123,31 @@ class TestProfileFiltering:
 
 class TestProfilesOfTheSettings:
     """`settings.link_profiles` names link kinds, and only those: a name goes
-    into the SQL of the export, and a mistyped one emptied the network."""
+    into the SQL of the export, and a mistyped one took its links out of the
+    network in silence. The exports that read no profile do not depend on it."""
+
+    FAULTY = {'citation': ('body', 'referance'), 'all': None}
+
+    # The land exports of the links, with the options that name them.
+    OF_LINKS = [('nodelinkcsv', {}), ('nodelinkcsv', {'resolve_twins': 'TRUE'}),
+                ('nodesjson', {}), ('pagesjson', {}), ('nodegexf', {}), ('pagegexf', {}),
+                ('pagegexf', {'fullhtml': 'TRUE'})]
+    OTHERS = [('nodelinkcsv', {'fullhtml': 'TRUE'}), ('pagecsv', {}), ('fullpagecsv', {}),
+              ('nodecsv', {}), ('mediacsv', {}), ('corpus', {}), ('htmldump', {}),
+              ('selectioncsv', {'path': 'ids.txt'}), ('fullselectioncsv', {'path': 'ids.txt'}),
+              ('pseudolinks', {}), ('pseudolinkspage', {}), ('pseudolinksdomain', {})]
+
+    @staticmethod
+    def _run(linked_land, monkeypatch, folder, export_type, options):
+        """The code of `land export`, and the files written in a new `folder`."""
+        folder.mkdir()
+        monkeypatch.setattr(export_module.settings, 'data_location', str(folder))
+        ids = folder.parent / 'ids.txt'
+        ids.write_text('1\n', encoding='utf-8')
+        options = {k: str(ids) if k == 'path' else v for k, v in options.items()}
+        done = linked_land['controller'].LandController.export(linked_land['core'].Namespace(
+            name='L', type=export_type, minrel=1, **options))
+        return done, {re.sub(r'\d{14}', '', f.name): f.stat().st_size for f in folder.iterdir()}
 
     @pytest.mark.parametrize('kinds', [('body', "x') OR 1=1 --"), ('body', 'referance'), 'body'],
                              ids=['a quote', 'a typing error', 'a string, not a list'])
@@ -159,6 +184,52 @@ class TestProfilesOfTheSettings:
 
         assert done == 0
         assert said in capsys.readouterr().out
+
+    @pytest.mark.parametrize('export_type, options', OF_LINKS, ids=str)
+    def test_an_export_of_links_needs_a_sound_profile(self, linked_land, monkeypatch, capsys,
+                                                      tmp_path, export_type, options):
+        monkeypatch.setattr(export_module.settings, 'link_profiles', self.FAULTY)
+
+        done, files = self._run(linked_land, monkeypatch, tmp_path / 'a', export_type, options)
+
+        assert (done, files) == (0, {})
+        assert 'unknown link kind(s) referance' in capsys.readouterr().out
+
+    @pytest.mark.parametrize('profiles', [FAULTY, {'mine': ('body',)}],
+                             ids=['kind', 'default profile taken away'])
+    @pytest.mark.parametrize('export_type, options', OTHERS, ids=str)
+    def test_the_other_exports_read_no_profile(self, linked_land, monkeypatch, capsys, tmp_path,
+                                               export_type, options, profiles):
+        linked_land['model'].Expression.update(html='<p>texte</p>').execute()
+        sound = self._run(linked_land, monkeypatch, tmp_path / 'a', export_type, options)
+        monkeypatch.setattr(export_module.settings, 'link_profiles', profiles)
+
+        assert self._run(linked_land, monkeypatch, tmp_path / 'b', export_type, options) == sound
+        assert sound[1]
+        assert 'link profile' not in capsys.readouterr().out.lower()
+
+    @pytest.mark.parametrize('export_type', ['matrix', 'content', 'citations'])
+    def test_an_export_of_tags_reads_no_profile(self, linked_land, monkeypatch, tmp_path,
+                                                export_type):
+        model = linked_land['model']
+        tag = model.Tag.create(land=linked_land['land'], name='t', sorting=1, color='#000000')
+        model.TaggedContent.create(tag=tag, expression=model.Expression.get(), text='texte',
+                                   from_char=0, to_char=5)
+        monkeypatch.setattr(export_module.settings, 'link_profiles', self.FAULTY)
+        monkeypatch.setattr(export_module.settings, 'data_location', str(tmp_path))
+
+        assert linked_land['controller'].TagController.export(linked_land['core'].Namespace(
+            name='L', type=export_type, minrel=0)) == 1
+
+        assert list(tmp_path.glob('export_tags_*'))
+
+    def test_a_profile_asked_by_a_wrong_name_is_refused_by_every_export(
+            self, linked_land, monkeypatch, capsys, tmp_path):
+        done, files = self._run(linked_land, monkeypatch, tmp_path / 'a', 'pagecsv',
+                                {'link_profile': 'citatoin'})
+
+        assert (done, files) == (0, {})
+        assert 'Unknown link profile "citatoin"' in capsys.readouterr().out
 
 
 class TestWholePageNetworkIsNeverFiltered:

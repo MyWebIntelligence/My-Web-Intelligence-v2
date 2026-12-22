@@ -1315,7 +1315,8 @@ comparateur qui sert à juger le réseau body ; le filtrer supprimerait donc la
 mesure.
 
 Redéfinissez les profils dans `settings.py` via `link_profiles`. Les natures sont `body`,
-`nav`, `toc`, `reco` et `ref` ; un export refuse un profil qui en nomme une autre.
+`nav`, `toc`, `reco` et `ref` ; un export qui filtre ses liens refuse un profil qui en
+nomme une autre.
 
 #### Rattachement des jumelles d'URL (`--resolve-twins`)
 
