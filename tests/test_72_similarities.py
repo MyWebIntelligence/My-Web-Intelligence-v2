@@ -7,7 +7,9 @@ vectors of two models or to store relations that no model gave.
 """
 
 import re
+import sys
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -160,3 +162,83 @@ class TestNliWithoutAModel:
         assert _run(bench, "similarity", name="nli", method="nli") == 0
         assert _pairs(bench) == before
         assert "[embedding similarity] no NLI model" in capsys.readouterr().out
+
+
+MDEBERTA = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+DISTILBERT = "typeform/distilbert-base-uncased-mnli"
+
+
+class TestRevisionOfTheRelationModel:
+    """The weights are those of one commit of the model's repository: whoever
+    publishes there cannot change the relations of a corpus."""
+
+    @pytest.fixture
+    def loaded(self, bench, monkeypatch):
+        """(what was loaded, name, revision) for each load, by stand-ins of
+        the two libraries: no weight is downloaded."""
+        calls = []
+
+        def loader(kind):
+            def from_pretrained(name, revision=None, **_):
+                calls.append((kind, name, revision))
+                if kind == "model":
+                    raise OSError("no network in the tests")
+            return SimpleNamespace(from_pretrained=from_pretrained)
+
+        def cross_encoder(name, num_labels=None, revision=None):
+            calls.append(("cross-encoder", name, revision))
+            return SimpleNamespace()
+
+        quiet = SimpleNamespace(set_verbosity_error=lambda: None)
+        monkeypatch.setitem(sys.modules, "sentence_transformers",
+                            SimpleNamespace(CrossEncoder=cross_encoder))
+        monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(
+            AutoTokenizer=loader("tokenizer"), AutoModelForSequenceClassification=loader("model")))
+        monkeypatch.setitem(sys.modules, "transformers.utils", SimpleNamespace(logging=quiet))
+        monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+        monkeypatch.setitem(sys.modules, "sentencepiece", SimpleNamespace())
+        monkeypatch.setattr(bench["semantic"], "_nli_backend", "")
+        monkeypatch.delattr(bench["settings"], "nli_model_revisions", raising=False)
+        return dict(bench, calls=calls)
+
+    def _load(self, env, monkeypatch, name, backend):
+        monkeypatch.setattr(env["settings"], "nli_model_name", name)
+        monkeypatch.setattr(env["settings"], "nli_backend_preference", backend)
+        env["semantic"]._get_nli_predictor()
+        return env["calls"]
+
+    @pytest.mark.parametrize("name", [MDEBERTA, DISTILBERT])
+    def test_both_libraries_load_the_fixed_commit(self, loaded, monkeypatch, name):
+        crossed = list(self._load(loaded, monkeypatch, name, "crossencoder"))
+        loaded["calls"].clear()
+        monkeypatch.setattr(loaded["semantic"], "_nli_predictor", None)
+        plain = self._load(loaded, monkeypatch, name, "transformers")
+
+        assert [call[:2] for call in crossed] == [("cross-encoder", name)]
+        assert [call[:2] for call in plain] == [("tokenizer", name), ("model", name)]
+        revisions = {call[2] for call in crossed + plain}
+        assert len(revisions) == 1
+        assert re.fullmatch(r"[0-9a-f]{40}", revisions.pop() or "")
+
+    def test_the_fallback_model_is_fixed_too(self, loaded, monkeypatch):
+        """Without sentencepiece another model is loaded: at its own commit."""
+        monkeypatch.setitem(sys.modules, "sentencepiece", None)
+        monkeypatch.setattr(loaded["settings"], "nli_fallback_model_name", DISTILBERT)
+
+        calls = self._load(loaded, monkeypatch, MDEBERTA, "transformers")
+
+        assert {call[1] for call in calls} == {DISTILBERT}
+        assert all(re.fullmatch(r"[0-9a-f]{40}", call[2] or "") for call in calls)
+
+    def test_another_model_takes_the_commit_of_the_settings(self, loaded, monkeypatch, capsys):
+        monkeypatch.setattr(loaded["settings"], "nli_model_revisions", {"me/mine": "f" * 40},
+                            raising=False)
+
+        assert self._load(loaded, monkeypatch, "me/mine", "crossencoder") == [
+            ("cross-encoder", "me/mine", "f" * 40)]
+        assert "nli_model_revisions" not in capsys.readouterr().out
+
+    def test_a_model_without_a_commit_is_loaded_and_said(self, loaded, monkeypatch, capsys):
+        assert self._load(loaded, monkeypatch, "me/mine", "crossencoder") == [
+            ("cross-encoder", "me/mine", None)]
+        assert "settings.nli_model_revisions" in capsys.readouterr().out

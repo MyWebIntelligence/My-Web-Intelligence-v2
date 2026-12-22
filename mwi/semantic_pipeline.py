@@ -284,6 +284,29 @@ def _get_index(backend: str, dim: int, vectors: List[List[float]]) -> Similarity
 _nli_predictor: Optional[Callable[[List[Tuple[str, str]]], List[Tuple[int, float]]]] = None
 _nli_backend: str = ""
 
+# The commit each proposed model is loaded at, read on
+# https://huggingface.co/api/models/<name> on 2026-12-22. A name alone follows
+# the repository: whoever publishes there would change the relations of a
+# corpus, or the files the libraries open.
+NLI_MODEL_REVISIONS = {
+    'MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7':
+        'b5113eb38ab63efdd7f280f8c144ea8b13f978ce',
+    'typeform/distilbert-base-uncased-mnli':
+        'cfa538a0fddbbd978fefe8966c1aeff7ad409c90',
+}
+
+
+def _nli_revision(name: str) -> Optional[str]:
+    """The commit to load the model `name` at: `settings.nli_model_revisions`
+    first, then `NLI_MODEL_REVISIONS`. None, and a line that says it, for a
+    model of Hugging Face that neither names."""
+    fixed = {**NLI_MODEL_REVISIONS, **(getattr(settings, 'nli_model_revisions', None) or {})}
+    revision = fixed.get(name)
+    if not revision and not os.path.isdir(name):
+        print(f"NLI model {name}: no fixed revision, its latest one is loaded "
+              "(settings.nli_model_revisions)", flush=True)
+    return revision or None
+
 
 def _get_nli_predictor() -> Callable[[List[Tuple[str, str]]], List[Tuple[int, float]]]:
     """Create and cache an NLI predictor. Loads model only once.
@@ -305,7 +328,7 @@ def _get_nli_predictor() -> Callable[[List[Tuple[str, str]]], List[Tuple[int, fl
             print(
                 f"Loading NLI CrossEncoder model: {name} (first run may download weights)…",
                 flush=True)
-            ce = CrossEncoder(name, num_labels=3)
+            ce = CrossEncoder(name, num_labels=3, revision=_nli_revision(name))
 
             def _predict_ce(pairs: List[Tuple[str, str]]) -> List[Tuple[int, float]]:
                 """Predict NLI relations using CrossEncoder.
@@ -374,8 +397,9 @@ def _get_nli_predictor() -> Callable[[List[Tuple[str, str]]], List[Tuple[int, fl
             f"Loading NLI transformers model: {name} (first run may download weights)…",
             flush=True)
         # Force slow tokenizer to avoid Rust tokenizers segfaults on some macOS setups
-        tok = AutoTokenizer.from_pretrained(name, use_fast=False)
-        mdl = AutoModelForSequenceClassification.from_pretrained(name)
+        revision = _nli_revision(name)
+        tok = AutoTokenizer.from_pretrained(name, revision=revision, use_fast=False)
+        mdl = AutoModelForSequenceClassification.from_pretrained(name, revision=revision)
         # Force CPU to avoid MPS/GPU quirks on macOS
         device = 'cpu'
         try:

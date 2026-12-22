@@ -427,6 +427,14 @@ nli_fallback_model_name = _env(
     "typeform/distilbert-base-uncased-mnli",
 )
 
+# Commit at which an NLI model is loaded from Hugging Face, by model name. The two
+# models above have theirs in `mwi/semantic_pipeline.py`. Another model without an
+# entry here is loaded in its latest state, which its authors can change. The commit
+# is the `sha` of https://huggingface.co/api/models/<name>.
+nli_model_revisions = {
+    # "owner/model": "0123456789abcdef0123456789abcdef01234567",
+}
+
 # Max tokens fed to the NLI tokenizer/model
 nli_max_tokens = 512
 

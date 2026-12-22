@@ -1830,6 +1830,8 @@ Typical flow
 - Lightweight fallback (English):
   - typeform/distilbert-base-uncased-mnli
 - Set in `settings.py:nli_model_name` (both examples are documented there).
+- These two are loaded at a fixed commit of their Hugging Face repository. For another model, name its commit in
+  `settings.py:nli_model_revisions`; without one, its latest state is loaded and the command says so.
 
 ## Settings (Key Reference)
 - Embeddings (bi‑encoder):
@@ -1840,7 +1842,7 @@ Typical flow
 - ANN recall and NLI:
   - `similarity_backend`: 'faiss' | 'bruteforce'
   - `similarity_top_k`: neighbors per paragraph for ANN recall
-  - `nli_model_name`, `nli_fallback_model_name`
+  - `nli_model_name`, `nli_fallback_model_name`, `nli_model_revisions`
   - `nli_backend_preference`: 'auto' | 'transformers' | 'crossencoder' | 'fallback'
   - `nli_batch_size`, `nli_max_tokens`
   - `nli_torch_num_threads`: Torch threads (also set `OMP_NUM_THREADS` at runtime)

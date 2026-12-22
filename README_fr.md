@@ -1845,6 +1845,8 @@ Flux type
 - Repli léger (anglais) :
   - typeform/distilbert-base-uncased-mnli
 - À définir dans `settings.py:nli_model_name` (les deux exemples y sont documentés).
+- Ces deux modèles sont chargés à un commit fixe de leur dépôt Hugging Face. Pour un autre, nommez son commit dans
+  `settings.py:nli_model_revisions` ; sans lui, son dernier état est chargé et la commande le dit.
 
 ## Réglages (référence des clés)
 - Embeddings (bi-encodeur) :
@@ -1855,7 +1857,7 @@ Flux type
 - Rappel ANN et NLI :
   - `similarity_backend` : 'faiss' | 'bruteforce'
   - `similarity_top_k` : nombre de voisins par paragraphe pour le rappel ANN
-  - `nli_model_name`, `nli_fallback_model_name`
+  - `nli_model_name`, `nli_fallback_model_name`, `nli_model_revisions`
   - `nli_backend_preference` : 'auto' | 'transformers' | 'crossencoder' | 'fallback'
   - `nli_batch_size`, `nli_max_tokens`
   - `nli_torch_num_threads` : threads Torch (définir aussi `OMP_NUM_THREADS` à l'exécution)
