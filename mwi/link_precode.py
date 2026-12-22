@@ -75,11 +75,16 @@ RX_OFFICIAL = rx(r"(\.gov($|\.)|\.gouv\.|europa\.eu|eur-lex|edpb\.|congress\.gov
                  r"legislature|senate\.|assembly\.|parliament|whitehouse\.gov|"
                  r"federalregister|govinfo\.gov|oecd\.org|un\.org|who\.int)")
 
-A_RE = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.I | re.S)
+# These read the HTML of a third party: each block is read once, whatever it
+# holds. A name starts only where the character before is not one of a name
+# (ATTR_RE) and ends only where the next one is not (FIRST_TAG): without this,
+# an endless name was read again from each of its letters.
+A_OPEN_RE = re.compile(r"<a\b", re.I)
+A_CLOSE_RE = re.compile(r"</a>", re.I)
 HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
-ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*["']([^"']*)["']""", re.I)
+ATTR_RE = re.compile(r"""(?<![\w:-])([\w:-]+)\s*=\s*["']([^"']*)["']""", re.I)
 TAG_RE = re.compile(r"<[^>]+>")
-FIRST_TAG = re.compile(r"\s*<([a-zA-Z0-9]+)([^>]*)>")
+FIRST_TAG = re.compile(r"\s*<([a-zA-Z0-9]+)(?![a-zA-Z0-9])([^>]*)>")
 
 
 # ---------- pure string/url helpers — VERBATIM 02_precode.py ----------
@@ -130,6 +135,36 @@ def parse_block(dom_html):
     return tag, (cm.group(1).lower() if cm else "")
 
 
+def find_anchors(html):
+    """(attributes, content) of each anchor, in document order.
+
+    The pairs of `re.findall(r"<a\\b([^>]*)>(.*?)</a>", html, re.I | re.S)`,
+    in one pass: that expression read to the end of the document again from
+    every `<a` that has no `>` or no `</a>` after it. When one has none, no
+    later one has.
+    """
+    anchors: list[tuple[str, str]] = []
+    end = 0
+    while True:
+        opened = A_OPEN_RE.search(html, end)
+        if opened is None:
+            return anchors
+        tag_end = html.find(">", opened.end())
+        if tag_end == -1:
+            return anchors
+        closed = A_CLOSE_RE.search(html, tag_end + 1)
+        if closed is None:
+            return anchors
+        anchors.append((html[opened.end():tag_end], html[tag_end + 1:closed.start()]))
+        end = closed.end()
+
+
+def strip_tags(html):
+    """`html` with a space for each tag. Past the last `>` there is no tag."""
+    end = html.rfind(">") + 1
+    return TAG_RE.sub(" ", html[:end]) + html[end:]
+
+
 def _unresolved_anchor(n):
     """Aucune ancre du bloc n'appartient sûrement à cette arête."""
     return {"text": "", "rel": "", "cls": "", "aria": "", "href": "",
@@ -143,7 +178,7 @@ def _anchor_href(attrs):
 
 
 def parse_anchor(dom_html, target_url):
-    anchors = A_RE.findall(dom_html or "")
+    anchors = find_anchors(dom_html or "")
     if not anchors:
         return _unresolved_anchor(0)
     # Les deux côtés de la comparaison sont traités pareil. `unquote` n'était
@@ -186,7 +221,7 @@ def parse_anchor(dom_html, target_url):
             return _unresolved_anchor(len(anchors))
         best = anchors[0]
     attrs, inner = best
-    text = re.sub(r"\s+", " ", TAG_RE.sub(" ", inner)).replace("&amp;", "&").strip()
+    text = re.sub(r"\s+", " ", strip_tags(inner)).replace("&amp;", "&").strip()
     ad = {k.lower(): v for k, v in ATTR_RE.findall(attrs)}
     # One search kept in a name: the ternary ran HREF_RE.search twice, which did
     # the work twice and which mypy cannot narrow across two separate calls.

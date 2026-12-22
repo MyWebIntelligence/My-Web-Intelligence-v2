@@ -15,6 +15,12 @@ monkeypatché pour renvoyer du JSON canné. Couvre les 7 critères GATE du sprin
 7. Schéma CSV v2 (46 col., 12/09/2026) : 9 colonnes du frame renommées en tête ;
    in_body_mwi / cites_from_place / panel_cites présentes et distinctes ; relecture v1.
 """
+import random
+import re
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from mwi import link_coding as lc
@@ -766,3 +772,77 @@ class TestUnresolvedAnchorIsNotEvidence:
                        src_domain="o.com", tgt_domain="o.com")
 
         assert f["malformed"] is True
+
+
+# --------------------------------------------------------------------------
+# The block parsers read a page in one pass, and read it as they always did.
+# --------------------------------------------------------------------------
+
+# The expressions the parsers used up to 2.0.0. Each of them reads to the end
+# of the block again from every `<a`, `<` or letter that has no end: the time
+# grows with the square of the size. They stay here as the reference.
+_FORMER_A = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.I | re.S)
+_FORMER_ATTR = re.compile(r"""([\w:-]+)\s*=\s*["']([^"']*)["']""", re.I)
+_FORMER_TAG = re.compile(r"<[^>]+>")
+_FORMER_FIRST_TAG = re.compile(r"\s*<([a-zA-Z0-9]+)([^>]*)>")
+
+# Whole tags, pieces of tags and the characters that decide of a match.
+_PIECES = (
+    '<a href="/x">', "<A HREF='https://o.com/art'>", '<a\nhref="/y"\tclass="c d">',
+    '<a title="a > b" href="/z">', "<a", "<a ", "<A>", "<a/>", "<a-b>", "<a:b href='/q'>",
+    "<abbr>", "<article class='k'>", "</a>", "</A>", "</a >", "</a", "</ab>", "<p>", "</p>",
+    '<span class="s">', "</span>", "<b", "<>", "<<", "< a>", "<!-- ", " -->", "<!--<a>-->",
+    "<script>", 'if (a<b && c>d) "</a>"', "</script>", "<![CDATA[", "]]>", "texte", "é", "ſ",
+    "&amp;", "&lt;a&gt;", " ", "\n", "\u00a0", "a", "x", "_", "1", ":", "-", "=", " = ", '"', "'",
+    '=""', "='v'", 'rel="nofollow"', "aria-label = 'Voir'", "data-x:y='1'", 'href="', ">", "<", "/",
+)
+
+
+def _blocks(count, seed):
+    rng = random.Random(seed)
+    for _ in range(count):
+        yield "".join(rng.choices(_PIECES, k=rng.randint(0, 24)))
+
+
+class TestBlockParsersReadInOnePass:
+    def test_same_anchors_as_the_former_expression(self):
+        found = 0
+        for html in _blocks(20000, 24):
+            expected = _FORMER_A.findall(html)
+            assert lp.find_anchors(html) == expected, html
+            found += len(expected)
+        assert found > 5000                 # the sample does hold anchors
+
+    def test_same_attributes_tags_and_first_tag(self):
+        attributes = tags = first = 0
+        for html in _blocks(20000, 25):
+            assert lp.ATTR_RE.findall(html) == _FORMER_ATTR.findall(html), html
+            assert lp.strip_tags(html) == _FORMER_TAG.sub(" ", html), html
+            old, new = _FORMER_FIRST_TAG.match(html), lp.FIRST_TAG.match(html)
+            assert (old and old.groups()) == (new and new.groups()), html
+            attributes += len(_FORMER_ATTR.findall(html))
+            tags += len(_FORMER_TAG.findall(html))
+            first += old is not None
+        assert min(attributes, tags, first) > 2000
+
+    @pytest.mark.parametrize("name", ["sample_html_page.html", "link_zones_page.html",
+                                      "link_zones_page_ja.html"])
+    def test_same_anchors_on_a_whole_page(self, name):
+        html = (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8")
+        assert _FORMER_A.findall(html)
+        assert lp.find_anchors(html) == _FORMER_A.findall(html)
+
+    @pytest.mark.parametrize("shape", [
+        "('<a ' * n)", "('<a href=\"/x\">x ' * n)", "'<a href=\"/x\">' + '<' * n + '</a>'",
+        "'<a ' + 'a' * n + '>x</a>'", "'<' + 'a' * n",
+    ], ids=["tag without end", "anchor without end", "content of <", "endless name",
+            "block tag without end"])
+    def test_a_hostile_block_of_megabytes_takes_seconds(self, shape):
+        """In a process of its own: a quadratic reading would take hours."""
+        code = ("from mwi import link_precode as lp\n"
+                "n = 1000000\n"
+                "html = %s\n"
+                "lp.precode(lp.build_f('p > a', html, '', 'https://o.com/', "
+                "'https://ex.fr/cible'))\n" % shape)
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=60,
+                       cwd=Path(__file__).resolve().parent.parent)
