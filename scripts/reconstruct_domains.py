@@ -5,7 +5,9 @@ One-off recovery / rebaseline tool. For every expression of a land it recomputes
 the stored domain. DRY-RUN by default: it only reports what WOULD change (counts,
 top transitions, samples) and writes nothing. Pass ``--apply`` to reassign, in
 chunked transactions (WAL single-writer friendly). URL-only: no network, so it
-works on lands crawled without ``--fullhtml``.
+works on lands crawled without ``--fullhtml``. A file that is absent, or that is
+not a database of the engine at the schema level of this code, is refused and
+left as it is.
 
 Usage:
     python scripts/reconstruct_domains.py --name LAND --db data/mwi_x.db
@@ -18,7 +20,7 @@ from os import path
 
 sys.path.insert(0, path.dirname(path.dirname(path.abspath(__file__))))
 
-from mwi import core, model  # noqa: E402
+from mwi import controller, core, model  # noqa: E402
 
 
 def _switch_db(db_path):
@@ -26,6 +28,8 @@ def _switch_db(db_path):
     # rewrites Expression.domain in bulk on a real user database, so it is
     # the last place that should run with weaker durability than the app.
     abs_path = path.abspath(db_path)
+    if not path.exists(abs_path):
+        raise SystemExit(f'--db: file not found: {abs_path}')
     model.DB.close()
     model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
     print(f"Using database: {abs_path}")
@@ -106,6 +110,8 @@ def main():
     args = parser.parse_args()
     if args.db:
         _switch_db(args.db)
+    if not controller.DbController.schema_is_current():
+        sys.exit(1)
     sys.exit(reconstruct(args.name, apply=args.apply, limit=args.limit))
 
 

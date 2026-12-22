@@ -153,6 +153,73 @@ class TestPruneMalformedLinks:
         assert not missing.exists()
 
 
+class TestReconstructDomains:
+    """`scripts/reconstruct_domains.py` opens the database of the engine or none.
+
+    A mistyped `--db` created an empty file under that name, and a file of
+    another application ended in a traceback.
+    """
+
+    @pytest.fixture()
+    def run(self, fresh_db, monkeypatch):
+        """Run the script on a file, then give its database back to the tests."""
+        default = fresh_db['model'].DB.database
+        script = _load_script('reconstruct_domains.py')
+
+        def _run(db_path, *options):
+            monkeypatch.setattr(sys, 'argv', ['reconstruct_domains.py', '--name', 'domains',
+                                              '--db', str(db_path), *options])
+            with pytest.raises(SystemExit) as exc:
+                script.main()
+            return exc.value.code
+
+        yield _run
+        _bind(fresh_db['model'], default)
+
+    def test_a_missing_file_is_refused_and_not_created(self, run, tmp_path):
+        missing = tmp_path / 'typo.db'
+
+        code = run(missing)
+
+        assert 'file not found' in str(code)
+        assert not missing.exists()
+
+    @pytest.mark.parametrize('content', ['tables of another application', 'no table', 'text'])
+    def test_a_file_that_is_not_a_database_of_the_engine_is_left_as_it_is(
+            self, run, tmp_path, capsys, content):
+        other = tmp_path / 'admin.db'
+        if content == 'text':
+            other.write_bytes(b'a file that is not a database\n' * 40)
+        else:
+            con = sqlite3.connect(str(other))
+            con.execute('PRAGMA user_version = 3')
+            if content != 'no table':
+                con.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)')
+            con.commit()
+            con.close()
+        before = other.read_bytes()
+
+        code = run(other, '--apply')
+
+        assert code == 1
+        assert '[schema] %s' % other in capsys.readouterr().out
+        assert other.read_bytes() == before
+        assert [p.name for p in tmp_path.glob('admin.db*')] == ['admin.db']
+
+    def test_a_database_of_the_engine_is_read_then_corrected(self, fresh_db, run):
+        model = fresh_db['model']
+        land = model.Land.create(name='domains', description='d')
+        wrong = model.Domain.create(name='wrong.test')
+        page = model.Expression.create(land=land, domain=wrong, depth=0,
+                                       url='https://right.test/a')
+        path = model.DB.database
+
+        assert run(path) == 0
+        assert model.Expression.get_by_id(page.id).domain.name == 'wrong.test'
+        assert run(path, '--apply') == 0
+        assert model.Expression.get_by_id(page.id).domain.name == 'right.test'
+
+
 needs_sqlite3 = pytest.mark.skipif(shutil.which('sqlite3') is None,
                                    reason='the recovery script needs the sqlite3 shell')
 
