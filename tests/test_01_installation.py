@@ -400,42 +400,67 @@ class TestDockerWizardDataLocation:
         assert (tmp_path / "settings.py").read_text(encoding="utf-8") == written
 
 
-class TestRequirementsMlMirrorsTheExtra:
-    """R03 (e) - CONTRACT: requirements-ml.txt is hand-maintained.
+class TestRequirementsComeFromTheLock:
+    """CONTRACT: the two files of the pip fallback are written by `make lock`.
 
-    `pyproject.toml` carries the `ml` optional-dependency group and
-    `requirements-ml.txt` repeats it for the pip fallback. Nothing generates
-    one from the other (`uv export` does not emit extras here, and
-    `tool.uv.package = false`), so the two drift the day someone edits one.
-    This test fails on that day and names the difference.
-
-    Set equality, never a count: asserting `len == 6` would pass while the
-    contents diverged.
+    requirements-ml.txt was kept by hand, with lower bounds only: pip took
+    whatever PyPI served that day. Both are exports of `uv.lock` now, every
+    package with its version and the digests of its archives, so that pip
+    refuses an archive that is not the one of the lock.
     """
 
-    def test_ml_extra_and_requirements_file_declare_the_same_packages(self):
+    FILES = ("requirements.txt", "requirements-ml.txt")
+
+    @staticmethod
+    def _requirements(name):
+        """[(package, version, digests)] of a requirements file."""
         import re
         from pathlib import Path
 
         root = Path(__file__).resolve().parent.parent
-        pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
-        req = (root / "requirements-ml.txt").read_text(encoding="utf-8")
+        text = (root / name).read_text(encoding="utf-8").replace("\\\n", " ")
+        found = []
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            match = re.match(r"([a-z0-9-]+)(?:\[[^\]]*\])?==([^\s;]+)", line)
+            assert match, "%s: not an exact version: %s" % (name, line[:80])
+            found.append((match.group(1), match.group(2),
+                          re.findall(r"--hash=sha256:([0-9a-f]{64})", line)))
+        return found
 
-        # Regex, not tomllib: the CI matrix still runs 3.9 and 3.10.
-        block = re.search(r"^ml\s*=\s*\[(.*?)\]", pyproject,
-                          re.MULTILINE | re.DOTALL)
+    @pytest.mark.parametrize("name", FILES)
+    def test_every_package_has_the_version_and_digests_of_the_lock(self, name):
+        import re
+        from pathlib import Path
+
+        lock = (Path(__file__).resolve().parent.parent / "uv.lock").read_text(
+            encoding="utf-8")
+        locked = {}
+        for block in lock.split("[[package]]")[1:]:
+            head = re.match(r'\s*name = "([^"]+)"\nversion = "([^"]+)"', block)
+            locked[head.groups()] = set(re.findall(r'hash = "sha256:([0-9a-f]{64})"', block))
+
+        requirements = self._requirements(name)
+
+        assert len(requirements) > 50, requirements
+        wrong = [(package, version) for package, version, digests in requirements
+                 if not digests or set(digests) != locked.get((package, version))]
+        assert not wrong, "%s has left uv.lock, run `make lock`: %s" % (name, wrong)
+
+    def test_the_ml_file_is_the_base_and_the_extra(self):
+        """One file is enough for pip: it checks no archive of a package that a
+        file does not name, and refuses the whole installation instead."""
+        import re
+        from pathlib import Path
+
+        base, ml = ({(p, v) for p, v, _ in self._requirements(name)} for name in self.FILES)
+        pyproject = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(
+            encoding="utf-8")
+        # Regex, not tomllib: the CI matrix still runs 3.10.
+        block = re.search(r"^ml\s*=\s*\[(.*?)\]", pyproject, re.MULTILINE | re.DOTALL)
         assert block, "no `ml = [...]` extra in pyproject.toml"
+        extra = set(re.findall(r'"([A-Za-z0-9-]+)[^"]*"', block.group(1)))
 
-        def _name(spec):
-            return re.split(r"[<>=!\[;]", spec.strip().strip('"\''))[0].strip().lower()
-
-        from_extra = {_name(s) for s in block.group(1).split(",")
-                      if s.strip() and not s.strip().startswith("#")}
-        from_file = {_name(line) for line in req.splitlines()
-                     if line.strip() and not line.strip().startswith("#")
-                     and not line.strip().startswith("-")}
-
-        assert from_extra == from_file, (
-            "pyproject `ml` extra and requirements-ml.txt have drifted: "
-            "only in pyproject=%s, only in file=%s"
-            % (sorted(from_extra - from_file), sorted(from_file - from_extra)))
+        assert base < ml, sorted(base - ml)
+        assert extra and extra <= {p for p, _ in ml}, extra

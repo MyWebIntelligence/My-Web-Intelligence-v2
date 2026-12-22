@@ -4,7 +4,7 @@
 # Deliberately NOT here, by project convention:
 #   - lint config              → .flake8       (flake8 can't read pyproject)
 #   - pytest + coverage config → pytest.ini
-#   - pinned installs          → uv.lock + the generated requirements.txt (`make lock`)
+#   - pinned installs          → uv.lock + the two generated requirements files (`make lock`)
 #
 # MWI is a flat-layout CLI app (`python mywi.py`, PYTHONPATH=.), not an installable
 # library: [tool.uv] package = false, no [build-system], no [project.scripts].
@@ -61,7 +61,7 @@ Issues = "https://github.com/MyWebIntelligence/My-Web-Intelligence-v2/issues"
 [project.optional-dependencies]
 # Optional ML extras (ANN + NLI). Every one is used — conditionally imported in
 # mwi/semantic_pipeline.py, with a neutral fallback when absent. Install with
-# `uv sync --extra ml` (mirrors the hand-kept requirements-ml.txt).
+# `uv sync --extra ml`; requirements-ml.txt is generated from it (`make lock`).
 ml = [
     "torch>=2.2",
     "transformers>=4.40",

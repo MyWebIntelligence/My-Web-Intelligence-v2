@@ -20,9 +20,10 @@ install: ## Install dependencies (base + dev group) into .venv via uv
 install-ml: ## Install with optional ML extras (FAISS + transformers/torch)
 	uv sync --extra ml
 
-lock: ## Re-resolve and refresh uv.lock, then regenerate requirements.txt
+lock: ## Re-resolve and refresh uv.lock, then regenerate the two requirements files
 	uv lock
-	uv export --no-hashes --no-default-groups --no-emit-project --no-annotate -o requirements.txt
+	uv export --quiet --no-default-groups --no-emit-project --no-annotate -o requirements.txt
+	uv export --quiet --extra ml --no-default-groups --no-emit-project --no-annotate -o requirements-ml.txt
 
 # Container image (needs Docker). Each value can be set on the command line:
 #   make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright

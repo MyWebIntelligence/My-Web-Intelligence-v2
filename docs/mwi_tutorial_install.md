@@ -330,7 +330,7 @@ uv sync
 
 > 💡 **Sur la cascade fetch (sprint-403)** — les dépendances incluent `curl_cffi>=0.7.0`. Cette bibliothèque imite l'empreinte TLS de Chrome 120 et permet à MWI de récupérer les pages bloquées par Cloudflare (codes `403`/`429`) sans lancer de navigateur. Aucune action supplémentaire requise : `uv sync` l'installe automatiquement.
 
-> 💡 **Après modification de `pyproject.toml`** (ajout d'une dépendance), régénérez le verrou avec `make lock` (ou `uv lock`), puis `uv sync`. Le fichier `requirements.txt` est, lui, **généré** depuis le verrou : c'est un repli `pip`, pas la source de vérité.
+> 💡 **Après modification de `pyproject.toml`** (ajout d'une dépendance), régénérez le verrou avec `make lock`, puis `uv sync`. Les fichiers `requirements.txt` et `requirements-ml.txt` sont, eux, **générés** depuis le verrou, avec l'empreinte de chaque paquet : c'est un repli `pip`, pas la source de vérité.
 
 ### 3.2 — Variante sans `uv` : venv + pip *(fallback)*
 

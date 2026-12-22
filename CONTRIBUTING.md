@@ -36,8 +36,8 @@ Feature requests are welcome! Please open an issue with:
    ```
 
    When you change dependencies, edit `pyproject.toml`, then run `make lock`
-   (which runs `uv lock` and regenerates the pinned `requirements.txt`).
-   Commit `uv.lock`.
+   (which runs `uv lock` and regenerates `requirements.txt` and `requirements-ml.txt`).
+   Commit the three files.
 
 3. **Make your changes** following the code style guidelines below
 
@@ -117,8 +117,8 @@ make test                # Makefile targets already call `uv run`
 ```
 
 When you change dependencies, edit `pyproject.toml`, then run `make lock`
-(which runs `uv lock` and regenerates the pinned `requirements.txt`).
-Commit `uv.lock`.
+(which runs `uv lock` and regenerates `requirements.txt` and `requirements-ml.txt`).
+Commit the three files.
 
 ### Optional Dependencies
 
