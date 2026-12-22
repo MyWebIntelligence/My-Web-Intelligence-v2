@@ -443,8 +443,10 @@ def backup_file(file_path: str) -> Optional[str]:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_path = path.parent / f"{path.stem}.backup.{timestamp}{path.suffix}"
 
-    import shutil
-    shutil.copy2(path, backup_path)
+    # It may hold API keys: readable by its owner only, from its first byte.
+    descriptor = os.open(backup_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(descriptor, 'wb') as backup:
+        backup.write(path.read_bytes())
 
     return str(backup_path)
 

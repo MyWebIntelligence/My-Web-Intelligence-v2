@@ -2922,6 +2922,10 @@ class EmbeddingController:
             finally paragraphs. Reports counts of deleted records.
         """
         land_name = getattr(args, 'name', None)
+        if land_name == '':
+            # An empty shell variable, not a request for every land.
+            print('Empty --name: give the name of a land, or no --name for all of them')
+            return 0
         if land_name:
             land = model.Land.get_or_none(model.Land.name == land_name)
             if land is None:

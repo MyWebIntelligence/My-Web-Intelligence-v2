@@ -36,7 +36,8 @@ from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
 
 # Circuit breaker and fetch pipeline live in mwi.fetcher; re-exported here
 # for backwards-compat (tests reach into core._ArchiveOrgBreaker).
-from mwi.fetcher import _ArchiveOrgBreaker, fetch_html, FetchResult  # noqa: E402,F401
+from mwi.fetcher import (  # noqa: E402,F401
+    _ArchiveOrgBreaker, archive_lookup_url, fetch_html, FetchResult)
 
 # SerpAPI routing lives in mwi.serpapi_router; re-exported here for backwards-compat
 # (controller and tests still reach core.SerpApiError / core.fetch_serpapi_url_list).
@@ -1191,7 +1192,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
             print(f"Attempting Archive.org for {domain.name}")
             try:
                 # Prefer HTTPS for archive.org lookup, but it handles redirects
-                archive_data_url = f"http://archive.org/wayback/available?url={domain_url_https}"
+                archive_data_url = archive_lookup_url(domain_url_https)
                 archive_response = requests.get(archive_data_url, timeout=settings.default_timeout)
                 archive_response.raise_for_status()
                 archive_data = archive_response.json()

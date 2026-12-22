@@ -21,6 +21,8 @@ from bs4 import BeautifulSoup
 
 import settings
 
+from mwi.fetcher import read_text
+
 SHORTENERS = frozenset({
     'amzn.to', 'bit.ly', 'bitly.com', 'buff.ly', 'cutt.ly', 'dlvr.it', 'fb.me',
     'frama.link', 'goo.gl', 'ift.tt', 'is.gd', 'lnkd.in', 'ow.ly', 'rebrand.ly',
@@ -80,7 +82,7 @@ async def _next_hop(url: str, session: aiohttp.ClientSession,
         if response.status in _REDIRECTIONS and location:
             return urljoin(url, location)
         if response.status == 200 and 'html' in response.headers.get('content-type', ''):
-            target = refresh_target(await response.text())
+            target = refresh_target(await read_text(response))
             return urljoin(url, target) if target else None
     return None
 

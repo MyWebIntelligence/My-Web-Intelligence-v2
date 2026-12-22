@@ -32,6 +32,24 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   On Python 3.10, Pillow and soupsieve stop at the last versions that support
   it, 12.3.0 and 2.10: the corrected ones need Python 3.11.
 
+### Fixed — what a page or a command could do
+
+- **A page over 20 MB is no longer loaded whole.** The body was read without
+  a limit, and a small compressed page can grow to gigabytes. The reading now
+  stops at the limit trafilatura sets on its own, in the retry through
+  curl_cffi too; the page keeps its status, without content.
+- **A server no longer chooses any codec of Python.** Named as the charset of
+  a page, `punycode` takes hours to decode 20 MB. What is no charset of the
+  web is now read as UTF-8.
+- **archive.org is asked for the right page.** The address was sent as it is:
+  from a `&` on, its parameters were lost, and the snapshot of another page
+  could enter the corpus. It is now encoded, and asked over https.
+- **`embedding reset --name=""` deletes nothing.** An empty shell variable was
+  read as no name, that is every land.
+- **The `.env` written by the installer is readable by its owner only**, and
+  so are the backups the installers make: they hold the API keys. The backups
+  made before keep their mode.
+
 ### Fixed — shortened addresses, video channels and the notice of X
 
 - **A page at a shortened address takes the address it leads to.** A link

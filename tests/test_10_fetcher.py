@@ -61,6 +61,8 @@ class _MockResponse:
     def __init__(self, status, content_type='text/html', text=''):
         self.status = status
         self.headers = {'content-type': content_type}
+        self.charset = None
+        self.content = self
         self._text = text
 
     async def __aenter__(self):
@@ -69,8 +71,8 @@ class _MockResponse:
     async def __aexit__(self, *_):
         return False
 
-    async def text(self):
-        return self._text
+    async def iter_chunked(self, _size):
+        yield self._text.encode()
 
 
 class _MockSession:

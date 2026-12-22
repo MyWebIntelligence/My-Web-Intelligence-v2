@@ -36,6 +36,8 @@ class _MockResponse:
     def __init__(self, status, content_type='text/html', text=''):
         self.status = status
         self.headers = {'content-type': content_type}
+        self.charset = None
+        self.content = self
         self._text = text
 
     async def __aenter__(self):
@@ -44,8 +46,8 @@ class _MockResponse:
     async def __aexit__(self, *_):
         return False
 
-    async def text(self):
-        return self._text
+    async def iter_chunked(self, _size):
+        yield self._text.encode()
 
 
 class _MockAioSession:
@@ -59,7 +61,8 @@ class _MockAioSession:
 class _FakeCurlResponse:
     def __init__(self, status_code, text='', content_type='text/html'):
         self.status_code = status_code
-        self.text = text
+        self.charset = 'utf-8'
+        self.body = text.encode()
         self.headers = {'content-type': content_type}
 
 
@@ -78,6 +81,7 @@ class _FakeCurlSession:
 
     async def get(self, url, **kwargs):
         self.last_kwargs = kwargs
+        kwargs['content_callback'](self._response.body)
         return self._response
 
 
@@ -92,8 +96,11 @@ def _install_fake_curl_module(fake_session):
     fake_requests = types.ModuleType('curl_cffi.requests')
     fake_requests.AsyncSession = lambda: fake_session  # factory
     fake_module.requests = fake_requests
+    fake_curl = types.ModuleType('curl_cffi.curl')
+    fake_curl.CURL_WRITEFUNC_ERROR = 0xFFFFFFFF
     return patch.dict(sys.modules, {
         'curl_cffi': fake_module,
+        'curl_cffi.curl': fake_curl,
         'curl_cffi.requests': fake_requests,
     })
 

@@ -1038,9 +1038,11 @@ class DummyAiohttpResponse:
         self.status = status
         self._text = text
         self.headers = headers or {"content-type": "text/html"}
+        self.charset = None
+        self.content = self
 
-    async def text(self):
-        return self._text
+    async def iter_chunked(self, _size):
+        yield self._text.encode()
 
     async def __aenter__(self):
         return self

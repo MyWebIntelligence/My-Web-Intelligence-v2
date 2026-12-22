@@ -13,9 +13,11 @@ inline logic that lived in :func:`mwi.core.crawl_expression*`.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import time
 from dataclasses import dataclass
 from typing import List, Optional
+from urllib.parse import quote, urldefrag
 
 import aiohttp
 import requests
@@ -135,6 +137,50 @@ DEFAULT_RETRY_STATUS_CODES = frozenset({
     "ERR",
 })
 
+# Largest page read, once decompressed: the limit trafilatura sets on the
+# pages it fetches itself (MAX_FILE_SIZE).
+MAX_PAGE_BYTES = 20_000_000
+
+
+# Codecs of Python that are no charset of the web, though a server may name
+# one. Decoding punycode takes a time that grows with the square of the size.
+_NOT_A_CHARSET = frozenset({
+    'idna', 'mbcs', 'oem', 'punycode', 'raw-unicode-escape', 'undefined',
+    'unicode-escape',
+})
+
+
+class PageTooLarge(Exception):
+    """The body of a page went past `MAX_PAGE_BYTES`."""
+
+    def __init__(self) -> None:
+        super().__init__(f"page over {MAX_PAGE_BYTES} bytes")
+
+
+def decode_page(body: bytearray, charset: Optional[str], errors: str = 'strict') -> str:
+    """The text of a page: the charset announced, UTF-8 when there is none or
+    when it is no charset of the web."""
+    try:
+        encoding = codecs.lookup(charset or 'utf-8').name
+        if encoding not in _NOT_A_CHARSET:
+            return body.decode(encoding, errors)
+    except LookupError:  # unknown to Python, or a codec from bytes to bytes
+        pass
+    return body.decode('utf-8', errors)
+
+
+async def read_text(response: aiohttp.ClientResponse) -> str:
+    """The text of a response, its size bounded while it is read.
+
+    The size a server announces may be missing, or that of a compressed body.
+    """
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(65536):
+        body += chunk
+        if len(body) > MAX_PAGE_BYTES:
+            raise PageTooLarge()
+    return decode_page(body, response.charset)
+
 
 # ---------------------------------------------------------------------------
 # Strategy 0: aiohttp (primary)
@@ -171,7 +217,14 @@ class AiohttpStrategy(FetchStrategy):
                 status = str(response.status)
                 content_type = response.headers.get('content-type', '')
                 if response.status == 200 and 'html' in content_type:
-                    html = await response.text()
+                    try:
+                        html = await read_text(response)
+                    except PageTooLarge as e:
+                        # The status stays: a retry code would send the page
+                        # to a strategy that reads it whole.
+                        print(f"Page left unread for {url}: {e}")
+                        return FetchResult(url=url, status_code=status, html=None,
+                                           method_used=self.name, error=str(e))
                     return FetchResult(url=url, status_code=status,
                                        html=html, method_used=self.name)
                 # Non-200 or non-HTML: report status for the caller log
@@ -219,10 +272,23 @@ class CurlCffiStrategy(FetchStrategy):
 
     async def fetch(self, url: str) -> Optional[FetchResult]:
         try:
+            from curl_cffi.curl import CURL_WRITEFUNC_ERROR
             from curl_cffi.requests import AsyncSession
         except ImportError:
             print(f"curl_cffi not installed; skipping fallback for {url}")
             return None
+
+        body = bytearray()
+        too_large = False
+
+        def keep(chunk: bytes) -> int:
+            """Store what curl receives; past the limit, make it stop."""
+            nonlocal too_large
+            if len(body) + len(chunk) > MAX_PAGE_BYTES:
+                too_large = True
+                return CURL_WRITEFUNC_ERROR
+            body.extend(chunk)
+            return len(chunk)
 
         try:
             async with AsyncSession() as s:
@@ -230,6 +296,7 @@ class CurlCffiStrategy(FetchStrategy):
                     url,
                     impersonate=self._impersonate,
                     timeout=self._timeout,
+                    content_callback=keep,
                 )
             status = str(r.status_code)
             content_type = (r.headers.get('content-type') or '').lower()
@@ -237,7 +304,8 @@ class CurlCffiStrategy(FetchStrategy):
                 print(f"curl_cffi fallback succeeded for {url}")
                 return FetchResult(
                     url=url, status_code=status,
-                    html=r.text, method_used=self.name,
+                    html=decode_page(body, r.charset, 'replace'),
+                    method_used=self.name,
                 )
             print(f"curl_cffi fallback returned status {status} for {url}")
             return FetchResult(
@@ -245,6 +313,11 @@ class CurlCffiStrategy(FetchStrategy):
                 html=None, method_used=self.name,
             )
         except Exception as e:
+            if too_large:
+                # Not a retry code, as for the first strategy.
+                print(f"Page left unread for {url}: {PageTooLarge()}")
+                return FetchResult(url=url, status_code="200", html=None,
+                                   method_used=self.name, error=str(PageTooLarge()))
             print(f"curl_cffi fallback error for {url}: {e}")
             return FetchResult(
                 url=url, status_code="ERR",
@@ -360,6 +433,16 @@ class PlaywrightStrategy(FetchStrategy):
 # Strategy: archive.org fallback (Wayback snapshot)
 # ---------------------------------------------------------------------------
 
+def archive_lookup_url(url: str) -> str:
+    """The address that asks archive.org for the snapshot of `url`.
+
+    Encoded: a `&` left as it is ends the address there, and archive.org
+    answers with the snapshot of another page.
+    """
+    return ("https://archive.org/wayback/available?url="
+            + quote(urldefrag(url).url, safe=''))
+
+
 class ArchiveOrgStrategy(FetchStrategy):
     """Wayback Machine fallback.
 
@@ -393,7 +476,7 @@ class ArchiveOrgStrategy(FetchStrategy):
 
         try:
             print(f"Trying URL-based fallback: archive.org for {url}")
-            archive_data_url = f"http://archive.org/wayback/available?url={url}"
+            archive_data_url = archive_lookup_url(url)
             archive_response = await asyncio.to_thread(
                 lambda: requests.get(archive_data_url, timeout=10)
             )
