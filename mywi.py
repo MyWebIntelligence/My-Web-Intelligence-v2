@@ -40,6 +40,9 @@ def main() -> int:
         print('mywebintelligence %s' % mwi.__version__)
         return 0
 
+    from mwi.redaction import print_exception
+    sys.excepthook = print_exception
+
     from mwi import cli
     from mwi.core import UsageError
     try:

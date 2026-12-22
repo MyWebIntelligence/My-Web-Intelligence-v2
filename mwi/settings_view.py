@@ -3,9 +3,10 @@
 MyWebAPI runs this verb with the environment a job would receive and
 compares what it asked for with what the engine read (`GET /capabilities`).
 The list of names is fixed: nothing outside it is read. A non-secret setting
-prints its value, an address without its credentials; a secret prints only
-whether it is set, never its value nor any part of it. The verb opens no
-database and makes no network call.
+prints its value, an address without its credentials and with `***` for the
+value of a parameter such as `key` or `token`; a secret prints only whether it
+is set, never its value nor any part of it. The verb opens no database and
+makes no network call.
 """
 import json
 import os
@@ -15,6 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 import settings
 
 from . import core
+from .redaction import redact_url
 
 # Environment variable -> attribute of `settings` that reads it, or
 # (attribute, key) for a key of a dict attribute. Names and attributes as
@@ -104,7 +106,8 @@ def _read(name: str) -> Any:
 
 
 def _without_credentials(value: str) -> Optional[str]:
-    """`value` with the `user:password@` of an address removed."""
+    """`value` with the `user:password@` of an address removed, and the value
+    of its sensitive parameters masked."""
     try:
         parts = urlsplit(value)
     except ValueError:
@@ -116,7 +119,7 @@ def _without_credentials(value: str) -> Optional[str]:
         value = urlunsplit(parts._replace(netloc=netloc))
     # An "@" left over means credentials urlsplit could not place in the host
     # (no scheme, or a password holding "/", "?" or "#"): withhold the value.
-    return None if '@' in value else value
+    return None if '@' in value else redact_url(value)
 
 
 def _render(value: Any) -> Optional[str]:

@@ -8,6 +8,7 @@ import requests
 
 from . import model
 import settings
+from .redaction import redact_text, redact_url
 
 
 _call_count = 0
@@ -263,7 +264,7 @@ def is_relevant_via_openrouter(land: model.Land, expression: model.Expression,
     try:
         content = ask_openrouter_yesno(prompt)
     except Exception as e:
-        print(f"OpenRouter gate error for {expression.url}: {e}")
+        print(f"OpenRouter gate error for {redact_url(expression.url)}: {redact_text(e)}")
         _no_verdict('error')
         outcomes['errors'] += 1
         return None
@@ -349,14 +350,14 @@ def _gate_verdict(content: str,
     """Turn the model's answer into True / False / None, and count it. No I/O."""
     verdict = _normalize_yesno(content)
     if verdict == "non":
-        print(f"OpenRouter gate verdict=NON for {expression.url}")
+        print(f"OpenRouter gate verdict=NON for {redact_url(expression.url)}")
         outcomes['no'] += 1
         return False
     if verdict == "oui":
-        print(f"OpenRouter gate verdict=OUI for {expression.url}")
+        print(f"OpenRouter gate verdict=OUI for {redact_url(expression.url)}")
         outcomes['yes'] += 1
         return True
-    print(f"OpenRouter gate verdict=INCONNU for {expression.url}: '{content[:50]}...'")
+    print(f"OpenRouter gate verdict=INCONNU for {redact_url(expression.url)}: '{content[:50]}...'")
     _no_verdict('unreadable')
     outcomes['unreadable'] += 1
     return None
@@ -386,7 +387,7 @@ async def is_relevant_via_openrouter_async(
     try:
         content = await asyncio.to_thread(ask_openrouter_yesno, prompt)
     except Exception as e:
-        print(f"OpenRouter gate error for {expression.url}: {e}")
+        print(f"OpenRouter gate error for {redact_url(expression.url)}: {redact_text(e)}")
         _no_verdict('error')
         outcomes['errors'] += 1
         return None

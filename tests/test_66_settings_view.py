@@ -123,6 +123,21 @@ def test_an_address_loses_its_credentials(capsys, monkeypatch):
         assert part not in out
 
 
+def test_an_address_loses_the_key_among_its_parameters(capsys, monkeypatch):
+    s = settings_view.settings
+    monkeypatch.delenv('SEARXNG_BASE_URL', raising=False)
+    monkeypatch.setattr(s, 'SEARXNG_BASE_URL', 'http://searx.local:8888/?lang=fr',
+                        raising=False)
+    monkeypatch.setattr(s, 'embed_api_url',
+                        'https://ana@embed.local/v1?api_key=hunter2&version=3', raising=False)
+
+    _, data, out = _show(capsys)
+
+    assert data['values']['MWI_EMBED_API_URL'] == 'https://embed.local/v1?api_key=***&version=3'
+    assert data['values']['SEARXNG_BASE_URL'] == 'http://searx.local:8888/?lang=fr'
+    assert 'hunter2' not in out
+
+
 def test_a_missing_attribute_is_listed_absent(capsys, monkeypatch):
     s = settings_view.settings
     monkeypatch.delattr(s, 'trash_retention_days', raising=False)

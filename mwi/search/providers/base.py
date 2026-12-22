@@ -10,10 +10,12 @@ from typing import List, Optional
 
 import aiohttp
 
+from mwi.redaction import LOG_FILTER
 from mwi.search.models import ProviderStatus, ProviderUsage, SearchResult
 
 
 _LOG = logging.getLogger("mwi.search")
+_LOG.addFilter(LOG_FILTER)
 
 
 class BaseProvider(ABC):

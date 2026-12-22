@@ -58,6 +58,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Set, Tuple
 
 from . import core, model
+from .redaction import redact_text, redact_url
 from .url_normalizer import normalize_url
 
 
@@ -338,7 +339,7 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
     except Exception as exc:
         if lock_sink is not None and model.is_lock_error(exc):
             lock_sink(exc)
-        print(f"  link metadata absorption skipped: {exc}")
+        print(f"  link metadata absorption skipped: {redact_text(exc)}")
 
 
 def _cascade_counts(expression_id: int) -> Dict[str, int]:
@@ -570,13 +571,13 @@ def normalize_land(land: model.Land,
         """Count one annotated duplicate left as it is."""
         totals['annotated_kept'] += 1
         if verbose:
-            print(f'  KEEP {dup_url}\n      annotated duplicate of '
-                  f'{canonical_url}', flush=True)
+            print(f'  KEEP {redact_url(dup_url)}\n      annotated duplicate of '
+                  f'{redact_url(canonical_url)}', flush=True)
 
     if verbose:
         for old_url, canonical_url in refused:
-            print(f'  REFUSE {old_url}\n      -> {canonical_url} (address in '
-                  f'the trash)', flush=True)
+            print(f'  REFUSE {redact_url(old_url)}\n      -> {redact_url(canonical_url)} '
+                  f'(address in the trash)', flush=True)
 
     # Rows whose rename the trash refused during the run, or whose rename
     # failed: they keep their variant address, and no merge goes into them.
@@ -591,7 +592,8 @@ def normalize_land(land: model.Land,
             totals['renamed'] += 1
             totals['promoted'] += 1 if promoted else 0
             if verbose:
-                print(f'  {label} {old_url}\n      -> {new_url}', flush=True)
+                print(f'  {label} {redact_url(old_url)}\n      -> {redact_url(new_url)}',
+                      flush=True)
             continue
         expr = model.Expression.get_or_none(model.Expression.id == expr_id)
         if expr is None:
@@ -610,9 +612,9 @@ def normalize_land(land: model.Land,
             totals['renamed'] += 1
             totals['promoted'] += 1 if promoted else 0
             if verbose:
-                print(f'  {label} {old_url} -> {new_url}', flush=True)
+                print(f'  {label} {redact_url(old_url)} -> {redact_url(new_url)}', flush=True)
         except Exception as exc:
-            print(f'  ! rename failed for id={expr_id}: {exc}', flush=True)
+            print(f'  ! rename failed for id={expr_id}: {redact_text(exc)}', flush=True)
             totals['skipped'] += 1
             _count_lock(exc)
             # A promoted winner keeps its variant address: no merge into it.
@@ -629,7 +631,8 @@ def normalize_land(land: model.Land,
             for k, count in doomed[dup_id].items():
                 totals[k] += count
             if verbose:
-                print(f'  MERGE {dup_url}\n      -> {canon_url}', flush=True)
+                print(f'  MERGE {redact_url(dup_url)}\n      -> {redact_url(canon_url)}',
+                      flush=True)
             continue
         if canon_id in refused_rows:
             totals['refused_removed'] += 1
@@ -661,12 +664,12 @@ def normalize_land(land: model.Land,
                       'tagged_lost', 'backfilled'):
                 totals[k] += stats[k]
             if verbose:
-                print(f'  MERGE {dup_url} -> {canon_url} '
+                print(f'  MERGE {redact_url(dup_url)} -> {redact_url(canon_url)} '
                       f'(in {stats["remapped_in"]}+{stats["dropped_in"]} / '
                       f'out {stats["remapped_out"]}+{stats["dropped_out"]})',
                       flush=True)
         except Exception as exc:
-            print(f'  ! merge failed for id={dup_id}: {exc}', flush=True)
+            print(f'  ! merge failed for id={dup_id}: {redact_text(exc)}', flush=True)
             totals['skipped'] += 1
             _count_lock(exc)
 

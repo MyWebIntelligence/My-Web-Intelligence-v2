@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 import settings
 
 from mwi.fetcher import read_text
+from mwi.redaction import redact_text, redact_url
 
 SHORTENERS = frozenset({
     'amzn.to', 'bit.ly', 'bitly.com', 'buff.ly', 'cutt.ly', 'dlvr.it', 'fb.me',
@@ -104,11 +105,11 @@ async def resolve(url: str, session: aiohttp.ClientSession, *,
         try:
             following = await _next_hop(current, session, timeout)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-            print(f'Shortened address {current} not resolved: {exc}')
+            print(f'Shortened address {redact_url(current)} not resolved: {redact_text(exc)}')
             return None
         if not following:
-            print(f'Shortened address {current} gives no destination')
+            print(f'Shortened address {redact_url(current)} gives no destination')
             return None
         current = following
-    print(f'Shortened address {url} still short after {hops} redirections')
+    print(f'Shortened address {redact_url(url)} still short after {hops} redirections')
     return None

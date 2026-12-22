@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import calendar
 import random
-import re
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -24,6 +23,8 @@ from urllib.parse import urlparse, parse_qs
 import requests
 
 import settings
+
+from mwi.redaction import redact_text
 
 
 # ---------------------------------------------------------------------------
@@ -435,12 +436,6 @@ def _build_windows(
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
-def _redact_key(text: str) -> str:
-    """Mask the api_key if it leaks into an error message (requests
-    ConnectionError messages can embed the full request URL)."""
-    return re.sub(r"api_key=[^&\s]+", "api_key=***", text)
-
-
 def _http_get(params: Dict[str, Union[str, int]]) -> dict:
     """Issue the SerpAPI GET request and return the parsed JSON payload.
 
@@ -460,14 +455,14 @@ def _http_get(params: Dict[str, Union[str, int]]) -> dict:
         try:
             response = requests.get(base_url, params=params, timeout=timeout)
         except requests.RequestException as exc:
-            last_error = _redact_key(f"HTTP error during SerpAPI request: {exc}")
+            last_error = redact_text(f"HTTP error during SerpAPI request: {exc}")
         else:
             if response.status_code == 200:
                 try:
                     return response.json()
                 except ValueError as exc:
                     raise SearchError("Invalid JSON payload returned by SerpAPI") from exc
-            snippet = _redact_key(response.text[:200])
+            snippet = redact_text(response.text[:200])
             last_error = (
                 f"SerpAPI request failed with status {response.status_code}: {snippet}"
             )

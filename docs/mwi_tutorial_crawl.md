@@ -703,7 +703,7 @@ SEO Rank est un service externe ([seo-rank.my-addr.com](https://seo-rank.my-addr
 - `sr_dlinks`, `sr_hlinks` : *backlinks* ;
 - `fb_shares`, `fb_comments`, `fb_reac` : engagement Facebook.
 
-**Prérequis** : `settings.seorank_api_key` ou `MWI_SEORANK_API_KEY`.
+**Prérequis** : `settings.seorank_api_key` ou `MWI_SEORANK_API_KEY`. Le service reçoit la clé dans le chemin de l'adresse interrogée : le moteur la masque dans ses sorties, un proxy qui journalise les adresses la garderait.
 
 **Commande** :
 

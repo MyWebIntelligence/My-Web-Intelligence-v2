@@ -8,6 +8,7 @@ from typing import Dict, Iterable, List, Optional
 
 import aiohttp
 
+from mwi.redaction import LOG_FILTER
 # ProviderUsage is NOT imported here: the public surface goes through
 # mwi/search/__init__.py, which re-exports it from models.
 from mwi.search.models import ProviderStatus, SearchResult
@@ -16,6 +17,7 @@ from mwi.search.utils import merge_results
 
 
 _LOG = logging.getLogger("mwi.search.router")
+_LOG.addFilter(LOG_FILTER)
 
 
 class SearchRouter:

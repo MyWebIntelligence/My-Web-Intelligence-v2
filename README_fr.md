@@ -2150,7 +2150,7 @@ Un retrait se fait en entier ou pas du tout ; il est refusé si une page a chang
 
 | Commande | Description |
 |----------|-------------|
-| `uv run python mywi.py settings show` | Une ligne JSON, `{"values": {...}, "secrets": {...}, "absent": [...]}`, pour une liste fixe de réglages nommés par leur variable d'environnement : la valeur lue par `settings.py` pour un réglage non secret (`true`/`false`, un nombre en texte, une adresse sans son `user:password@`), seulement `true`/`false` pour une clé d'API, et les noms dont `settings.py` ne définit pas l'attribut ; les noms que le moteur lit d'abord dans l'environnement (`SEARXNG_BASE_URL` et les clés des fournisseurs de recherche) y sont lus d'abord ici aussi |
+| `uv run python mywi.py settings show` | Une ligne JSON, `{"values": {...}, "secrets": {...}, "absent": [...]}`, pour une liste fixe de réglages nommés par leur variable d'environnement : la valeur lue par `settings.py` pour un réglage non secret (`true`/`false`, un nombre en texte, une adresse sans son `user:password@` ni la valeur de ses paramètres sensibles), seulement `true`/`false` pour une clé d'API, et les noms dont `settings.py` ne définit pas l'attribut ; les noms que le moteur lit d'abord dans l'environnement (`SEARXNG_BASE_URL` et les clés des fournisseurs de recherche) y sont lus d'abord ici aussi |
 
 MyWebAPI la lance avec l'environnement qu'un travail recevrait, pour savoir si un réglage atteint le moteur. Le verbe n'imprime aucune clé, ni aucune partie d'une clé ; il n'ouvre pas de base, ne fait aucun appel réseau et, comme `search check`, échappe au contrôle du niveau de schéma.
 
@@ -2246,6 +2246,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Lots asynchrones** : concurrence polie pour le crawl.
 - **Extraction des médias** : les URL d'images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, quelle que soit la casse), de vidéos et de sons sont enregistrées dans `Media` ; leur mesure (dimensions, EXIF, empreintes, couleurs) est une étape distincte, `land medianalyse`.
 - **Export** : formats multiples, SQL dynamique, GEXF avec attributs.
+- **Adresses imprimées** (`mwi/redaction.py`) : les lignes et les erreurs imprimées montrent `***` à la place des identifiants d'une adresse, de la valeur de ses paramètres sensibles (`token`, `key`, `password`, `signature`, etc.) et des clés de `settings.py`. Les autres paramètres (`utm_source`, `fbclid`, etc.) restent visibles. La base et les exports gardent chaque adresse entière.
 
 ### Réglages
 
@@ -2364,6 +2365,8 @@ La commande `land seorank` enrichit chaque expression avec la charge utile brute
 Par défaut, la commande ne cible que les expressions avec `http_status = 200` et `relevance ≥ 1` ; passez `--http=all` ou `--minrel=0` pour élargir la sélection.
 
 Sans clé API valide, la commande s'arrête immédiatement. Utilisez `--force` pour rafraîchir les entrées qui contiennent déjà des données dans `expression.seorank`.
+
+Le service reçoit la clé dans le chemin de l'adresse interrogée (`BASE/CLÉ/URL`) et n'offre pas d'autre moyen. Le moteur la masque dans chaque ligne et chaque erreur qu'il imprime ; un proxy qui journalise les adresses la garderait.
 
 #### Amorçage SerpAPI (`land urlist`)
 

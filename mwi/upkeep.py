@@ -26,6 +26,7 @@ from peewee import fn
 import settings
 
 from . import core, model, shorteners, trash
+from .redaction import redact_text
 
 Row = dict[str, Any]
 
@@ -473,7 +474,7 @@ async def _follow_all(pages: list) -> list:
                     decision, kept = await core.follow_short_address(
                         page, session, reset_status=page.fetched_at is not None)
                 except Exception as exc:  # one page, not the run
-                    print(f'Page #{ident} not followed: {exc}')
+                    print(f'Page #{ident} not followed: {redact_text(exc)}')
                     decision, kept = 'error', page
                 if decision in ('renamed', 'merged'):
                     row['destination'] = str(kept.url)

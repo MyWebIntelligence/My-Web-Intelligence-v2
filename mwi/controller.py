@@ -18,6 +18,7 @@ from . import local_network
 from . import model
 from . import trash
 from .export import LinkProfileError, _link_profiles
+from .redaction import redact_text, redact_url
 
 
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
@@ -493,7 +494,7 @@ class DbController:
 
                 # Skip if it's still an archive domain (shouldn't happen with the fix)
                 if real_domain_name in ('web.archive.org', 'archive.org', 'ghostarchive.org'):
-                    print(f"Warning: Could not extract original domain from {expr.url}")
+                    print(f"Warning: Could not extract original domain from {redact_url(expr.url)}")
                     errors += 1
                     continue
 
@@ -534,7 +535,8 @@ class DbController:
                         f"errors)")
 
             except Exception as e:
-                print(f"Error processing expression {expr.id} ({expr.url}): {e}")
+                print(f"Error processing expression {expr.id} "
+                      f"({redact_url(expr.url)}): {redact_text(e)}")
                 errors += 1
 
         print("\nMigration completed:")
@@ -616,7 +618,7 @@ class LandController:
             print(f"[medianalyse] {result['failed']} failed")
             return 1
         except Exception as e:
-            print(f"Erreur lors de l'analyse : {str(e)}")
+            print(f"Erreur lors de l'analyse : {redact_text(e)}")
             return 0
 
     @staticmethod
@@ -828,7 +830,7 @@ class LandController:
         print(f'[preview_deletion] {count} media would be deleted '
               f'({unanalyzed} not yet analyzed, excluded — run land medianalyse first)')
         for media in non_conforming.limit(20):
-            print(f'  - #{media.id} {media.url} '
+            print(f'  - #{media.id} {redact_url(media.url)} '
                   f'({media.width}x{media.height}, {media.file_size} bytes)')
         print('[preview_deletion] Nothing was deleted (dry run).')
         return 1
@@ -909,7 +911,7 @@ class LandController:
                     'n_dominant_colors': settings.media_n_dominant_colors
                 })
                 for media in medias:
-                    print(f'Reanalyzing media #{media.id}: {media.url}')
+                    print(f'Reanalyzing media #{media.id}: {redact_url(media.url)}')
                     result = await analyzer.analyze_image(str(media.url))
                     failed += core.store_media_analysis(media, result)
                     count += 1
@@ -1433,7 +1435,7 @@ class LandController:
                         f"\tEmbedding: paragraph: {para_cnt} - embed: {emb_cnt} - pseudolink: "
                         f"{psl_cnt}")
                 except Exception as e:
-                    print(f"\tEmbedding: N/A ({e})")
+                    print(f"\tEmbedding: N/A ({redact_text(e)})")
                 print("\n")
             return 1
         print("No land created")
@@ -1672,13 +1674,13 @@ class LandController:
                         continue
                     removed = core._removed_from_land(land, stored)
                     reason = 'removed from this land' if removed else 'not crawlable'
-                    print(f"Refused URL: {url} ({reason})")
+                    print(f"Refused URL: {redact_url(url)} ({reason})")
                 elif known:
                     present += 1
-                    print(f"Already in land: {url}")
+                    print(f"Already in land: {redact_url(url)}")
                 else:
                     created += 1
-                    print(f"Added URL: {url} to land {args.land}")
+                    print(f"Added URL: {redact_url(url)} to land {args.land}")
             print('%s URLs created in land %s' % (created, args.land))
             print('%s URLs already in land %s, %s refused'
                   % (present, args.land, refused))
@@ -1961,7 +1963,7 @@ class LandController:
                 window_report_hook=window_callback
             )
         except core.SerpApiError as error:
-            print(f'[urlist] {error}')
+            print(f'[urlist] {redact_text(error)}')
             if added or skipped:
                 # Windows persisted before the failure stay in the land.
                 print(
@@ -2124,7 +2126,7 @@ class LandController:
             if prune:
                 print("[dry-run] %d uncrawled orphan(s) would be pruned" % orphans)
                 for url, depth in orphan_sample:
-                    print("    - [d%s] %s" % (depth, url))
+                    print("    - [d%s] %s" % (depth, redact_url(url)))
             print("[dry-run] --expect=%d binds the deletion to this count" % going)
             return 1
 
@@ -2828,7 +2830,7 @@ class EmbeddingController:
             key = getattr(settings, 'embed_openai_api_key', '')
             print(
                 f"OpenAI key: {'set' if key else 'MISSING'}; "
-                f"base={getattr(settings, 'embed_openai_base_url', '')}")
+                f"base={redact_url(getattr(settings, 'embed_openai_base_url', ''))}")
             if not key:
                 ok = False
                 suggestions.append(
@@ -2837,7 +2839,7 @@ class EmbeddingController:
             key = getattr(settings, 'embed_mistral_api_key', '')
             print(
                 f"Mistral key: {'set' if key else 'MISSING'}; "
-                f"base={getattr(settings, 'embed_mistral_base_url', '')}")
+                f"base={redact_url(getattr(settings, 'embed_mistral_base_url', ''))}")
             if not key:
                 ok = False
                 suggestions.append("Set settings.embed_mistral_api_key or switch provider.")
@@ -2845,7 +2847,7 @@ class EmbeddingController:
             key = getattr(settings, 'embed_gemini_api_key', '')
             print(
                 f"Gemini key: {'set' if key else 'MISSING'}; "
-                f"base={getattr(settings, 'embed_gemini_base_url', '')}")
+                f"base={redact_url(getattr(settings, 'embed_gemini_base_url', ''))}")
             if not key:
                 ok = False
                 suggestions.append("Set settings.embed_gemini_api_key or switch provider.")
@@ -2853,14 +2855,14 @@ class EmbeddingController:
             key = getattr(settings, 'embed_hf_api_key', '')
             print(
                 f"HF key: {'set' if key else 'MISSING'}; "
-                f"base={getattr(settings, 'embed_hf_base_url', '')}")
+                f"base={redact_url(getattr(settings, 'embed_hf_base_url', ''))}")
             if not key:
                 ok = False
                 suggestions.append(
                     "Set settings.embed_hf_api_key (create a token at "
                     "huggingface.co/settings/tokens).")
         elif prov == 'ollama':
-            print(f"Ollama base: {getattr(settings, 'embed_ollama_base_url', '')}")
+            print(f"Ollama base: {redact_url(getattr(settings, 'embed_ollama_base_url', ''))}")
             suggestions.append(
                 "Ensure Ollama is running locally and the embedding model is pulled (e.g., 'ollama "
                 "pull nomic-embed-text').")
@@ -3211,7 +3213,7 @@ class SearchController:
             try:
                 router.register(cls())
             except Exception as exc:  # pragma: no cover — defensive
-                print(f"[search] could not init {cls.__name__}: {exc}")
+                print(f"[search] could not init {cls.__name__}: {redact_text(exc)}")
         return router
 
     @staticmethod
@@ -3264,7 +3266,7 @@ class SearchController:
                 ok = cls().is_configured()
             except Exception as exc:  # pragma: no cover — defensive
                 ok = False
-                print(f"{name:<17} ERROR ({exc})")
+                print(f"{name:<17} ERROR ({redact_text(exc)})")
                 continue
             mark = "yes" if ok else "no "
             print(f"{name:<17} {mark}")

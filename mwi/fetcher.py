@@ -24,6 +24,7 @@ import requests
 import settings
 
 from mwi import local_network
+from mwi.redaction import redact_text, redact_url
 
 
 # ---------------------------------------------------------------------------
@@ -224,21 +225,21 @@ class AiohttpStrategy(FetchStrategy):
                     except PageTooLarge as e:
                         # The status stays: a retry code would send the page
                         # to a strategy that reads it whole.
-                        print(f"Page left unread for {url}: {e}")
+                        print(f"Page left unread for {redact_url(url)}: {redact_text(e)}")
                         return FetchResult(url=url, status_code=status, html=None,
                                            method_used=self.name, error=str(e))
                     return FetchResult(url=url, status_code=status,
                                        html=html, method_used=self.name)
                 # Non-200 or non-HTML: report status for the caller log
-                print(f"Direct request for {url} returned status {status}")
+                print(f"Direct request for {redact_url(url)} returned status {status}")
                 return FetchResult(url=url, status_code=status,
                                    html=None, method_used=self.name)
         except aiohttp.ClientError as e:
-            print(f"ClientError for {url}: {e}. Status: 000.")
+            print(f"ClientError for {redact_url(url)}: {redact_text(e)}. Status: 000.")
             return FetchResult(url=url, status_code="000",
                                html=None, method_used=self.name, error=str(e))
         except Exception as e:
-            print(f"Generic exception during initial fetch for {url}: {e}")
+            print(f"Generic exception during initial fetch for {redact_url(url)}: {redact_text(e)}")
             return FetchResult(url=url, status_code="ERR",
                                html=None, method_used=self.name, error=str(e))
 
@@ -277,7 +278,7 @@ class CurlCffiStrategy(FetchStrategy):
             from curl_cffi.curl import CURL_WRITEFUNC_ERROR
             from curl_cffi.requests import AsyncSession
         except ImportError:
-            print(f"curl_cffi not installed; skipping fallback for {url}")
+            print(f"curl_cffi not installed; skipping fallback for {redact_url(url)}")
             return None
 
         body = bytearray()
@@ -305,13 +306,13 @@ class CurlCffiStrategy(FetchStrategy):
             status = str(r.status_code)
             content_type = (r.headers.get('content-type') or '').lower()
             if r.status_code == 200 and 'html' in content_type:
-                print(f"curl_cffi fallback succeeded for {url}")
+                print(f"curl_cffi fallback succeeded for {redact_url(url)}")
                 return FetchResult(
                     url=url, status_code=status,
                     html=decode_page(body, r.charset, 'replace'),
                     method_used=self.name,
                 )
-            print(f"curl_cffi fallback returned status {status} for {url}")
+            print(f"curl_cffi fallback returned status {status} for {redact_url(url)}")
             return FetchResult(
                 url=url, status_code=status,
                 html=None, method_used=self.name,
@@ -319,10 +320,10 @@ class CurlCffiStrategy(FetchStrategy):
         except Exception as e:
             if too_large:
                 # Not a retry code, as for the first strategy.
-                print(f"Page left unread for {url}: {PageTooLarge()}")
+                print(f"Page left unread for {redact_url(url)}: {PageTooLarge()}")
                 return FetchResult(url=url, status_code="200", html=None,
                                    method_used=self.name, error=str(PageTooLarge()))
-            print(f"curl_cffi fallback error for {url}: {e}")
+            print(f"curl_cffi fallback error for {redact_url(url)}: {redact_text(e)}")
             return FetchResult(
                 url=url, status_code="ERR",
                 html=None, method_used=self.name, error=str(e),
@@ -374,7 +375,7 @@ class PlaywrightStrategy(FetchStrategy):
     async def fetch(self, url: str) -> Optional[FetchResult]:
         pool = self._get_pool()
         if pool is None:
-            print(f"Playwright not available; skipping fallback for {url}")
+            print(f"Playwright not available; skipping fallback for {redact_url(url)}")
             return None
 
         try:
@@ -416,13 +417,13 @@ class PlaywrightStrategy(FetchStrategy):
                 for answer in answers:
                     server = await answer.server_addr()
                     if server and local_network.refused_host(server['ipAddress']):
-                        print(f"Page dropped for {url}: {local_network.REFUSED}")
+                        print(f"Page dropped for {redact_url(url)}: {local_network.REFUSED}")
                         return FetchResult(url=url, status_code="000", html=None,
                                            method_used=self.name, error=local_network.REFUSED)
 
                 status_code = str(response.status) if response is not None else "200"
                 if response is not None and response.status == 200 and content:
-                    print(f"Playwright fallback succeeded for {url}")
+                    print(f"Playwright fallback succeeded for {redact_url(url)}")
                     return FetchResult(
                         url=url, status_code=status_code,
                         html=content, method_used=self.name,
@@ -430,14 +431,15 @@ class PlaywrightStrategy(FetchStrategy):
                 # Got a response but not a usable 200 (e.g. challenge
                 # held us at 403/503). Surface the status, no HTML.
                 if response is not None:
-                    print(f"Playwright fallback returned status {status_code} for {url}")
+                    print(f"Playwright fallback returned status {status_code} "
+                          f"for {redact_url(url)}")
                     return FetchResult(
                         url=url, status_code=status_code,
                         html=None, method_used=self.name,
                     )
                 return None
         except Exception as e:
-            print(f"Playwright fallback error for {url}: {e}")
+            print(f"Playwright fallback error for {redact_url(url)}: {redact_text(e)}")
             return FetchResult(
                 url=url, status_code="ERR",
                 html=None, method_used=self.name, error=str(e),
@@ -483,14 +485,14 @@ class ArchiveOrgStrategy(FetchStrategy):
         if is_archive_wrapper(url):
             return None
         if _ArchiveOrgBreaker.is_open():
-            print(f"Skipping archive.org fallback (breaker open) for {url}")
+            print(f"Skipping archive.org fallback (breaker open) for {redact_url(url)}")
             return None
 
         # Lazy import to avoid pulling trafilatura in unrelated paths
         import trafilatura
 
         try:
-            print(f"Trying URL-based fallback: archive.org for {url}")
+            print(f"Trying URL-based fallback: archive.org for {redact_url(url)}")
             archive_data_url = archive_lookup_url(url)
             archive_response = await asyncio.to_thread(
                 lambda: requests.get(archive_data_url, timeout=10)
@@ -522,7 +524,7 @@ class ArchiveOrgStrategy(FetchStrategy):
                                html=downloaded, method_used=self.name)
         except Exception as e:
             _ArchiveOrgBreaker.record_failure()
-            print(f"Archive.org fallback failed for {url}: {e}")
+            print(f"Archive.org fallback failed for {redact_url(url)}: {redact_text(e)}")
             return None
 
 

@@ -32,6 +32,7 @@ from . import body_links, link_context, local_network, shorteners
 from . import model
 from .export import DEFAULT_LINK_PROFILE, Export
 from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
+from .redaction import redact_text, redact_url
 
 
 # Circuit breaker and fetch pipeline live in mwi.fetcher; re-exported here
@@ -245,7 +246,8 @@ def resolve_url(base_url: str, relative_url: str) -> str:
             return relative_url
         return urljoin(base_url, relative_url)
     except Exception as e:
-        print(f"Error resolving URL '{relative_url}' with base '{base_url}': {e}")
+        print(f"Error resolving URL '{redact_url(relative_url)}' with base "
+              f"'{redact_url(base_url)}': {redact_text(e)}")
         return relative_url
 
 
@@ -574,7 +576,7 @@ def publication_date(html: Optional[str], url: str) -> Optional[datetime]:
         meta = trafilatura.extract_metadata(tree, default_url=url, extensive=False)
         return datetime.strptime(meta.date, '%Y-%m-%d') if meta and meta.date else None
     except Exception as e:
-        print(f"Publication date not read for {url}: {e}")
+        print(f"Publication date not read for {redact_url(url)}: {redact_text(e)}")
         return None
 
 
@@ -656,7 +658,7 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
     backoff_multiplier = getattr(settings, 'seorank_retry_backoff', 2.0)
 
     request_url = seorank_request_url(url, api_key)
-    page = _mask_key(url, api_key)
+    page = redact_url(_mask_key(url, api_key))
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -682,8 +684,8 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
                 except ValueError as exc:
                     snippet = response.text[:120].replace('\n', ' ')
                     print(_mask_key(
-                        f"[seorank] JSON decoding failed for {url}: {exc} "
-                        f"(body preview: {snippet})", api_key))
+                        f"[seorank] JSON decoding failed for {page}: {exc} "
+                        f"(body preview: {redact_text(snippet)})", api_key))
                     return None
 
         except requests.Timeout as exc:
@@ -1061,14 +1063,17 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
 
         except TimeoutException:
             print(
-                f"  Attempt {attempt + 1}/{max_retries} timed out after {timeout}s for {url}",
+                f"  Attempt {attempt + 1}/{max_retries} timed out after {timeout}s "
+                f"for {redact_url(url)}",
                 flush=True)
         except FuturesTimeoutError:
             print(
-                f"  Attempt {attempt + 1}/{max_retries} timed out after {timeout}s for {url}",
+                f"  Attempt {attempt + 1}/{max_retries} timed out after {timeout}s "
+                f"for {redact_url(url)}",
                 flush=True)
         except Exception as e:
-            print(f"  Attempt {attempt + 1}/{max_retries} failed for {url}: {e}", flush=True)
+            print(f"  Attempt {attempt + 1}/{max_retries} failed for {redact_url(url)}: "
+                  f"{redact_text(e)}", flush=True)
 
         # Apply backoff delay before next retry (but not after the last attempt)
         if attempt < max_retries - 1:
@@ -1203,11 +1208,11 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
 
                 final_status_code = "200"  # Assume success if trafilatura returned content
                 source_method = "TRAFILATURA"
-                print(f"Trafilatura success for {domain.name} (URL: {effective_url})")
+                print(f"Trafilatura success for {domain.name} (URL: {redact_url(effective_url)})")
             else:
                 print(f"Trafilatura failed to fetch content for {domain.name}")
         except Exception as e_trafi:
-            print(f"Trafilatura exception for {domain.name}: {e_trafi}")
+            print(f"Trafilatura exception for {domain.name}: {redact_text(e_trafi)}")
             final_status_code = "ERR_TRAFI"
 
         # Attempt 2: Archive.org (if Trafilatura failed)
@@ -1224,7 +1229,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                 if archived_snapshot and archived_snapshot.get(
                         'available') and archived_snapshot.get('url'):
                     effective_url = archived_snapshot['url']
-                    print(f"Found archived URL: {effective_url}")
+                    print(f"Found archived URL: {redact_url(effective_url)}")
                     archived_content_response = requests.get(
                         effective_url,
                         headers={"User-Agent": settings.user_agent},
@@ -1258,10 +1263,10 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                 print(f"Archive.org timeout for {domain.name}")
                 final_status_code = "ERR_ARCHIVE_TO"
             except requests.exceptions.RequestException as e_arc_req:
-                print(f"Archive.org request exception for {domain.name}: {e_arc_req}")
+                print(f"Archive.org request exception for {domain.name}: {redact_text(e_arc_req)}")
                 final_status_code = "ERR_ARCHIVE_REQ"
             except Exception as e_archive:
-                print(f"Archive.org general exception for {domain.name}: {e_archive}")
+                print(f"Archive.org general exception for {domain.name}: {redact_text(e_archive)}")
                 final_status_code = "ERR_ARCHIVE"
 
         # Attempt 3: Direct Requests (if Trafilatura and Archive.org failed)
@@ -1285,7 +1290,8 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         html_content = response.text
                         source_method = "REQUESTS"
                         print(
-                            f"Direct request success for {domain.name} (URL: {effective_url}, "
+                            f"Direct request success for {domain.name} "
+                            f"(URL: {redact_url(effective_url)}, "
                             f"Status: {final_status_code})")
                         break  # Success, no need to try other URL
                     else:
@@ -1300,10 +1306,12 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                     print(f"Direct request timeout for {current_url_to_try}")
                     final_status_code = "000"
                 except requests.exceptions.RequestException as e_req:
-                    print(f"Direct request exception for {current_url_to_try}: {e_req}")
+                    print(f"Direct request exception for {current_url_to_try}: "
+                          f"{redact_text(e_req)}")
                     final_status_code = "000"
                 except Exception as e_direct:  # Catch any other unexpected errors
-                    print(f"Direct request general exception for {current_url_to_try}: {e_direct}")
+                    print(f"Direct request general exception for {current_url_to_try}: "
+                          f"{redact_text(e_direct)}")
                     final_status_code = "ERR_UNKNOWN"
                 # If all attempts failed without setting a status
                 if not html_content and not final_status_code:
@@ -1322,7 +1330,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                 print(f"Domain {domain.name} processed successfully via {source_method}.")
                 processed_count += 1
             except Exception as e_proc:
-                print(f"Error processing content for domain {domain.name}: {e_proc}")
+                print(f"Error processing content for domain {domain.name}: {redact_text(e_proc)}")
                 domain.http_status = "ERR_PROCESS"  # Mark as processing error
         else:
             print(
@@ -1389,13 +1397,13 @@ def process_domain_content(domain: model.Domain, html_content: str,
                     trafi_keywords_list = meta_object.tags
         else:
             print(
-                f"HTML content is empty for {domain.name} ({effective_url}), skipping trafilatura "
-                f"metadata.")
+                f"HTML content is empty for {domain.name} ({redact_url(effective_url)}), "
+                f"skipping trafilatura metadata.")
 
     except Exception as e_t_meta:
         print(
-            f"Error during trafilatura.extract_metadata for {domain.name} ({effective_url}): "
-            f"{e_t_meta}")
+            f"Error during trafilatura.extract_metadata for {domain.name} "
+            f"({redact_url(effective_url)}): {redact_text(e_t_meta)}")
 
     # 3. Combine results
     # Prioritize Trafilatura if available, then BS, then existing (if any,
@@ -1409,7 +1417,7 @@ def process_domain_content(domain: model.Domain, html_content: str,
     elif bs_keywords:  # Only use bs_keywords if trafilatura didn't provide any
         final_keywords_str = bs_keywords
 
-    print(f"Metadata from '{source_method}' for {domain.name} (URL: {effective_url}):\n"
+    print(f"Metadata from '{source_method}' for {domain.name} (URL: {redact_url(effective_url)}):\n"
           f"  BS: title={bool(bs_title)}, desc={bool(bs_description)}, keyw={bool(bs_keywords)}\n"
           f"  Trafi: title={bool(trafi_title)}, desc={bool(trafi_description)}, "
           f"tags={bool(trafi_keywords_list)}")
@@ -1478,7 +1486,7 @@ def extract_metadata(url: str) -> dict:
         if not url.startswith(('http://', 'https://')):
             url = 'https://' + url
 
-        print(f"Extracting metadata from {url}")
+        print(f"Extracting metadata from {redact_url(url)}")
         if local_network.refused(url):
             raise requests.exceptions.InvalidURL(local_network.REFUSED)
         response = requests.get(url, headers={"User-Agent": settings.user_agent}, timeout=5,
@@ -1500,7 +1508,7 @@ def extract_metadata(url: str) -> dict:
             'keywords': keywords
         }
     except Exception as e:
-        print(f"Error extracting metadata from {url}: {str(e)}")
+        print(f"Error extracting metadata from {redact_url(url)}: {redact_text(e)}")
         return {'title': None, 'description': None, 'keywords': None}
 
 
@@ -1912,7 +1920,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
             processed_in_batch = 0
             for expr, res in zip(current_batch_expressions, results):
                 if isinstance(res, Exception):
-                    print(f"Error crawling #{expr.id} ({expr.url}): {res}")
+                    print(f"Error crawling #{expr.id} ({redact_url(expr.url)}): {redact_text(res)}")
                     _note_lock_error(res, lock_sink)
                 elif res:
                     processed_in_batch += 1
@@ -2134,18 +2142,19 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             else:
                 media_writes.append(lambda: _write_media_apart(expression, write_media))
             if source_method == "archive_org":
-                print(f"Archive.org + Trafilatura succeeded for {expression.url}")
+                print(f"Archive.org + Trafilatura succeeded for {redact_url(expression.url)}")
             else:
-                print(f"Trafilatura succeeded on fetched HTML for {expression.url}")
+                print(f"Trafilatura succeeded on fetched HTML for {redact_url(expression.url)}")
     except Exception as e:
         # The media rows written above can meet a lock: that is not an
         # extraction failure, and it is reported before the fallback runs.
         _note_lock_error(e, _CRAWL_LOCK_SINK.get())
         if content:
-            print(f"Media or link extraction failed for {expression.url}, "
-                  f"readable text kept: {e}")
+            print(f"Media or link extraction failed for {redact_url(expression.url)}, "
+                  f"readable text kept: {redact_text(e)}")
         else:
-            print(f"Trafilatura failed on raw HTML for {expression.url}: {e}")
+            print(f"Trafilatura failed on raw HTML for {redact_url(expression.url)}: "
+                  f"{redact_text(e)}")
 
     # 2b. BeautifulSoup fallback on the same HTML
     if not content:
@@ -2163,9 +2172,10 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
                 links = body_links.from_urls(
                     [u for u in urls if is_crawlable(u)])
                 expression.readable = content
-                print(f"BeautifulSoup fallback succeeded for {expression.url}")
+                print(f"BeautifulSoup fallback succeeded for {redact_url(expression.url)}")
         except Exception as e:
-            print(f"BeautifulSoup fallback failed for {expression.url}: {e}")
+            print(f"BeautifulSoup fallback failed for {redact_url(expression.url)}: "
+                  f"{redact_text(e)}")
 
     return content, links
 
@@ -2226,8 +2236,8 @@ def _write_media_apart(expression: model.Expression,
             write_media()
     except Exception as e:
         _note_lock_error(e, _CRAWL_LOCK_SINK.get())
-        print(f"Media or link extraction failed for {expression.url}, "
-              f"readable text kept: {e}")
+        print(f"Media or link extraction failed for {redact_url(expression.url)}, "
+              f"readable text kept: {redact_text(e)}")
 
 
 def _write_links(expression: model.Expression, links: list) -> None:
@@ -2297,7 +2307,7 @@ async def crawl_expression_with_media_analysis(
           protection check (`_save_crawled`). With `follow_links` False (a
           query crawl at its last level), the stored outgoing links stay.
     """
-    print(f"Crawling expression #{expression.id} with media analysis: {expression.url}")
+    print(f"Crawling expression #{expression.id} with media analysis: {redact_url(expression.url)}")
     if shorteners.is_short(str(expression.url)):
         decision, destination_page = await follow_short_address(expression, session)
         if decision == 'merged':
@@ -2339,7 +2349,7 @@ async def crawl_expression_with_media_analysis(
 
     if not content and fetch_result.html is None:
         print(
-            f"All extraction methods failed for {expression.url}. Final status: "
+            f"All extraction methods failed for {redact_url(expression.url)}. Final status: "
             f"{expression.http_status}")
 
     # Step 4: post-processing (language, relevance, links, media) when content available
@@ -2371,7 +2381,7 @@ async def crawl_expression_with_media_analysis(
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression, issue_mode=issue_mode)
             except Exception as e:
-                print(f"OpenRouter gate error for {expression.url}: {e}")
+                print(f"OpenRouter gate error for {redact_url(expression.url)}: {redact_text(e)}")
             written += record_verdict(expression, verdict)
         # The durable gates (language, stored verdict), then the lexical
         # score; a scoring error is raised to the batch, which counts the
@@ -2420,7 +2430,7 @@ async def crawl_expression_with_media_analysis(
         if fetch_result.html is not None and not walled:
             # We had HTML but extraction yielded nothing usable
             print(
-                f"All extraction methods failed for {expression.url}. Final status: "
+                f"All extraction methods failed for {redact_url(expression.url)}. Final status: "
                 f"{expression.http_status}")
         if walled and not model.is_protected(expression.id):
             written += empty_text(expression)
@@ -2624,7 +2634,7 @@ async def consolidate_land(
                             favor_recall=getattr(settings,
                                                  'link_favor_recall', True))
                     except Exception as e:
-                        print(f"Trafilatura (html) a échoué sur #{expr.id}: {e}")
+                        print(f"Trafilatura (html) a échoué sur #{expr.id}: {redact_text(e)}")
                 links = body_links.extract_body_links(
                     expr.readable, readable_html, str(expr.url))
                 if readable_html is None and expr.readable:
@@ -2742,7 +2752,7 @@ async def consolidate_land(
 
                 total_processed += 1
             except Exception as e:
-                print(f"Error consolidating expression {expr.id}: {e}")
+                print(f"Error consolidating expression {expr.id}: {redact_text(e)}")
                 total_errors += 1
                 _note_lock_error(e, lock_sink)
 
@@ -2781,7 +2791,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
           pair when the gate answered).
         - Deprecated in favor of crawl_expression_with_media_analysis.
     """
-    print(f"Crawling expression #{expression.id}: {expression.url}")
+    print(f"Crawling expression #{expression.id}: {redact_url(expression.url)}")
     written = list(_CRAWL_FETCH_COLUMNS)
     expression.fetched_at = model.datetime.datetime.now()
 
@@ -2821,7 +2831,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                     verdict = await is_relevant_via_openrouter_async(
                         expression.land, expression, issue_mode=issue_mode)
             except Exception as e:
-                print(f"OpenRouter gate error for {expression.url}: {e}")
+                print(f"OpenRouter gate error for {redact_url(expression.url)}: {redact_text(e)}")
             written += record_verdict(expression, verdict)
         # The durable gates, then the lexical score; a scoring error is
         # raised to the caller.
@@ -2859,7 +2869,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
         return 1
     else:
         print(
-            f"All extraction methods failed for {expression.url}. Final status: "
+            f"All extraction methods failed for {redact_url(expression.url)}. Final status: "
             f"{expression.http_status}")
         expression.save(only=written)
         return 0
@@ -2929,11 +2939,11 @@ async def analyze_media(expression: model.Expression, session: aiohttp.ClientSes
                 media.save()
 
                 analyzed_medias.append(media.url)
-                print(f"Analyzed media: {media.url}")
+                print(f"Analyzed media: {redact_url(media.url)}")
             else:
-                print(f"No analysis result for media: {media.url}")
+                print(f"No analysis result for media: {redact_url(media.url)}")
         except Exception as e:
-            print(f"Error analyzing media {media.url}: {e}")
+            print(f"Error analyzing media {redact_url(media.url)}: {redact_text(e)}")
             # Update media record with error
             media.analysis_error = str(e)
             media.analyzed_at = model.datetime.datetime.now()
@@ -3919,7 +3929,7 @@ def land_relevance(land: model.Land):
                     score = gated_relevance(words, expression)
                 except Exception as e:
                     print(f"Error computing relevance for #{expression.id} "
-                          f"({expression.url}): {e}")
+                          f"({redact_url(expression.url)}): {redact_text(e)}")
                     errors += 1
                     continue
                 expression.relevance = score
@@ -4259,7 +4269,7 @@ def update_heuristic(land: Optional[model.Land] = None, *,
             print(f"    {n:>5}  {old!r} -> {new!r}")
         print(f"  samples ({min(20, len(pending))}):")
         for expr, new_domain in pending[:20]:
-            print(f"    {_old_name(expr)!r} -> {new_domain!r}   {expr.url}")
+            print(f"    {_old_name(expr)!r} -> {new_domain!r}   {redact_url(expr.url)}")
 
     if dry_run:
         return len(pending)
@@ -4353,7 +4363,7 @@ async def _oembed_author(session: aiohttp.ClientSession, endpoint: str,
                 return None, 'none'
             data = await response.json(content_type=None)
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-        print(f"[heuristic] oEmbed failed for {url}: {exc}")
+        print(f"[heuristic] oEmbed failed for {redact_url(url)}: {redact_text(exc)}")
         return None, 'error'
     author = data.get('author_url') if isinstance(data, dict) else None
     if isinstance(author, str) and author.strip():
@@ -4427,7 +4437,8 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
                 try:
                     result = await fetch_html(u, session=session)
                 except Exception as exc:  # network resilience: log & continue
-                    print(f"[heuristic] volatile fetch failed for {u}: {exc}")
+                    print(f"[heuristic] volatile fetch failed for {redact_url(u)}: "
+                          f"{redact_text(exc)}")
                     return
                 if result.html:
                     html_map[u] = result.html
@@ -4637,7 +4648,7 @@ async def medianalyse_land(land: model.Land,
         for rank, media_id in enumerate(ids, 1):
             media = model.Media.get_or_none(model.Media.id == media_id)
             if media is not None:
-                print(f'Analyse de {media.url}')
+                print(f'Analyse de {redact_url(media.url)}')
                 result = await analyzer.analyze_image(media.url)
                 failed_count += store_media_analysis(media, result)
                 processed_count += 1

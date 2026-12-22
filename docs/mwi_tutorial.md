@@ -1023,7 +1023,8 @@ serviront d'attributs de nœuds dans les exports (colonnes `sr_*` ajoutées auto
 pour pondérer la visibilité des acteurs de la controverse.
 
 Prérequis : `settings.seorank_api_key` ou `MWI_SEORANK_API_KEY` (sans clé, la commande s'arrête
-immédiatement).
+immédiatement). Le service reçoit la clé dans le chemin de l'adresse interrogée : le moteur la
+masque dans ses sorties, un proxy qui journalise les adresses la garderait.
 
 > 💡 **Filtres par défaut** : seules les pages `http_status=200`, de pertinence ≥ 1 et sans
 > données `seorank` existantes sont traitées. Élargir avec `--http=all`, `--minrel=0`, `--force`.

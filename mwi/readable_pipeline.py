@@ -24,6 +24,9 @@ from . import local_network
 from . import model
 from .core import (_keeps_its_text, _protected_text, get_land_dictionary,
                    prefer_earlier_datetime, publication_date)
+from .redaction import LOG_FILTER, redact_text, redact_url
+
+logging.getLogger(__name__).addFilter(LOG_FILTER)
 
 # Wall-clock bound for a single Mercury Parser call, in seconds. Mercury 2.2.1
 # already bounds header fetching (10 s per page, 26 pages max); what is left
@@ -357,7 +360,7 @@ class MercuryReadablePipeline:
             - Updates statistics counters (updated, skipped, errors)
         """
         try:
-            print(f"🔄 Processing URL: {expression.url}")
+            print(f"🔄 Processing URL: {redact_url(expression.url)}")
 
             # Try stored HTML extraction first if available
             mercury_result = None
@@ -382,7 +385,7 @@ class MercuryReadablePipeline:
                 # The attempt date alone: the row was loaded before the
                 # extraction and may have been written by another since.
                 expression.save(only=[model.Expression.readable_at])
-                print(f"🕒 Marked readable attempt (failure) for {expression.url}")
+                print(f"🕒 Marked readable attempt (failure) for {redact_url(expression.url)}")
                 if self.failure_sink is not None:
                     self.failure_sink(str(expression.url))
                 return None
@@ -395,14 +398,15 @@ class MercuryReadablePipeline:
 
             if not written:
                 self.stats['skipped'] += 1
-                print(f"⏩ Skipped URL (protected since the selection): {expression.url}")
+                print(f"⏩ Skipped URL (protected since the selection): "
+                      f"{redact_url(expression.url)}")
             elif (
                     not update.field_updates
                     and not update.media_additions
                     and not update.link_additions):
                 self.logger.debug(f"No content updates needed for {expression.url}")
                 self.stats['skipped'] += 1
-                print(f"⏩ Skipped URL (no changes): {expression.url}")
+                print(f"⏩ Skipped URL (no changes): {redact_url(expression.url)}")
             else:
                 self.stats['updated'] += 1
             if (written and not expression.readable
@@ -450,7 +454,7 @@ class MercuryReadablePipeline:
 
         error_message = primary_result.error
         self.logger.warning(f"Mercury extraction failed for {url}: {error_message}")
-        print(f"⚠️ Mercury failed for {url}: {error_message}")
+        print(f"⚠️ Mercury failed for {redact_url(url)}: {redact_text(error_message)}")
 
         # The archive.org setting of the crawl covers this lookup too (C4e,
         # Z15): turned off, no request leaves for a host other than the
@@ -461,12 +465,12 @@ class MercuryReadablePipeline:
 
         snapshot = await self._fetch_wayback_first_snapshot(url)
         if not snapshot:
-            print(f"🚫 No Wayback snapshot available for {url}")
+            print(f"🚫 No Wayback snapshot available for {redact_url(url)}")
             return primary_result
 
         snapshot_url, snapshot_timestamp = snapshot
         self.logger.info(f"Found Wayback snapshot {snapshot_url} for {url}")
-        print(f"📼 Wayback snapshot found ({snapshot_timestamp}) for {url}")
+        print(f"📼 Wayback snapshot found ({snapshot_timestamp}) for {redact_url(url)}")
 
         wayback_result = await self._run_mercury(snapshot_url)
         if wayback_result.error:
@@ -475,7 +479,8 @@ class MercuryReadablePipeline:
                 f"{wayback_result.error}"
             )
             print(
-                f"❌ Mercury failed on Wayback snapshot {snapshot_url}: {wayback_result.error}"
+                f"❌ Mercury failed on Wayback snapshot {redact_url(snapshot_url)}: "
+                f"{redact_text(wayback_result.error)}"
             )
             return primary_result
 
@@ -487,7 +492,7 @@ class MercuryReadablePipeline:
         wayback_result.raw_response['original_url'] = url
 
         self.stats['wayback_used'] += 1
-        print(f"✅ Mercury succeeded via Wayback snapshot for {url}")
+        print(f"✅ Mercury succeeded via Wayback snapshot for {redact_url(url)}")
         return wayback_result
 
     async def _extract_from_stored_html(self, url: str, html: str) -> Optional[MercuryResult]:
@@ -1066,7 +1071,7 @@ class MercuryReadablePipeline:
 
         # Mise à jour du timestamp
         setattr(expression, 'readable_at', datetime.now())
-        print(f"🕒 Updated timestamp for URL {expression.url}: {expression.readable_at}")
+        print(f"🕒 Updated timestamp for URL {redact_url(expression.url)}: {expression.readable_at}")
 
         # Recalcul de la pertinence si le contenu a changé (avec garde-fou OpenRouter)
         verdict_columns: List[Any] = []
@@ -1095,7 +1100,7 @@ class MercuryReadablePipeline:
                         expression.land, expression,
                         issue_mode=self.issue_mode)
             except Exception as e:
-                print(f"OpenRouter gate error for {expression.url}: {e}")
+                print(f"OpenRouter gate error for {redact_url(expression.url)}: {redact_text(e)}")
             # The answer is stored like the crawl's, before the gates that
             # read it; an unreadable answer or no gate keeps the stored one,
             # and a gate error keeps the score.
@@ -1490,5 +1495,5 @@ async def run_readable_pipeline(land: model.Land,
                 f"from the stored HTML too when the land keeps it.")
         return stats['processed'], stats['errors']
     except Exception as e:
-        print(f"❌ Pipeline failed: {str(e)}")
+        print(f"❌ Pipeline failed: {redact_text(e)}")
         raise

@@ -30,6 +30,7 @@ from typing import Any
 import settings
 
 from . import core, model
+from .redaction import redact_text
 from .url_normalizer import normalize_url
 
 Row = dict[str, Any]
@@ -509,7 +510,7 @@ def restore(args: core.Namespace, now: datetime.datetime | None = None) -> int:
                     report['restored'] += 1
                 except (Refused, sqlite3.IntegrityError) as exc:
                     report['refused'] += 1
-                    print('Refused #%d: %s' % (entry, exc))
+                    print('Refused #%d: %s' % (entry, redact_text(exc)))
     except Refused as exc:
         print('Refused: %s' % exc)
         return 0

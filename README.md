@@ -2202,7 +2202,7 @@ Rates are given per stratum first, then weighted by what each stratum stands for
 
 | Command | Description |
 |---------|-------------|
-| `uv run python mywi.py settings show` | One JSON line, `{"values": {...}, "secrets": {...}, "absent": [...]}`, for a fixed list of settings named by their environment variable: the value read by `settings.py` for a non-secret (`true`/`false`, a number as text, an address without its `user:password@`), only `true`/`false` for an API key, and the names whose attribute `settings.py` does not define; the names the engine reads in the environment first (`SEARXNG_BASE_URL` and the search provider keys) are read there first here too; `crawl_fallback_archive_org`, which no environment variable sets, is listed under the name of its attribute |
+| `uv run python mywi.py settings show` | One JSON line, `{"values": {...}, "secrets": {...}, "absent": [...]}`, for a fixed list of settings named by their environment variable: the value read by `settings.py` for a non-secret (`true`/`false`, a number as text, an address without its `user:password@` nor the value of its sensitive parameters), only `true`/`false` for an API key, and the names whose attribute `settings.py` does not define; the names the engine reads in the environment first (`SEARXNG_BASE_URL` and the search provider keys) are read there first here too; `crawl_fallback_archive_org`, which no environment variable sets, is listed under the name of its attribute |
 
 MyWebAPI runs it with the environment a job would receive, to tell whether a setting reaches the engine. The verb prints no key, nor any part of one; it opens no database, makes no network call and, like `search check`, skips the schema level check.
 
@@ -2318,6 +2318,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Async Batching**: Polite concurrency for crawling.
 - **Media Extraction**: images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.svg`, any case), video and audio URLs are recorded in `Media`; measuring them (dimensions, EXIF, hashes, colors) is a separate step, `land medianalyse`.
 - **Export**: Multiple formats, dynamic SQL, GEXF with attributes.
+- **Printed addresses** (`mwi/redaction.py`): the lines and the errors printed show `***` for the credentials of an address, the value of its sensitive parameters (`token`, `key`, `password`, `signature`, etc.) and the keys of `settings.py`. The other parameters (`utm_source`, `fbclid`, etc.) stay visible. The base and the exports keep every address whole.
 
 ### Settings
 
@@ -2434,6 +2435,8 @@ The `land seorank` command enriches each expression with the raw SEO Rank API pa
 By default the command only targets expressions with `http_status = 200` and `relevance ≥ 1`; pass `--http=all` or `--minrel=0` to broaden the selection.
 
 Without a valid API key the command exits early. Use `--force` to refresh entries that already contain data in `expression.seorank`.
+
+The service takes the key in the path of the address it is asked (`BASE/KEY/URL`), and offers no other way. The engine masks it in every line and every error it prints; a proxy that logs addresses would still record it.
 
 #### SerpAPI bootstrap (`land urlist`)
 
