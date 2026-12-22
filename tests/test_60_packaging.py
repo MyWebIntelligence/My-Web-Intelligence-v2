@@ -6,6 +6,7 @@ reaches a daemon. The build itself is checked on a real image by
 `make image-check`.
 """
 import fnmatch
+import json
 import os
 import re
 import shlex
@@ -81,6 +82,12 @@ def _env_vars(instructions):
             key, _, value = token.partition('=')
             values[key] = value
     return values
+
+
+def _arg_defaults(instructions):
+    """Default value of each ARG that has one."""
+    return dict(arguments.split('=', 1) for keyword, arguments in instructions
+                if keyword == 'ARG' and '=' in arguments)
 
 
 def _last_user(instructions):
@@ -225,14 +232,64 @@ class TestDockerfile:
             assert env.get(name), '%s is not set by ENV' % name
             assert env[name].startswith('/') and not env[name].startswith('/root'), (
                 '%s=%r is not a shared absolute path' % (name, env[name]))
-        downloads = [call for keyword, arguments in instructions if keyword == 'RUN'
-                     for call in re.findall(r'nltk\.download\(([^)]*)\)', arguments)]
-        assert downloads, 'the NLTK tokenizers are not downloaded at build'
-        targets = {"'$NLTK_DATA'", '"$NLTK_DATA"', "'%s'" % env['NLTK_DATA']}
-        dirs = [re.search(r"download_dir\s*=\s*('[^']*'|\"[^\"]*\")", call)
-                for call in downloads]
-        assert all(d and d.group(1) in targets for d in dirs), (
-            'an nltk.download() does not write to NLTK_DATA: %s' % downloads)
+        (unpacked,) = [a for k, a in instructions if k == 'RUN' and 'nltk_data' in a]
+        assert "extractall('$NLTK_DATA/tokenizers')" in unpacked, unpacked
+
+    def test_nltk_data_are_checked_before_they_are_unpacked(self):
+        """`nltk.download` takes what the branch holds that day; a revision and
+        the digest of each archive give the same data at every build."""
+        instructions = _instructions()
+        args = _arg_defaults(instructions)
+        assert re.fullmatch(r'[0-9a-f]{40}', args.get('NLTK_DATA_REVISION', ''))
+        for name in ('PUNKT_SHA256', 'PUNKT_TAB_SHA256'):
+            assert re.fullmatch(r'[0-9a-f]{64}', args.get(name, '')), name
+        runs = [a for k, a in instructions if k == 'RUN']
+        assert not [a for a in runs if 'nltk.download' in a]
+        (unpacked,) = [a for a in runs if 'nltk_data' in a]
+        for name in ('$NLTK_DATA_REVISION', '$PUNKT_SHA256', '$PUNKT_TAB_SHA256'):
+            assert name in unpacked, name
+        assert 0 < unpacked.find('assert found ==') < unpacked.find('extractall')
+        assert '|| exit 1' in unpacked, 'a loop goes on after a failed archive'
+
+    def test_every_image_is_fixed_by_its_digest(self):
+        """A tag moves: the base images, and the image that gives the uv binary."""
+        instructions = _instructions()
+        args = _arg_defaults(instructions)
+        stages, images = set(), []
+        for keyword, arguments in instructions:
+            if keyword == 'FROM':
+                image, _, stage = arguments.partition(' AS ')
+                images.append(re.sub(r'\$\{?(\w+)\}?', lambda m: args[m.group(1)], image))
+                stages.add(stage)
+            elif keyword == 'COPY':
+                images += [name for name in re.findall(r'--from=(\S+)', arguments)
+                           if name not in stages]
+        assert len(images) >= 5, images
+        loose = [i for i in images if not re.search(r':[\w.-]+@sha256:[0-9a-f]{64}$', i)]
+        assert not loose, loose
+
+    def test_python_packages_come_from_a_lock_that_is_current(self):
+        """`--frozen` installs from a lock that pyproject.toml has left behind."""
+        syncs = [a for k, a in _instructions() if k == 'RUN' and 'uv sync' in a]
+        assert syncs and all('--locked' in a and '--frozen' not in a for a in syncs), syncs
+
+    def test_mercury_comes_from_its_lock_and_runs_no_script(self):
+        runs = [a for k, a in _instructions() if k == 'RUN' and 'npm ' in a]
+        assert runs and all('npm ci' in a and '--ignore-scripts' in a and 'npm install' not in a
+                            for a in runs), runs
+
+    def test_every_node_package_of_the_lock_has_its_digest(self):
+        """A package that comes inside another one is covered by its digest."""
+        folder = REPO_ROOT / 'scripts' / 'mercury'
+        lock = json.loads((folder / 'package-lock.json').read_text(encoding='utf-8'))
+        declared = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
+        packages = {name: p for name, p in lock['packages'].items() if name}
+        assert lock['packages']['']['dependencies'] == declared['dependencies']
+        assert 'node_modules/@postlight/mercury-parser' in packages
+        loose = [name for name, p in packages.items() if not p.get('inBundle') and not (
+            p.get('integrity', '').startswith('sha512-')
+            and p.get('resolved', '').startswith('https://'))]
+        assert not loose, loose
 
     def test_code_stays_owned_by_root(self):
         """The account owns /app/data only: the code is not writable at run time."""
@@ -266,7 +323,7 @@ class TestDockerfile:
         """Debian 12 ships 3.40.1, which can corrupt a WAL database written by
         two connections (fixed in 3.51.3): the image builds its own."""
         instructions = _instructions()
-        args = dict(a.split('=', 1) for k, a in instructions if k == 'ARG' and '=' in a)
+        args = _arg_defaults(instructions)
         version = args.get('SQLITE_VERSION', '0')
         assert tuple(int(n) for n in version.split('.')) >= (3, 51, 3), version
         assert re.fullmatch(r'[0-9a-f]{64}', args.get('SQLITE_SHA3_256', ''))

@@ -1,0 +1,11 @@
+{
+  "name": "mywi-mercury",
+  "private": true,
+  "description": "Mercury Parser and its whole dependency tree, each package with its digest",
+  "dependencies": {
+    "@postlight/mercury-parser": "2.2.1"
+  },
+  "overrides": {
+    "difflib": "https://codeload.github.com/postlight/difflib.js/tar.gz/32e8e38c7fcd935241b9baab71bb432fd9b166ed"
+  }
+}
