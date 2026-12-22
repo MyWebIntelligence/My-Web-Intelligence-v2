@@ -447,15 +447,16 @@ class TestRealProcessExitCodes:
 
     @pytest.mark.parametrize('kind,said', [
         pytest.param('empty file', 'db setup', id="empty file"),
-        pytest.param('other schema', 'db setup', id="other schema"),
+        pytest.param('other schema', 'not a MyWebIntelligence database',
+                     id="other schema"),
         pytest.param('not sqlite', 'cannot read', id="not sqlite"),
     ])
     def test_migrate_without_a_schema_exits_one(self, fresh_db, kind, said):
         """`db migrate` brings a MyWI database to its level: on a file
         without the schema it ended on a peewee traceback (`no such table:
         media`, migration 001). One line that names `db setup` (or says that
-        SQLite cannot read the file), code 1, no traceback, and the file left
-        as it was."""
+        SQLite cannot read the file, or that `--db` names the database of
+        another program), code 1, no traceback, and the file left as it was."""
         db_path = os.path.join(str(fresh_db["data_dir"]), "blank.db")
         if kind == 'empty file':
             open(db_path, 'wb').close()
@@ -474,7 +475,7 @@ class TestRealProcessExitCodes:
 
         assert proc.returncode == 1, proc.stdout + proc.stderr
         assert 'Traceback' not in proc.stderr, proc.stderr
-        assert said in proc.stdout, proc.stdout
+        assert said in proc.stdout + proc.stderr, proc.stdout
         with open(db_path, 'rb') as handle:
             assert handle.read() == before
 

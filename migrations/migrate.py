@@ -21,6 +21,32 @@ def _holds_bytes(path):
     return os.path.exists(path) and os.path.getsize(path) > 0
 
 
+def _open_read_only(path):
+    """A connection to a file that holds bytes, as `schema_status` describes."""
+    if _holds_bytes(path + '-journal') or _holds_bytes(path + '-wal'):
+        access = '?mode=ro'
+    else:
+        access = '?immutable=1'
+    uri = pathlib.Path(os.path.abspath(path)).as_uri() + access
+    return sqlite3.connect(uri, uri=True)
+
+
+def _table_names(connection):
+    return {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def table_names(path):
+    """The tables of any SQLite file, read as `schema_status` reads its own."""
+    if not _holds_bytes(path):
+        return set()
+    connection = _open_read_only(path)
+    try:
+        return _table_names(connection)
+    finally:
+        connection.close()
+
+
 def schema_status():
     """Compare the history of the database file with the migration files.
 
@@ -56,16 +82,10 @@ def schema_status():
     path = model.DB.database
     tables = set()
     applied = set()
-    if os.path.exists(path) and os.path.getsize(path) > 0:
-        if _holds_bytes(path + '-journal') or _holds_bytes(path + '-wal'):
-            access = '?mode=ro'
-        else:
-            access = '?immutable=1'
-        uri = pathlib.Path(os.path.abspath(path)).as_uri() + access
-        connection = sqlite3.connect(uri, uri=True)
+    if _holds_bytes(path):
+        connection = _open_read_only(path)
         try:
-            tables = {row[0] for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            tables = _table_names(connection)
             if 'schema_migrations' in tables:
                 applied = {row[0] for row in connection.execute(
                     'SELECT version FROM schema_migrations')}

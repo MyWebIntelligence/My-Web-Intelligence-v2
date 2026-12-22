@@ -305,8 +305,9 @@ class DbController:
             args: Namespace object containing command-line arguments.
 
         Returns:
-            int: 1 if setup completed successfully, 0 if user cancelled or if
-                the migration manager could not be located.
+            int: 1 if setup completed successfully, 0 if user cancelled, if
+                the migration manager could not be located or if the file
+                holds the tables of another program.
 
         Notes:
             This method destroys all existing data. The 21 tables dropped
@@ -359,6 +360,10 @@ class DbController:
         # data folder, nothing else on the screen says which corpus goes. A
         # table that is not there yet (a new file) counts 0.
         present = set(model.DB.get_tables())
+        if model.are_foreign(present):
+            print('[setup] Error: %s is a database of another program'
+                  % os.path.abspath(model.DB.database))
+            return 0
 
         def rows(table):
             if table._meta.table_name not in present:

@@ -3,6 +3,7 @@ Command Line Interface
 """
 import argparse
 import os
+import sqlite3
 from typing import Any
 from .controller import (
     DbController,
@@ -12,6 +13,7 @@ from .controller import (
     TagController,
     EmbeddingController,
     SearchController,
+    _migration_module,
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
@@ -535,15 +537,36 @@ def _switch_database(db_path: str) -> None:
     Called from command_input when the user passes --db PATH. Uses the very
     same pragma set as the default initialization — model.SQLITE_PRAGMAS —
     rather than a second copy of it, which is how the two could diverge.
+
+    A file that holds the tables of another program is refused, for every
+    command: `db setup` would build the engine's own among them.
     """
     from . import model
     abs_path = os.path.abspath(db_path)
     if not os.path.exists(abs_path):
         raise SystemExit(f'--db: file not found: {abs_path}')
+    if _is_foreign_database(abs_path):
+        raise SystemExit(f'--db: not a MyWebIntelligence database: {abs_path}')
     if not model.DB.is_closed():
         model.DB.close()
     model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
     print(f'Using database: {abs_path}')
+
+
+def _is_foreign_database(path: str) -> bool:
+    """`model.are_foreign` on the tables of a file, read without a write.
+
+    False when they cannot be read: the command then says why, and `db setup`
+    asks again through its own connection.
+    """
+    from . import model
+    migrate_module = _migration_module()
+    if migrate_module is None:
+        return False  # Every command that opens a database refuses to run.
+    try:
+        return model.are_foreign(migrate_module.table_names(path))
+    except sqlite3.Error:
+        return False
 
 
 def _refresh_planner_statistics() -> None:
