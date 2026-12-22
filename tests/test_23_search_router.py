@@ -328,3 +328,36 @@ class TestCancelledErrorIsIsolated:
         assert [r.url for r in results] == ["https://ok.test/1"]
         assert cancelled.errors == 1
         assert cancelled.last_status == ProviderStatus.ERROR
+
+
+@pytest.mark.parametrize("name", ["brave", "serper", "tavily"])
+def test_the_key_of_a_provider_follows_no_redirection(name, monkeypatch, caplog):
+    """aiohttp takes `Authorization` alone away from a request sent on to another
+    host, and sends the body of a 307 again."""
+    import importlib
+
+    import aiohttp
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    from mwi.controller import SearchController
+    module = importlib.import_module(f"mwi.search.providers.{name}")
+    asked = []
+
+    async def answer(request):
+        asked.append(request.url.host)
+        if request.url.host == "127.0.0.1":
+            raise web.HTTPTemporaryRedirect(f"http://localhost:{request.url.port}/moved")
+        return web.json_response({})
+
+    async def run():
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", answer)
+        async with TestServer(app, host="127.0.0.1") as server, aiohttp.ClientSession() as session:
+            monkeypatch.setattr(module, "_ENDPOINT", f"http://127.0.0.1:{server.port}/search")
+            provider = dict(SearchController._all_providers())[name](api_key="k3y-0f-the-provider")
+            assert await provider.search(session, "climat") == []
+
+    asyncio.run(run())
+    assert asked == ["127.0.0.1"]
+    assert "HTTP 307" in caplog.text

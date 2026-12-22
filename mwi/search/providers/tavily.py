@@ -78,6 +78,7 @@ class TavilyProvider(BaseProvider):
                 json=body,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
+                allow_redirects=False,  # the key would follow, to another host too
             ) as resp:
                 if resp.status in (402, 429):
                     self._mark_error(
