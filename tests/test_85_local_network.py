@@ -279,7 +279,7 @@ class TestTheCommands:
         of_the_crawl = len(given)
         env_core.extract_metadata("www.example.org")
         assert of_the_crawl and len(given) == of_the_crawl + 1
-        assert all(hooks == local_network.REQUESTS_HOOKS for hooks in given)
+        assert all(hooks == fetcher.PAGE_HOOKS for hooks in given)
         env_core.extract_metadata("127.0.0.1/www.example.org")
         assert len(given) == of_the_crawl + 1
 
@@ -299,22 +299,23 @@ class TestTheCommands:
 
     def test_a_domain_page_that_led_inside_is_dropped(self, names, monkeypatch):
         answer = SimpleNamespace(status=200, url="http://192.168.1.1/login",
-                                 html="<html><title>Router</title></html>")
+                                 data=b"<html><title>Router</title></html>")
         monkeypatch.setattr(core.trafilatura, "fetch_response", lambda url, decode: answer)
         assert core._fetch_url_with_retry_and_timeout(
             "https://example.org", max_retries=1) is None
         answer.url = "https://www.example.org/"
         assert core._fetch_url_with_retry_and_timeout(
-            "https://example.org", max_retries=1) == answer.html
+            "https://example.org", max_retries=1) == answer.data.decode()
 
-    def test_requests_stops_before_a_local_address(self, one_public):
+    @pytest.mark.parametrize("hooks", [local_network.REQUESTS_HOOKS, fetcher.PAGE_HOOKS],
+                             ids=["the guard", "the guard and the size"])
+    def test_requests_stops_before_a_local_address(self, hooks, one_public):
         async def scenario(base):
             with pytest.raises(requests.RequestException, match="local network"):
                 await asyncio.to_thread(
-                    requests.get, base + "/leads-inside", timeout=5,
-                    hooks=local_network.REQUESTS_HOOKS)
+                    requests.get, base + "/leads-inside", timeout=5, hooks=hooks)
             return await asyncio.to_thread(
-                requests.get, base + "/p", timeout=5, hooks=local_network.REQUESTS_HOOKS)
+                requests.get, base + "/p", timeout=5, hooks=hooks)
 
         answer, asked = serve(scenario)
         assert answer.status_code == 200

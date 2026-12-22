@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import gzip
+import io
 import time
+import zlib
 from dataclasses import dataclass
 from typing import Any, List, Optional
 from urllib.parse import quote, urldefrag
@@ -183,6 +186,83 @@ async def read_text(response: aiohttp.ClientResponse) -> str:
         if len(body) > MAX_PAGE_BYTES:
             raise PageTooLarge()
     return decode_page(body, response.charset)
+
+
+def _bound_body(response: requests.Response, **_options: Any) -> None:
+    """Read the body of a response of `requests`, its size bounded meanwhile.
+    That of a redirection, which nobody uses, is not read."""
+    body = bytearray()
+    if response.is_redirect:
+        response.close()
+    else:
+        for chunk in response.iter_content(65536):
+            body += chunk
+            if len(body) > MAX_PAGE_BYTES:
+                response.close()
+                raise PageTooLarge()
+    # Where `requests` keeps a body once read: `content` and `text` follow.
+    response._content, response._content_consumed = bytes(body), True
+
+
+# `hooks=` of a request for a page of the web: no redirection to the local
+# network, then no body over the limit.
+PAGE_HOOKS = {'response': [local_network.REQUESTS_HOOKS['response'], _bound_body]}
+
+
+def _open_compressed(body: bytes) -> bytes:
+    """`body` decompressed once when it is a gzip or a zlib file, unchanged
+    otherwise: `handle_compressed_file` of trafilatura, its size bounded."""
+    opened = None
+    if body[:3] == b'\x1f\x8b\x08':
+        try:
+            opened = gzip.GzipFile(fileobj=io.BytesIO(body)).read(MAX_PAGE_BYTES + 1)
+        except (OSError, EOFError, zlib.error):  # a file cut or damaged
+            pass
+    if opened is None:
+        stream = zlib.decompressobj()
+        try:
+            opened = stream.decompress(body, MAX_PAGE_BYTES + 1)
+        except zlib.error:  # no zlib file: most pages
+            return body
+        if not stream.eof and len(opened) <= MAX_PAGE_BYTES:
+            return body
+    if len(opened) > MAX_PAGE_BYTES:
+        raise PageTooLarge()
+    return opened
+
+
+def download_page(url: str) -> Optional[str]:
+    """The page trafilatura downloads and decodes (`fetch_url`), less the one a
+    redirection found inside the local network, and its size bounded.
+
+    Trafilatura bounds what it receives, not what it opens when the body is
+    itself a compressed file: it is asked for the bytes, opened here.
+    """
+    # Lazy import to avoid pulling trafilatura in unrelated paths
+    import trafilatura
+    from trafilatura.utils import detect_encoding
+
+    response = trafilatura.fetch_response(url, decode=False)
+    if response is None or response.status != 200:
+        return None
+    if local_network.refused(response.url):
+        print(f"Page dropped for {redact_url(url)}: {local_network.REFUSED}")
+        return None
+    try:
+        body = _open_compressed(response.data)
+    except PageTooLarge as e:
+        print(f"Page left unread for {redact_url(url)}: {e}")
+        return None
+    page = ''
+    for encoding in detect_encoding(body):
+        try:
+            page = body.decode(encoding)
+            break
+        except (LookupError, UnicodeDecodeError):  # a wrong guess: the next one
+            continue
+    page = page or body.decode('utf-8', 'replace')
+    # The bounds `fetch_url` sets on the decoded page.
+    return page if 10 <= len(page) <= MAX_PAGE_BYTES else None
 
 
 # ---------------------------------------------------------------------------
@@ -464,8 +544,8 @@ class ArchiveOrgStrategy(FetchStrategy):
     """Wayback Machine fallback.
 
     Asks ``archive.org/wayback/available`` for the closest snapshot of
-    ``url`` and downloads it via :func:`trafilatura.fetch_url` (network
-    only — extraction stays in :mod:`mwi.core`). Honors
+    ``url`` and downloads it via :func:`download_page` (network only —
+    extraction stays in :mod:`mwi.core`). Honors
     :class:`_ArchiveOrgBreaker`: when the breaker is open, returns
     ``None`` immediately so the chain can move on.
 
@@ -488,9 +568,6 @@ class ArchiveOrgStrategy(FetchStrategy):
             print(f"Skipping archive.org fallback (breaker open) for {redact_url(url)}")
             return None
 
-        # Lazy import to avoid pulling trafilatura in unrelated paths
-        import trafilatura
-
         try:
             print(f"Trying URL-based fallback: archive.org for {redact_url(url)}")
             archive_data_url = archive_lookup_url(url)
@@ -512,7 +589,7 @@ class ArchiveOrgStrategy(FetchStrategy):
                 return None
 
             downloaded = await asyncio.wait_for(
-                asyncio.to_thread(trafilatura.fetch_url, archived_url),
+                asyncio.to_thread(download_page, archived_url),
                 timeout=self._timeout,
             )
             if not downloaded:

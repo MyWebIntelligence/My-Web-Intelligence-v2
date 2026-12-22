@@ -38,7 +38,7 @@ from .redaction import redact_text, redact_url
 # Circuit breaker and fetch pipeline live in mwi.fetcher; re-exported here
 # for backwards-compat (tests reach into core._ArchiveOrgBreaker).
 from mwi.fetcher import (  # noqa: E402,F401
-    _ArchiveOrgBreaker, archive_lookup_url, fetch_html, FetchResult, MAX_PAGE_BYTES)
+    _ArchiveOrgBreaker, archive_lookup_url, download_page, fetch_html, FetchResult, PAGE_HOOKS)
 
 # SerpAPI routing lives in mwi.serpapi_router; re-exported here for backwards-compat
 # (controller and tests still reach core.SerpApiError / core.fetch_serpapi_url_list).
@@ -1001,22 +1001,6 @@ def _timeout_handler(signum, frame):
     raise TimeoutException("Operation timed out")
 
 
-def _download_page(url: str) -> Optional[str]:
-    """`trafilatura.fetch_url`, less the page a redirection found inside the
-    local network."""
-    response = trafilatura.fetch_response(url, decode=True)
-    if response is None or response.status != 200:
-        return None
-    page = response.html
-    # The bounds `fetch_url` sets on the decoded page.
-    if not page or not 10 <= len(page) <= MAX_PAGE_BYTES:
-        return None
-    if local_network.refused(response.url):
-        print(f"Page dropped for {url}: {local_network.REFUSED}")
-        return None
-    return page
-
-
 def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: int = 3,
                                       backoff_delays: Optional[List[int]] = None) -> Optional[str]:
     """Fetch URL with timeout and retry logic using exponential backoff.
@@ -1046,7 +1030,7 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
                 old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
                 signal.alarm(timeout)
                 try:
-                    result = _download_page(url)
+                    result = download_page(url)
                     signal.alarm(0)  # Cancel the alarm
                     if result:
                         return result
@@ -1056,7 +1040,7 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
             else:
                 # Windows: Use ThreadPoolExecutor as fallback
                 with ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(_download_page, url)
+                    future = executor.submit(download_page, url)
                     result = future.result(timeout=timeout)
                     if result:
                         return result
@@ -1197,7 +1181,8 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                     requests.get(
                         domain_url_https,
                         timeout=2,
-                        allow_redirects=False).raise_for_status()
+                        allow_redirects=False,
+                        stream=True).raise_for_status()
                     effective_url = domain_url_https
                 except requests.RequestException:
                     # Narrow, not bare (D01a-3): this is only a probe to pick
@@ -1233,7 +1218,8 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                     archived_content_response = requests.get(
                         effective_url,
                         headers={"User-Agent": settings.user_agent},
-                        timeout=settings.default_timeout
+                        timeout=settings.default_timeout,
+                        hooks=PAGE_HOOKS
                     )
                     # We don't use raise_for_status() here as archive.org might
                     # return non-200 for the page itself
@@ -1280,7 +1266,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         headers={"User-Agent": settings.user_agent},
                         timeout=settings.default_timeout,
                         allow_redirects=True,  # Allow redirects to find the final page
-                        hooks=local_network.REQUESTS_HOOKS
+                        hooks=PAGE_HOOKS
                     )
                     final_status_code = str(response.status_code)
                     effective_url = response.url  # URL after redirects
@@ -1490,7 +1476,7 @@ def extract_metadata(url: str) -> dict:
         if local_network.refused(url):
             raise requests.exceptions.InvalidURL(local_network.REFUSED)
         response = requests.get(url, headers={"User-Agent": settings.user_agent}, timeout=5,
-                                hooks=local_network.REQUESTS_HOOKS)
+                                hooks=PAGE_HOOKS)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
 

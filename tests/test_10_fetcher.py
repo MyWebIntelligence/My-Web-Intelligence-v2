@@ -6,6 +6,7 @@ regressing the baseline.
 """
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import aiohttp
@@ -73,6 +74,11 @@ class _MockResponse:
 
     async def iter_chunked(self, _size):
         yield self._text.encode()
+
+
+def _snapshot(url, html):
+    """What `trafilatura.fetch_response` returns for a page."""
+    return SimpleNamespace(status=200, url=url, data=html.encode())
 
 
 class _MockSession:
@@ -167,7 +173,7 @@ class TestArchiveOrgStrategy:
         assert result is None
 
     def test_returns_html_when_snapshot_available(self):
-        # Mock both: requests.get for /wayback/available, trafilatura.fetch_url for snapshot
+        # Mock both: requests.get for /wayback/available, trafilatura.fetch_response for snapshot
         snapshot_url = 'https://web.archive.org/web/20210101000000/https://x.test/'
         snapshot_html = '<html><body>archived</body></html>'
 
@@ -179,7 +185,7 @@ class TestArchiveOrgStrategy:
                 return {'archived_snapshots': {'closest': {'url': snapshot_url}}}
 
         with patch('mwi.fetcher.requests.get', return_value=_MockArchiveResp()):
-            with patch('trafilatura.fetch_url', return_value=snapshot_html):
+            with patch('trafilatura.fetch_response', return_value=_snapshot(snapshot_url, snapshot_html)):
                 result = run(ArchiveOrgStrategy().fetch('https://x.test'))
         assert result is not None
         assert result.html == snapshot_html
@@ -259,7 +265,7 @@ class TestFetchHtmlOrchestrator:
 
         with patch.object(CurlCffiStrategy, 'fetch', curl_also_refused):
             with patch('mwi.fetcher.requests.get', return_value=_MockArchiveResp()):
-                with patch('trafilatura.fetch_url', return_value=snapshot_html):
+                with patch('trafilatura.fetch_response', return_value=_snapshot(snapshot_url, snapshot_html)):
                     result = run(fetch_html('https://forb.test', session=session))
         assert result.status_code == '200'           # rescue status reported
         assert result.html == snapshot_html          # archive's HTML
