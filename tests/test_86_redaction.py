@@ -273,6 +273,80 @@ class TestTheCommands:
         assert "Crawling expression" in out and "Error crawling" in out
         assert model.Expression.get().url == stored
 
+    @pytest.mark.parametrize("case", [
+        "read", "read by the archive", "read directly", "all fail", "all raise", "refused",
+        "not saved", "not HTML", "empty", "unreadable metadata", "not processed"])
+    def test_the_crawl_of_a_domain(self, fresh_db, monkeypatch, capsys, case):
+        """A name may hold credentials: it is the whole authority of an address."""
+        core, model = fresh_db["core"], fresh_db["model"]
+        name = "ana:hunter2@x.org"
+        model.Domain.create(name=name)
+        page = "" if case == "empty" else "<html><body><p>Bonjour</p></body></html>"
+        raises = case == "all raise"
+
+        def read(url, timeout=None):
+            if raises:
+                raise RuntimeError(f"for {url}")
+            return None if case in ("all fail", "read by the archive", "read directly",
+                                    "not HTML") else page
+
+        def get(url, **options):
+            if raises:
+                raise (requests.Timeout if "http://" in url else RuntimeError)(f"for {url}")
+            found = {"archived_snapshots": {"closest": {
+                "available": True, "url": f"https://web.archive.org/web/1/https://{name}/"}}}
+            kind = "text/plain" if case in ("all fail", "not HTML") else "text/html"
+            return SimpleNamespace(
+                url=url, text=page, status_code=200, ok=True, headers={"Content-Type": kind},
+                json=lambda: found if case in ("read by the archive", "not HTML") else {},
+                raise_for_status=lambda: None)
+
+        def fails(*_args, **_options):
+            raise ValueError(f"for https://{name}/")
+        monkeypatch.setattr(core, "_fetch_url_with_retry_and_timeout", read)
+        monkeypatch.setattr(core.requests, "get", get)
+        if case == "refused":
+            monkeypatch.setattr(core.local_network, "refused", lambda _url: True)
+        elif case == "not saved":
+            monkeypatch.setattr(core, "_restore_hand_edits", fails)
+        elif case == "unreadable metadata":
+            monkeypatch.setattr(core.trafilatura, "extract_metadata", fails)
+        elif case == "not processed":
+            monkeypatch.setattr(core, "get_title", fails)
+        core.crawl_domains()
+        if case == "empty":
+            core.process_domain_content(model.Domain.get(), page, f"https://{name}", "TEST")
+        assert "***@x.org" in self._clean(capsys.readouterr().out)
+        stored = model.Domain.get()
+        assert stored.name == name
+        if case in ("read", "read by the archive", "read directly"):
+            assert stored.title == f"Website: {name}"  # the base keeps it whole
+
+    def test_a_domain_that_changes_its_name(self, fresh_db, capsys):
+        core, model = fresh_db["core"], fresh_db["model"]
+        land = model.Land.create(name="l", description="d", lang="fr")
+        old = model.Domain.create(name="bob:hunter2@old.org")
+        for url in (self.URL, "https://www.youtube.com/@someone"):
+            model.Expression.create(land=land, domain=old, url=url)
+        core.update_heuristic(only_listed=False, dry_run=True)
+        core.update_heuristic(only_listed=False)
+        out = self._clean(capsys.readouterr().out)
+        assert out.count("'***@old.org' -> '***@x.org'") == 4
+        assert "ana:hunter2@x.org" in {row.name for row in model.Domain.select()}
+
+    def test_the_repair_of_an_archived_domain(self, fresh_db, monkeypatch, capsys):
+        model, controller = fresh_db["model"], fresh_db["controller"]
+        land = model.Land.create(name="l", description="d", lang="fr")
+        archive = model.Domain.create(name="web.archive.org")
+        model.Expression.create(land=land, domain=archive,
+                                url=f"https://web.archive.org/web/2020/{self.URL}")
+        for dryrun in (True, False):
+            controller.DbController.fix_archive_domains(SimpleNamespace(dryrun=dryrun))
+        out = self._clean(capsys.readouterr().out)
+        assert "Would create new domain: ***@x.org" in out
+        assert "Created new domain: ***@x.org" in out
+        assert "ana:hunter2@x.org" in {row.name for row in model.Domain.select()}
+
     def test_land_addurl_and_normalize(self, fresh_db, capsys):
         model, controller = fresh_db["model"], fresh_db["controller"]
         land = model.Land.create(name="l", description="d", lang="fr")

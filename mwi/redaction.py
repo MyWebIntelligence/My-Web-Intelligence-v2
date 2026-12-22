@@ -84,6 +84,12 @@ def redact_url(url: Any) -> str:
     return _redact(str(url), '')
 
 
+def redact_domain(name: Any) -> str:
+    """The name of a domain as it may be shown: it is what an address puts after
+    `://`, the `user:password@` included."""
+    return redact_url(f'https://{name}')[len('https://'):]
+
+
 def redact_text(text: Any) -> str:
     """A text as it may be shown, an exception for example: the addresses it
     quotes end at a blank, a double quote or an angle bracket."""

@@ -32,7 +32,7 @@ from . import body_links, link_context, local_network, shorteners
 from . import model
 from .export import DEFAULT_LINK_PROFILE, Export
 from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
-from .redaction import redact_text, redact_url
+from .redaction import redact_domain, redact_text, redact_url
 
 
 # Circuit breaker and fetch pipeline live in mwi.fetcher; re-exported here
@@ -1141,6 +1141,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
     for domain in list(domains_query):
         domain_url_https = f"https://{domain.name}"
         domain_url_http = f"http://{domain.name}"
+        shown = redact_domain(domain.name)
         html_content = None
         effective_url = None
         source_method = None
@@ -1152,14 +1153,14 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         domain.keywords = None
 
         if local_network.refused(domain_url_https):
-            print(f"Domain {domain.name} not read: {local_network.REFUSED}")
+            print(f"Domain {shown} not read: {local_network.REFUSED}")
             domain.fetched_at = model.datetime.datetime.now()
             domain.http_status = "000"
             _save_domain(domain)
             continue
 
         # Attempt 1: Trafilatura (tries HTTPS then HTTP internally if not specified)
-        print(f"Attempting Trafilatura for {domain.name} ({domain_url_https})")
+        print(f"Attempting Trafilatura for {shown} ({redact_url(domain_url_https)})")
         try:
             # Use retry and timeout wrapper to prevent infinite blocking
             downloaded = _fetch_url_with_retry_and_timeout(
@@ -1193,16 +1194,16 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
 
                 final_status_code = "200"  # Assume success if trafilatura returned content
                 source_method = "TRAFILATURA"
-                print(f"Trafilatura success for {domain.name} (URL: {redact_url(effective_url)})")
+                print(f"Trafilatura success for {shown} (URL: {redact_url(effective_url)})")
             else:
-                print(f"Trafilatura failed to fetch content for {domain.name}")
+                print(f"Trafilatura failed to fetch content for {shown}")
         except Exception as e_trafi:
-            print(f"Trafilatura exception for {domain.name}: {redact_text(e_trafi)}")
+            print(f"Trafilatura exception for {shown}: {redact_text(e_trafi)}")
             final_status_code = "ERR_TRAFI"
 
         # Attempt 2: Archive.org (if Trafilatura failed)
         if not html_content:
-            print(f"Attempting Archive.org for {domain.name}")
+            print(f"Attempting Archive.org for {shown}")
             try:
                 # Prefer HTTPS for archive.org lookup, but it handles redirects
                 archive_data_url = archive_lookup_url(domain_url_https)
@@ -1234,30 +1235,30 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         html_content = archived_content_response.text
                         source_method = "ARCHIVE_ORG"
                         print(
-                            f"Archive.org success for {domain.name} (Status: {final_status_code})")
+                            f"Archive.org success for {shown} (Status: {final_status_code})")
                     else:
                         print(
-                            f"Archive.org content for {domain.name} not HTML: "
+                            f"Archive.org content for {shown} not HTML: "
                             f"{archived_content_response.headers.get('Content-Type')}")
                         # If status was ok but not html
                         if not final_status_code or final_status_code == '200':
                             final_status_code = "ARC_NO_HTML"
                 else:
-                    print(f"No suitable archive found for {domain.name}")
+                    print(f"No suitable archive found for {shown}")
                     final_status_code = "ERR_ARCHIVE_NF"  # Not Found
             except requests.exceptions.Timeout:
-                print(f"Archive.org timeout for {domain.name}")
+                print(f"Archive.org timeout for {shown}")
                 final_status_code = "ERR_ARCHIVE_TO"
             except requests.exceptions.RequestException as e_arc_req:
-                print(f"Archive.org request exception for {domain.name}: {redact_text(e_arc_req)}")
+                print(f"Archive.org request exception for {shown}: {redact_text(e_arc_req)}")
                 final_status_code = "ERR_ARCHIVE_REQ"
             except Exception as e_archive:
-                print(f"Archive.org general exception for {domain.name}: {redact_text(e_archive)}")
+                print(f"Archive.org general exception for {shown}: {redact_text(e_archive)}")
                 final_status_code = "ERR_ARCHIVE"
 
         # Attempt 3: Direct Requests (if Trafilatura and Archive.org failed)
         if not html_content:
-            print(f"Attempting direct requests for {domain.name}")
+            print(f"Attempting direct requests for {shown}")
             urls_to_try = [domain_url_https, domain_url_http]
             for current_url_to_try in urls_to_try:
                 try:
@@ -1276,27 +1277,27 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         html_content = response.text
                         source_method = "REQUESTS"
                         print(
-                            f"Direct request success for {domain.name} "
+                            f"Direct request success for {shown} "
                             f"(URL: {redact_url(effective_url)}, "
                             f"Status: {final_status_code})")
                         break  # Success, no need to try other URL
                     else:
                         print(
-                            f"Direct request for {current_url_to_try} failed or not HTML. Status: "
-                            f"{final_status_code}, Content-Type: "
+                            f"Direct request for {redact_url(current_url_to_try)} failed or "
+                            f"not HTML. Status: {final_status_code}, Content-Type: "
                             f"{response.headers.get('Content-Type')}")
                         if response.ok and not (
                                 'text/html' in response.headers.get('Content-Type', '').lower()):
                             final_status_code = "REQ_NO_HTML"  # Mark as non-HTML success
                 except requests.exceptions.Timeout:
-                    print(f"Direct request timeout for {current_url_to_try}")
+                    print(f"Direct request timeout for {redact_url(current_url_to_try)}")
                     final_status_code = "000"
                 except requests.exceptions.RequestException as e_req:
-                    print(f"Direct request exception for {current_url_to_try}: "
+                    print(f"Direct request exception for {redact_url(current_url_to_try)}: "
                           f"{redact_text(e_req)}")
                     final_status_code = "000"
                 except Exception as e_direct:  # Catch any other unexpected errors
-                    print(f"Direct request general exception for {current_url_to_try}: "
+                    print(f"Direct request general exception for {redact_url(current_url_to_try)}: "
                           f"{redact_text(e_direct)}")
                     final_status_code = "ERR_UNKNOWN"
                 # If all attempts failed without setting a status
@@ -1313,14 +1314,14 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                     html_content,
                     effective_url or domain_url_https,
                     source_method)
-                print(f"Domain {domain.name} processed successfully via {source_method}.")
+                print(f"Domain {shown} processed successfully via {source_method}.")
                 processed_count += 1
             except Exception as e_proc:
-                print(f"Error processing content for domain {domain.name}: {redact_text(e_proc)}")
+                print(f"Error processing content for domain {shown}: {redact_text(e_proc)}")
                 domain.http_status = "ERR_PROCESS"  # Mark as processing error
         else:
             print(
-                f"Failed to fetch HTML for domain {domain.name} after all attempts. Final status: "
+                f"Failed to fetch HTML for domain {shown} after all attempts. Final status: "
                 f"{domain.http_status}")
             # Ensure some basic info if all fails
             domain.title = None  # Set to None as per the initial request
@@ -1336,7 +1337,8 @@ def _save_domain(domain: model.Domain) -> None:
         _restore_hand_edits(domain)
         domain.save()
     except Exception as e_save:
-        print(f"CRITICAL: Failed to save domain {domain.name}: {e_save}")
+        print(f"CRITICAL: Failed to save domain {redact_domain(domain.name)}: "
+              f"{redact_text(e_save)}")
         # Potentially log this more severely or handle retry
 
 
@@ -1361,6 +1363,8 @@ def process_domain_content(domain: model.Domain, html_content: str,
         - Updates domain.title, domain.description, and domain.keywords fields.
         - Prints extraction results for debugging.
     """
+    shown = redact_domain(domain.name)
+
     # 1. Use BeautifulSoup based helpers (og: twitter: schema: etc.)
     soup = BeautifulSoup(html_content, 'html.parser')
     bs_title = get_title(soup)
@@ -1383,12 +1387,12 @@ def process_domain_content(domain: model.Domain, html_content: str,
                     trafi_keywords_list = meta_object.tags
         else:
             print(
-                f"HTML content is empty for {domain.name} ({redact_url(effective_url)}), "
+                f"HTML content is empty for {shown} ({redact_url(effective_url)}), "
                 f"skipping trafilatura metadata.")
 
     except Exception as e_t_meta:
         print(
-            f"Error during trafilatura.extract_metadata for {domain.name} "
+            f"Error during trafilatura.extract_metadata for {shown} "
             f"({redact_url(effective_url)}): {redact_text(e_t_meta)}")
 
     # 3. Combine results
@@ -1403,7 +1407,7 @@ def process_domain_content(domain: model.Domain, html_content: str,
     elif bs_keywords:  # Only use bs_keywords if trafilatura didn't provide any
         final_keywords_str = bs_keywords
 
-    print(f"Metadata from '{source_method}' for {domain.name} (URL: {redact_url(effective_url)}):\n"
+    print(f"Metadata from '{source_method}' for {shown} (URL: {redact_url(effective_url)}):\n"
           f"  BS: title={bool(bs_title)}, desc={bool(bs_description)}, keyw={bool(bs_keywords)}\n"
           f"  Trafi: title={bool(trafi_title)}, desc={bool(trafi_description)}, "
           f"tags={bool(trafi_keywords_list)}")
@@ -1415,9 +1419,12 @@ def process_domain_content(domain: model.Domain, html_content: str,
     # Fallback title if still nothing
     domain.title = domain.title or f"Website: {domain.name}"
 
-    print(f"Final domain metadata for {domain.name}: title='{(domain.title or '')[:50]}...', "
-          f"description='{(domain.description or '')[:50]}...', "
-          f"keywords='{(domain.keywords or '')[:50]}...'")
+    # Masked before it is cut: half an address no longer shows where its password ends.
+    title, description, keywords = (
+        redact_text((field or '').replace(domain.name, shown))[:50]
+        for field in (domain.title, domain.description, domain.keywords))
+    print(f"Final domain metadata for {shown}: title='{title}...', "
+          f"description='{description}...', keywords='{keywords}...'")
 
 
 def get_meta_content(soup: BeautifulSoup, name: str) -> str:
@@ -4250,6 +4257,9 @@ def update_heuristic(land: Optional[model.Land] = None, *,
     def _old_name(expr) -> Optional[str]:
         return (domains.get(expr.domain_id) or {}).get('name')
 
+    def _shown(name: Optional[str]) -> Optional[str]:
+        return None if name is None else redact_domain(name)
+
     verb = "would change (dry-run — nothing written)" if dry_run else "updated"
     print(f"{len(pending)} domain(s) {verb}")
     if pending:
@@ -4260,10 +4270,11 @@ def update_heuristic(land: Optional[model.Land] = None, *,
         top = sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))[:25]
         print("  transitions (old -> new : count):")
         for (old, new), n in top:
-            print(f"    {n:>5}  {old!r} -> {new!r}")
+            print(f"    {n:>5}  {_shown(old)!r} -> {_shown(new)!r}")
         print(f"  samples ({min(20, len(pending))}):")
         for expr, new_domain in pending[:20]:
-            print(f"    {_old_name(expr)!r} -> {new_domain!r}   {redact_url(expr.url)}")
+            print(f"    {_shown(_old_name(expr))!r} -> {_shown(new_domain)!r}   "
+                  f"{redact_url(expr.url)}")
 
     if dry_run:
         return len(pending)

@@ -18,7 +18,7 @@ from . import local_network
 from . import model
 from . import trash
 from .export import LinkProfileError, _link_profiles
-from .redaction import redact_text, redact_url
+from .redaction import redact_domain, redact_text, redact_url
 
 
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
@@ -510,12 +510,12 @@ class DbController:
                         model.Domain.name == real_domain_name)
                     domain_cache[real_domain_name] = real_domain
                     if real_domain is None:
-                        print(f"  Would create new domain: {real_domain_name}")
+                        print(f"  Would create new domain: {redact_domain(real_domain_name)}")
                 else:
                     real_domain, created = model.Domain.get_or_create(name=real_domain_name)
                     domain_cache[real_domain_name] = real_domain
                     if created:
-                        print(f"  Created new domain: {real_domain_name}")
+                        print(f"  Created new domain: {redact_domain(real_domain_name)}")
 
                 # Update the expression using a direct SQL update to avoid loading all columns
                 # Also reset seorank to NULL so it can be re-fetched with the unwrapped URL
