@@ -4,6 +4,7 @@ a file it cannot read, a database of another program, a merge nobody reviewed.
 import os
 import sqlite3
 
+import peewee
 import pytest
 
 from tests.test_45_exit_code import _run_mywi
@@ -57,6 +58,111 @@ class TestNameOfANewLand:
         assert lands.list(core.Namespace(name=name)) == 1
         assert name in capsys.readouterr().out
         assert lands.export(core.Namespace(name=name, type="pagecsv", minrel=0)) == 1
+
+
+class TestPathThatCannotBeRead:
+
+    @pytest.mark.parametrize("kind", ["absent", "folder", "binary", "forbidden"])
+    def test_one_line_and_nothing_added(self, fresh_db, tmp_path, capsys, kind):
+        model, core = fresh_db["model"], fresh_db["core"]
+        model.Land.create(name="l", description="d")
+        path = tmp_path / "urls.txt"
+        if kind == "folder":
+            path.mkdir()
+        elif kind == "binary":
+            path.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+        elif kind == "forbidden":
+            path.write_text("https://a.eu/p\n")
+            path.chmod(0)
+            if os.access(path, os.R_OK):
+                pytest.skip("this account reads every file")
+        capsys.readouterr()
+
+        ret = fresh_db["controller"].LandController.addurl(
+            core.Namespace(land="l", urls="https://a.eu/typed", path=str(path)))
+
+        captured = capsys.readouterr()
+        assert ret == 0
+        assert captured.err.startswith("--path: cannot read the file (")
+        assert captured.err.count("\n") == 1
+        assert model.Expression.select().count() == 0
+
+    @pytest.mark.parametrize("line", ["9" * 5000, "9" * 19], ids=["5000 digits", "19 digits"])
+    def test_a_number_no_page_can_have(self, tmp_path, capsys, line):
+        """The other files of --path hold numbers: Python refuses to read the
+        first one, SQLite to take the second."""
+        from mwi import core
+        path = tmp_path / "ids.txt"
+        path.write_text("1\n%s\n" % line)
+
+        assert core.read_ids_file(str(path)) is None
+        assert "every line must be a positive number" in capsys.readouterr().out
+
+    def test_in_a_real_process(self, fresh_db, tmp_path):
+        fresh_db["model"].Land.create(name="l", description="d")
+
+        proc = _run_mywi(["land", "addurl", "--land=l",
+                          "--path=%s" % (tmp_path / "absent.txt")], _db_path(fresh_db))
+
+        assert proc.returncode == 1
+        assert proc.stderr == "--path: cannot read the file (FileNotFoundError)\n"
+
+
+class TestDatabaseErrorsReachingMain:
+
+    @pytest.mark.parametrize("error", [
+        peewee.OperationalError("database is locked"),
+        peewee.OperationalError("attempt to write a readonly database"),
+        peewee.OperationalError("database or disk is full"),
+        peewee.OperationalError("disk I/O error"),
+        peewee.OperationalError("unable to open database file"),
+        peewee.DatabaseError("file is not a database"),
+        peewee.DatabaseError("database disk image is malformed"),
+        sqlite3.OperationalError("database is locked"),
+        sqlite3.DatabaseError("malformed database schema (x)"),
+    ], ids=str)
+    def test_the_state_of_the_file_is_one_line(self, monkeypatch, capsys, error):
+        import mywi
+        from mwi import cli
+
+        def fail():
+            raise error
+        monkeypatch.setattr(cli, "command_input", fail)
+
+        assert mywi.main() == 1
+        captured = capsys.readouterr()
+        assert captured.err == "Database error: %s\n" % error
+        assert captured.out == ""
+
+    @pytest.mark.parametrize("error", [
+        TypeError("unsupported operand"),
+        ValueError("not a usage error"),
+        peewee.IntegrityError("NOT NULL constraint failed: land.name"),
+        peewee.OperationalError("no such column: nmae"),
+        peewee.OperationalError('near "SELCT": syntax error'),
+        sqlite3.ProgrammingError("Cannot operate on a closed database."),
+    ], ids=str)
+    def test_a_defect_of_the_code_keeps_its_traceback(self, monkeypatch, error):
+        import mywi
+        from mwi import cli
+
+        def fail():
+            raise error
+        monkeypatch.setattr(cli, "command_input", fail)
+
+        with pytest.raises(type(error)):
+            mywi.main()
+
+    def test_setup_on_a_text_file(self, fresh_db, tmp_path):
+        """`db setup` reads no schema level first: the error reached the shell."""
+        path = tmp_path / "notes.db"
+        path.write_text("not a database\n" * 8)
+
+        proc = _run_mywi(["db", "setup"], path, stdin="Y\n")
+
+        assert proc.returncode == 1
+        assert proc.stderr == "Database error: file is not a database\n"
+        assert path.read_text() == "not a database\n" * 8
 
 
 def _accounts_database(path):

@@ -309,7 +309,7 @@ command reached its end.
 | Code | Meaning |
 |------|---------|
 | 0 | The work was done, or there was nothing to do (`land list` on a database without land, a `land crawl` with no page left to fetch). |
-| 1 | A land not found (`land list --name=<absent>` included), a land name already taken (`Land "<name>" already exists`), a value refused (an unknown export type), a confirmation refused or a closed stdin (`Aborted (no input)`), an export without a record (`No records to export`; the file is written all the same), a run where every unit attempted failed, a write lost to a locked database, a `--db` file not found, an unhandled exception. |
+| 1 | A land not found (`land list --name=<absent>` included), a land name already taken (`Land "<name>" already exists`), a value refused (an unknown export type, a name no new land can take), a confirmation refused or a closed stdin (`Aborted (no input)`), an export without a record (`No records to export`; the file is written all the same), a run where every unit attempted failed, a write lost to a locked database, a `--db` file not found or of another program, a `--path` file that cannot be read, an error on the database file (locked, read-only, full, damaged: one line on stderr, `Database error: <reason>`), any other unhandled exception, with its traceback. |
 | 2 | A usage error, reported by argparse (an unknown option, a missing value) or by the engine (an unknown object or verb, a missing sub-verb, a required argument absent): one line on stderr, such as `Invalid object nope`, without a traceback. |
 
 A partial failure exits `0` with its count: when some units fail and at
@@ -512,7 +512,9 @@ the land already holds after normalization, before the call or given twice
 in it. A refused URL is not crawlable (not http(s), binary extension,
 address of the local network) or was removed from this land (trash or
 exclusion register). A line of the file that is no http(s) address is
-named by its number, its text is not printed. The command fails
+named by its number, its text is not printed. A file that cannot be read
+(absent, a folder, not UTF-8 text) adds nothing and exits `1`, on one line of
+stderr: `--path: cannot read the file (<reason>)`. The command fails
 (exit `1`) when URLs are given and every one is refused; a run whose URLs
 are all already in the land succeeds.
 

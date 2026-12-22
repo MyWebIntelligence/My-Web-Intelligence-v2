@@ -4131,7 +4131,9 @@ def read_ids_file(file_path: Optional[str]) -> Optional[List[int]]:
     except (OSError, UnicodeDecodeError) as exc:
         print('--path: cannot read the file (%s)' % exc.__class__.__name__)
         return None
-    if not all(line.isascii() and line.isdigit() and int(line) > 0 for line in lines):
+    # Under 19 digits: a longer number is no row of SQLite, and may not be read.
+    if not all(line.isascii() and line.isdigit() and len(line) < 19 and int(line) > 0
+               for line in lines):
         print('--path: every line must be a positive number')
         return None
     if not lines:

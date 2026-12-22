@@ -311,7 +311,7 @@ seulement que la commande est allée à son terme.
 | Code | Sens |
 |------|------|
 | 0 | Le travail est fait, ou il n'y avait rien à faire (`land list` sur une base sans land, un `land crawl` sans page restant à récupérer). |
-| 1 | Un land introuvable (`land list --name=<absent>` compris), un nom de land déjà pris (`Land "<nom>" already exists`), une valeur refusée (un type d'export inconnu), une confirmation refusée ou une entrée standard fermée (`Aborted (no input)`), un export sans enregistrement (`No records to export` ; le fichier est écrit quand même), une exécution dont toutes les unités tentées ont échoué, une écriture perdue sur une base verrouillée, un fichier `--db` introuvable, une exception non rattrapée. |
+| 1 | Un land introuvable (`land list --name=<absent>` compris), un nom de land déjà pris (`Land "<nom>" already exists`), une valeur refusée (un type d'export inconnu, un nom qu'un nouveau land ne peut prendre), une confirmation refusée ou une entrée standard fermée (`Aborted (no input)`), un export sans enregistrement (`No records to export` ; le fichier est écrit quand même), une exécution dont toutes les unités tentées ont échoué, une écriture perdue sur une base verrouillée, un fichier `--db` introuvable ou d'un autre programme, un fichier `--path` illisible, une erreur sur le fichier de la base (verrouillé, en lecture seule, plein, abîmé : une ligne sur stderr, `Database error: <raison>`), toute autre exception non rattrapée, avec sa trace. |
 | 2 | Une erreur d'usage, signalée par argparse (une option inconnue, une valeur manquante) ou par le moteur (un objet ou un verbe inconnu, un sous-verbe manquant, un argument requis absent) : une ligne sur stderr, comme `Invalid object nope`, sans trace Python. |
 
 Un échec partiel sort en `0` avec son compte : quand des unités échouent
@@ -518,6 +518,9 @@ donnée deux fois dans le même appel. Une URL refusée n'est pas crawlable
 (hors http(s), extension binaire, adresse du réseau local) ou a été retirée de
 ce land (corbeille ou registre d'exclusion). Une ligne du fichier qui n'est pas
 une adresse http(s) est désignée par son numéro, son texte n'est pas imprimé.
+Un fichier illisible (absent, dossier, texte qui n'est pas en UTF-8) n'ajoute
+rien et sort en `1`, sur une ligne de stderr :
+`--path: cannot read the file (<raison>)`.
 La commande échoue (sortie `1`) quand des URL sont
 données et que toutes sont refusées ; un passage dont toutes les URL sont
 déjà dans le land réussit.

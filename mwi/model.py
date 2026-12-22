@@ -6,6 +6,7 @@ from os import path
 import settings
 import datetime
 import json
+import sqlite3
 from peewee import (
     SqliteDatabase,
     Model,
@@ -18,6 +19,7 @@ from peewee import (
     BooleanField,
     FloatField,
     BlobField,
+    DatabaseError,
     OperationalError,
     SQL,
     fn,
@@ -66,6 +68,24 @@ def is_lock_error(exc: BaseException) -> bool:
     row being processed.
     """
     return isinstance(exc, OperationalError) and 'locked' in str(exc)
+
+
+# What SQLite says of the file or of its state, never of a statement.
+_FILE_ERRORS = ('locked', 'readonly database', 'disk I/O error', 'is full',
+                'unable to open', 'not a database', 'image is malformed',
+                'malformed database schema')
+
+
+def is_file_error(exc: BaseException) -> bool:
+    """Tell an error on the database file from a defect of the code.
+
+    True for a file that is locked, read-only, full, damaged, unreadable or
+    no database, raised by Peewee or by `sqlite3`. False for a wrong
+    statement (`no such column`) and a broken constraint: `mywi.main` leaves
+    these their traceback.
+    """
+    return (isinstance(exc, (DatabaseError, sqlite3.DatabaseError))
+            and any(said in str(exc) for said in _FILE_ERRORS))
 
 
 class BaseModel(Model):

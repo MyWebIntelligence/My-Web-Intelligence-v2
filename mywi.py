@@ -14,11 +14,13 @@ def main() -> int:
     land not found, a land name already taken, a value refused, a cancelled
     confirmation (decision D-13) or a closed stdin (`Aborted (no input)`),
     an export without a record, a run where every unit attempted failed, a
-    write lost to a lock, a `--db` file not found or an unhandled
-    exception. 2 for a usage error: argparse exits with it on its own, and
-    the engine's `core.UsageError` (an unknown object or verb, a missing
-    sub-verb, a required argument absent) is caught here, its message
-    written on stderr without a traceback.
+    write lost to a lock, a `--db` file not found or of another program, or
+    an unhandled exception. An error on the database file (locked, read-only,
+    full, damaged: `model.is_file_error`) is one line on stderr; every other
+    exception keeps its traceback. 2 for a usage error: argparse exits with
+    it on its own, and the engine's `core.UsageError` (an unknown object or
+    verb, a missing sub-verb, a required argument absent) is caught here, its
+    message written on stderr without a traceback.
 
     Fail-safe on purpose: anything that is not an explicit 1 is a failure, so
     a controller that forgets to return cannot pass for a success.
@@ -45,11 +47,17 @@ def main() -> int:
 
     from mwi import cli
     from mwi.core import UsageError
+    from mwi.model import is_file_error
     try:
         return 0 if cli.command_input() == 1 else 1
     except UsageError as error:
         print(error, file=sys.stderr)
         return 2
+    except Exception as error:
+        if not is_file_error(error):
+            raise
+        print('Database error: %s' % error, file=sys.stderr)
+        return 1
 
 
 if __name__ == '__main__':

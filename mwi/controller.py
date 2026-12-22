@@ -1659,8 +1659,10 @@ class LandController:
         Returns:
             int: 1 if URLs were processed successfully, none given included
                 and URLs already in the land included (a replay is not a
-                failure), 0 if land not found or if URLs were given and every
-                one was refused (not crawlable, or removed from this land).
+                failure), 0 if land not found, if the file cannot be read
+                (one line on stderr, nothing added) or if URLs were given and
+                every one was refused (not crawlable, or removed from this
+                land).
 
         Notes:
             URLs from the file are read line by line with UTF-8 encoding, so
@@ -1686,9 +1688,14 @@ class LandController:
             if args.urls:
                 urls += [(url, None) for url in core.split_arg(args.urls)]
             if args.path:
-                with open(args.path, 'r', encoding='utf-8') as file:
-                    urls += [(text, number) for number, text
-                             in enumerate(file.read().splitlines(), 1)]
+                try:
+                    with open(args.path, 'r', encoding='utf-8') as file:
+                        urls += [(text, number) for number, text
+                                 in enumerate(file.read().splitlines(), 1)]
+                except (OSError, UnicodeDecodeError) as exc:
+                    print('--path: cannot read the file (%s)' % exc.__class__.__name__,
+                          file=sys.stderr)
+                    return 0
             for url, line in urls:
                 # A blank line of the file is not a URL given.
                 if not url.strip():
