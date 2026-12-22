@@ -44,10 +44,19 @@ from .redaction import redact_domain
 
 REFUSED = 'address of the local network, refused'
 
-# IPv6 blocks whose last 32 bits are the IPv4 address reached, which the
-# standard library takes for public whatever they carry.
+# The blocks that are not of the public internet, those of `node_guard.js`:
+# `is_global` of the standard library is not the same in every Python.
+_LOCAL_BLOCKS = tuple(ipaddress.ip_network(block) for block in (
+    '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+    '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15',
+    '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
+    '2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20'))
+
+# The public internet of IPv6, and the blocks whose last 32 bits are the IPv4
+# address reached.
+_GLOBAL_IPV6 = ipaddress.IPv6Network('2000::/3')
 _IPV4_CARRIERS = tuple(ipaddress.IPv6Network(block) for block in (
-    '::/96', '::ffff:0:0:0/96', '64:ff9b::/96'))
+    '::/96', '::ffff:0:0/96', '::ffff:0:0:0/96', '64:ff9b::/96'))
 
 # The slashes a browser reads between the scheme and the host, however many.
 _SLASHES = re.compile(r'^\s*(https?):[/\\]*', re.IGNORECASE)
@@ -64,12 +73,11 @@ def is_local_address(address: str) -> bool:
     """True unless `address`, an IP address, is one of the public internet."""
     ip: Union[ipaddress.IPv4Address, ipaddress.IPv6Address] = ipaddress.ip_address(
         address.split('%', 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        elif any(ip in block for block in _IPV4_CARRIERS):
-            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-    return ip.is_multicast or not ip.is_global
+    if any(ip in block for block in _IPV4_CARRIERS):
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    elif ip.version == 6 and ip not in _GLOBAL_IPV6:
+        return True
+    return any(ip in block for block in _LOCAL_BLOCKS)
 
 
 def refused_host(host: Optional[str]) -> bool:

@@ -29,6 +29,8 @@ LOCAL = [
     "LOCALHOST.", "box.localhost", "0.0.0.0", "10.0.0.1", "172.16.3.4",
     "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "::1", "::",
     "fe80::1", "fd00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+    # Python 3.10 and 3.11 take the first four for public ones, and every version the last.
+    "64:ff9b:1::1", "2002:7f00:1::", "192.0.0.8", "3fff::1", "fec0::1",
     "unix",  # Mercury Parser reads http://unix:/a/file:/path on a socket of the machine
     # The clients decode the host: %XX, then for a browser or curl the letters of Unicode.
     "%31%32%37.0.0.1", "localhos%74", "127%2e0%2e0%2e1", "\uff11\uff12\uff17.0.0.1",
@@ -604,6 +606,10 @@ class TestNode:
             "fe80::1%en0", "192.0.2.1", "198.18.0.1", "240.0.0.1", "255.255.255.255",
             "172.32.0.1", "100.128.0.1", "11.0.0.1", "2001:db8::1", "ff02::1",
             "2a00:1450:4007:80e::200e", "::ffff:8.8.8.8", "::ffff:0:10.0.0.1"]
+        for block in (*local_network._LOCAL_BLOCKS, *local_network._IPV4_CARRIERS):
+            for edge in (block[0], block[-1]):
+                given += [str(edge + step) for step in (-1, 0, 1)
+                          if 0 <= int(edge) + step < 2 ** edge.max_prefixlen]
         out = subprocess.run(["node", str(script), str(local_network.NODE_GUARD), *given],
                              capture_output=True, text=True, check=True).stdout
         assert dict(zip(given, json.loads(out))) == {
