@@ -11,6 +11,7 @@ an in-memory router with a fake provider — no HTTP. We exercise:
 from __future__ import annotations
 
 import json
+import re
 from typing import List
 
 import pytest
@@ -213,6 +214,39 @@ def test_search_check_lists_all_providers(land_fixture, capsys, monkeypatch):
         assert name in out
     # SearXNG always reports configured (no key).
     assert "searxng" in out
+
+
+@pytest.mark.parametrize("address, public", [
+    ("http://searx.example.org", True),
+    ("HTTP://searx.example.org:8888/", True),
+    ("http://93.184.216.34:8888", True),
+    ("https://searx.example.org", False),
+    ("http://localhost:8888", False),
+    ("http://127.0.0.1:8888", False),
+    ("http://192.168.1.20:8888", False),
+    ("http://searxng:8080", False),        # a service of Docker Compose
+    ("http://unknown.example.org", False),  # does not resolve
+    ("http://[broken", False),
+])
+@pytest.mark.parametrize("crawl_of_an_intranet", [False, True])
+def test_search_check_warns_of_queries_sent_in_clear(
+        address, public, crawl_of_an_intranet, land_fixture, capsys, monkeypatch):
+    from mwi import local_network
+    known = {"searx.example.org": ["93.184.216.34"], "searxng": ["172.18.0.2"],
+             "localhost": ["::1", "127.0.0.1"], "unknown.example.org": []}
+    monkeypatch.setattr(local_network, "_addresses", lambda host: known.get(host, [host]))
+    monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                        crawl_of_an_intranet, raising=False)
+    monkeypatch.setenv("SEARXNG_BASE_URL", address)
+
+    assert land_fixture["controller"].SearchController.check(
+        land_fixture["core"].Namespace()) == 1
+
+    *table, last = capsys.readouterr().out.splitlines()
+    assert last.startswith("Warning: SearXNG") == public
+    # MyWebAPI reads the rows of the table under its header.
+    rows = [line for line in [*table, last] if re.match(r"(\S+)\s+(yes|no|ERROR)\b", line)]
+    assert [row.split()[0] for row in rows] == ["searxng", "brave", "serper", "serpapi", "tavily"]
 
 
 def test_search_run_filters_providers(land_fixture, monkeypatch):

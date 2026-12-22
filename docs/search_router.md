@@ -128,7 +128,9 @@ uv run python mywi.py search check
 ```
 
 Per-provider configured/unconfigured table. Use it to confirm your `.env`
-or `settings.py` is wired correctly.
+or `settings.py` is wired correctly. A last line warns when
+`SEARXNG_BASE_URL` is an `http` address whose host is public: the queries
+then travel in clear. A local instance, the default, prints no warning.
 
 ## 5. Configuration reference
 

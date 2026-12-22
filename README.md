@@ -592,7 +592,7 @@ uv run python mywi.py search run --land=DemoSearch \
 
 | Command | Description |
 |---------|-------------|
-| `uv run python mywi.py search check` | Per-provider configured/unconfigured table |
+| `uv run python mywi.py search check` | Per-provider configured/unconfigured table, and a warning when `SEARXNG_BASE_URL` sends the queries over `http` to a public address |
 | `uv run python mywi.py search run --land=X --query=… [--limit=20] [--strategy=fallback\|parallel] [--language=fr] [--providers=searxng,brave]` | Execute search, dedup URLs **after URL normalisation** (tracker/parameter-order/Wayback variants of one page are merged into a single result: providers concatenated, best rank kept, title and snippet backfilled), insert Expressions in the Land. **`--limit` caps results PER PROVIDER**, not in total: with `--strategy=parallel` and two providers you can get up to `limit x providers` distinct URLs (the merged list is never truncated — truncating it would throw away the triangulation `parallel` exists for). With `fallback` you get at most `limit`, from the first provider that answers. `SearchQuery.num_requested` therefore stores a per-provider figure. |
 | `uv run python mywi.py search list --land=X` | List past `SearchQuery` rows for a Land |
 | `uv run python mywi.py search delete --land=X --query-id=N` | Delete a query of the history; its pages stay, and the journal keeps the query each one came from |

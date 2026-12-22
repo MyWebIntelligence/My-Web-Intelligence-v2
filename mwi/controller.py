@@ -3258,7 +3258,10 @@ class SearchController:
 
     @staticmethod
     def check(args: 'core.Namespace') -> int:
-        """Display a per-provider configured/unconfigured status table."""
+        """Display a per-provider configured/unconfigured status table, and warn
+        of a SearXNG that receives the queries in clear on the internet."""
+        from .search.providers.searxng import SearxngProvider
+
         print("Provider          Configured")
         print("-" * 32)
         for name, cls in SearchController._all_providers():
@@ -3270,6 +3273,10 @@ class SearchController:
                 continue
             mark = "yes" if ok else "no "
             print(f"{name:<17} {mark}")
+        address = SearxngProvider().base_url
+        if address.lower().startswith('http://') and local_network.reaches_public(address):
+            print("Warning: SearXNG is asked over http at a public address: the queries "
+                  "travel in clear. Use https, or an instance of your own network.")
         return 1
 
     # ------------------------------------------------------------------

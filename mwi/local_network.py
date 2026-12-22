@@ -118,6 +118,13 @@ def refused(url: str) -> bool:
         is_local_address(address) for host in _hosts(url) for address in _addresses(host))
 
 
+def reaches_public(url: str) -> bool:
+    """True when the host of `url` has a public address, whatever the settings
+    allow to the crawl. Looks the name up: blocking."""
+    return any(not is_local_address(address)
+               for host in _hosts(url) for address in _addresses(host))
+
+
 # ------------------------------------------------------------------- aiohttp
 
 def _socket(info: Any) -> socket.socket:

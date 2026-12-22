@@ -69,6 +69,10 @@ export SEARXNG_BASE_URL="http://localhost:8888"
 définie, l'adaptateur tombe sur `settings.SEARXNG_BASE_URL` puis sur
 `http://localhost:8888`.
 
+Pour une instance placée hors du réseau local, donner une adresse `https` :
+en `http`, les requêtes de recherche circulent en clair, et `search check`
+l'imprime dans une ligne `Warning:`.
+
 ## 6. Dépannage
 
 ### `docker compose up -d` échoue immédiatement
