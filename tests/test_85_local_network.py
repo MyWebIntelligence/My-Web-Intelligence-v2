@@ -510,6 +510,19 @@ class TestTheConnection:
         assert asked == []
         assert local_network.REFUSED in (caplog.text if found is None else str(found))
 
+    def test_over_https_too(self, caplog):
+        """Closed before the TLS handshake: the server sees no byte."""
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            url = "https://www.example.org:%d/p" % server.getsockname()[1]
+            assert local_network.REFUSED in str(self.with_requests(url))
+            assert fetcher.download_page(url) is None
+            assert local_network.REFUSED in caplog.text
+            for _ in range(2):
+                connection, _peer = server.accept()
+                with connection:
+                    connection.settimeout(5)
+                    assert connection.recv(1) == b""
+
     @pytest.mark.parametrize("reader", ["with_requests", "download_page"])
     @pytest.mark.parametrize("scheme", ["http://", "//", ""])
     def test_a_redirection_to_a_name_that_leads_here(self, scheme, reader, monkeypatch):
