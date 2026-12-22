@@ -426,7 +426,11 @@ class CurlCffiStrategy(FetchStrategy):
                     # The address curl would ask next, a relative one resolved.
                     if not judged or not r.redirect_url:
                         break
-                    address = _with_credentials_of(address, r.redirect_url)
+                    # Its spaces are encoded as curl does, which leaves those of an
+                    # absolute one here and would refuse them.
+                    path, mark, query = r.redirect_url.partition('?')
+                    address = _with_credentials_of(
+                        address, path.replace(' ', '%20') + mark + query.replace(' ', '+'))
                 else:
                     raise requests.TooManyRedirects(f"over {MAX_REDIRECTIONS} redirections")
             status = str(r.status_code)

@@ -406,13 +406,16 @@ class Hops:
         "/inside-mapped": "http://[::ffff:127.0.0.1]:{port}/secret",
         "/zeros-second": "/inside-zeros",
         "/upper-case": "HTTP://127.0.0.1:{port}/fr/",
+        "/spaces": "http://127.0.0.1:{port}/a b?c=d e", "/a b": None,
+        "/spaces-relative": "/a b?c=d e",
+        "/inside-spaces": "http://localhost:{port}/a b",
         "/encoded-path": "/caf%C3%A9/%31%32%37.0.0.1?u=%2F", "/caf\u00e9/127.0.0.1": None,
     }
     INSIDE = [
         "/inside", "/inside-then-relative", "/inside-no-scheme", "/inside-second",
         "/inside-encoded", "/inside-encoded-dots", "/inside-no-host", "/name-without-scheme",
         "/other-scheme", "/inside-zeros", "/inside-zero", "/inside-short", "/inside-mapped",
-        "/zeros-second"]
+        "/zeros-second", "/inside-spaces"]
 
     @classmethod
     def read(cls, path, reader):
@@ -484,6 +487,7 @@ class TestCurl(Hops):
 
     @pytest.mark.parametrize("path, hops", [
         ("/fr/", 0), ("/", 1), ("/same-host", 1), ("/upper-case", 1), ("/encoded-path", 1),
+        ("/spaces", 1), ("/spaces-relative", 1),
         ("/one", 2), ("/three", 3), ("/one?status=301", 2), ("/?status=300", 1),
         ("/?status=303", 1), ("/?status=307", 1), ("/?status=308", 1)])
     def test_a_public_site_is_read_as_curl_does(self, one_public, monkeypatch, path, hops):
