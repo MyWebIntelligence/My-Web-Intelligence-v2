@@ -4032,6 +4032,18 @@ def gated_relevance(dictionary, expression: model.Expression) -> int:
     return expression_relevance(dictionary, expression)
 
 
+def _export_path(kind: str, land: model.Land, export_type: str) -> str:
+    """The path of an export, less its extension: a file of the data folder,
+    whatever the name of the land. A slash, a backslash or a control character
+    of the name becomes `_`; a name too long for a file name is cut."""
+    name = re.sub(r'[/\\\x00-\x1f\x7f-\x9f]', '_', str(land.name))
+    if len(name.encode()) > 200:
+        # 255 bytes at most, with the type, the date and the longest suffix.
+        name = name.encode()[:190].decode(errors='ignore')
+    date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    return path.join(settings.data_location, f'export_{kind}_{name}_{export_type}_{date_tag}')
+
+
 def export_land(land: model.Land, export_type: str, minimum_relevance: int,
                 fullhtml: bool = False, link_profile: Optional[str] = None,
                 method: Optional[str] = None, resolve_twins: bool = False,
@@ -4074,9 +4086,7 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
           export without a record.
         - See Export class for format-specific details.
     """
-    date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-    filename = path.join(settings.data_location, 'export_land_%s_%s_%s') \
-        % (land.name, export_type, date_tag)
+    filename = _export_path('land', land, export_type)
     export = Export(export_type, land, minimum_relevance, fullhtml=fullhtml,
                     link_profile=link_profile or DEFAULT_LINK_PROFILE,
                     method=method, resolve_twins=resolve_twins, ids=ids)
@@ -4152,9 +4162,7 @@ def export_tags(land: model.Land, export_type: str, minimum_relevance: int,
           `ids`, the `Selection` line takes the place of the latter.
         - See Export class for tag export details.
     """
-    date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-    filename = path.join(settings.data_location, 'export_tags_%s_%s_%s.csv') \
-        % (land.name, export_type, date_tag)
+    filename = _export_path('tags', land, export_type) + '.csv'
     export = Export(export_type, land, minimum_relevance, ids=ids)
     count = export.export_tags(filename)
     if count > 0:

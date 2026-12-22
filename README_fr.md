@@ -1243,7 +1243,9 @@ Le fichier est écrit quand même : vide, ou réduit à son en-tête, ou
 Le fichier est écrit dans le dossier de données sous le nom
 `export_land_<land>_<type>_<horodatage>` suivi de l'extension de son type :
 `.csv` pour les types CSV, les trois types `pseudolinks*` compris, `.gexf`,
-`.json`, et `.zip` pour `corpus` et `htmldump`. La ligne de succès,
+`.json`, et `.zip` pour `corpus` et `htmldump`. Dans le nom du land, une barre
+oblique, une barre inverse ou un caractère de contrôle devient `_`, et un nom de
+plus de 200 octets est coupé. La ligne de succès,
 `Successfully exported <n> records to <chemin>`, affiche le chemin écrit.
 `nodelinkcsv` et `corpus` écrivent plusieurs fichiers à partir de cette
 base, `<base>_<partie>.csv` et `<base>_<nnnnn>.zip` : leur ligne affiche la

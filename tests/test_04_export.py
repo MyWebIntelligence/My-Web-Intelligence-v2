@@ -5,6 +5,7 @@ import os
 import glob
 import csv
 import json
+import re
 import pytest
 
 
@@ -878,3 +879,57 @@ class TestExportFileNames:
         printed = self._printed_path(capsys.readouterr().out)
         assert os.path.isfile(printed), printed
         assert printed.endswith(".csv"), printed
+
+
+class TestExportFileName:
+    """The file of an export stays in the data folder, whatever the land's name."""
+
+    def _written(self, fresh_db, name, kind="pagecsv", fullhtml=False):
+        """The files of the exports of a land, by their path in the data folder."""
+        core, m = fresh_db["core"], fresh_db["model"]
+        data_dir = str(fresh_db["data_dir"])
+        land = m.Land.create(name=name, description="d", lang="fr")
+        domain = m.Domain.create(name="x.org")
+        page = m.Expression.create(land=land, domain=domain, url="https://x.org/1",
+                                   relevance=3, http_status="200", title="t")
+        m.TaggedContent.create(tag=m.Tag.create(land=land, name="t", sorting=0, color="#000"),
+                               expression=page, text="t", from_char=0, to_char=1)
+        around = os.path.dirname(data_dir)
+
+        def files():
+            return {os.path.relpath(os.path.join(folder, file), data_dir)
+                    for folder, _, names in os.walk(around) for file in names}
+        before = files()
+        assert core.export_land(land, kind, 1, fullhtml=fullhtml) > 0
+        assert core.export_tags(land, "content", 1) == 1
+        return sorted(files() - before)
+
+    @pytest.mark.parametrize("name, shown", [
+        ("Gilets jaunes_2018-2019", None), ("l'été, 50 % (v1.2)", None), ("气候" * 30, None),
+        ("..", None), ("%s", None),
+        ("a/b", "a_b"), ("/etc/x", "_etc_x"), ("../../x", ".._.._x"), ("x/../../../y", "x_.._.._.._y"),
+        ("..\\..\\x", ".._.._x"), ("a\nb\x1b[2J\x7f", "a_b_[2J_"),
+        ("x" * 200, None), ("x" * 201, "x" * 190), ("é" * 101, "é" * 95),
+    ], ids=["ordinary", "accents", "chinese", "dots", "percent", "slash", "absolute", "climbs",
+            "climbs back", "backslash", "control", "longest", "too long", "too long in bytes"])
+    def test_the_name_of_the_land(self, name, shown, fresh_db):
+        written = self._written(fresh_db, name)
+        assert [re.sub(r"_\d{14}\.csv$", "", file) for file in written] == [
+            f"export_land_{shown or name}_pagecsv", f"export_tags_{shown or name}_content"]
+
+    @pytest.mark.parametrize("fullhtml", [False, True])
+    def test_a_long_name_leaves_room_for_the_parts(self, fullhtml, fresh_db):
+        files = self._written(fresh_db, "x" * 400, "nodelinkcsv", fullhtml)
+        assert len(files) == 5
+        assert all(len(file.encode()) <= 255 for file in files)
+
+    def test_a_percent_in_the_data_folder(self, fresh_db, monkeypatch, tmp_path):
+        folder = tmp_path / "100 %s"
+        folder.mkdir()
+        core = fresh_db["core"]
+        monkeypatch.setattr(core.settings, "data_location", str(folder))
+        land = fresh_db["model"].Land.create(name="l", description="d", lang="fr")
+        core.export_land(land, "pagecsv", 1)
+        core.export_tags(land, "matrix", 1)
+        assert sorted(file.name.split("_2")[0] for file in folder.iterdir()) == [
+            "export_land_l_pagecsv", "export_tags_l_matrix"]
