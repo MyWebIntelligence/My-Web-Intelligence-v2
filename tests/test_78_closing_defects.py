@@ -5,6 +5,7 @@ import asyncio
 import csv
 import datetime
 import glob
+import gzip
 import io
 import json
 import os
@@ -12,6 +13,8 @@ import zipfile
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from PIL import Image
 
 from mwi import core, trash
@@ -36,8 +39,12 @@ class Response:
     def __init__(self, body):
         self.body, self.content_length = body, len(body)
 
-    async def read(self):
-        return self.body
+    @property
+    def content(self):
+        return self
+
+    async def iter_chunked(self, _size):
+        yield self.body
 
     async def __aenter__(self):
         return self
@@ -96,6 +103,63 @@ class TestMediaSettings:
         result = analyze(Session(picture()), extract_colors=False)
         assert result['dominant_colors'] == []
         assert result['width'] == 64
+
+
+class TestSizeLimitWhileReading:
+    """The limit stops the reading: a server that hides the size of a file, or
+    compresses it, used to be read whole into memory before the check."""
+
+    LIMIT = 100_000
+    SENT = 20_000_000
+
+    def _download(self, monkeypatch, handler):
+        """Ask a real server; return the error and the most bytes ever held."""
+        held = []
+        whole_read = aiohttp.ClientResponse.read
+
+        async def read(response):
+            body = await whole_read(response)
+            held.append(len(body))
+            return body
+
+        monkeypatch.setattr(aiohttp.ClientResponse, "read", read)
+
+        async def run():
+            app = web.Application()
+            app.router.add_get("/i.png", handler)
+            async with TestServer(app) as server, aiohttp.ClientSession() as session:
+                analyzer = MediaAnalyzer(session, {"max_file_size": self.LIMIT})
+                return await analyzer.analyze_image(str(server.make_url("/i.png")))
+
+        return asyncio.run(run())["error"], max(held, default=0)
+
+    def test_a_file_whose_size_is_not_announced(self, monkeypatch):
+        sent = []
+
+        async def handler(request):
+            response = web.StreamResponse()
+            response.enable_chunked_encoding()
+            await response.prepare(request)
+            for _ in range(self.SENT // 50_000):
+                await response.write(b"x" * 50_000)
+                sent.append(50_000)
+            return response
+
+        error, held = self._download(monkeypatch, handler)
+        assert "Taille réelle dépassée" in error
+        assert held <= self.LIMIT
+        assert sum(sent) < self.SENT
+
+    def test_a_small_compressed_file_that_grows(self, monkeypatch):
+        packed = gzip.compress(b"x" * self.SENT)
+        assert len(packed) < self.LIMIT
+
+        async def handler(_request):
+            return web.Response(body=packed, headers={"Content-Encoding": "gzip"})
+
+        error, held = self._download(monkeypatch, handler)
+        assert "Taille réelle dépassée" in error
+        assert held <= self.LIMIT
 
 
 def page(m, land, domain, number, **kw):

@@ -165,10 +165,15 @@ class MediaAnalyzer:
                         raise ValueError(f"HTTP {response.status}")
                     if response.content_length and response.content_length > self.max_size:
                         raise ValueError(f"Taille dépassée ({response.content_length} bytes)")
-                    content = await response.read()
-                    if len(content) > self.max_size:
-                        raise ValueError(f"Taille réelle dépassée ({len(content)} bytes)")
-                    return content
+                    # The size announced may be missing, or that of a compressed
+                    # body: the limit is checked while reading, not after.
+                    content = bytearray()
+                    async for chunk in response.content.iter_chunked(65536):
+                        content += chunk
+                        if len(content) > self.max_size:
+                            raise ValueError(
+                                f"Taille réelle dépassée (plus de {self.max_size} bytes)")
+                    return bytes(content)
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 if attempt == self.retries:
                     raise

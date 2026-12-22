@@ -137,8 +137,12 @@ class TestPerceptualHashDegradations:
             status = 200
             content_length = len(payload)
 
-            async def read(self):
-                return payload
+            @property
+            def content(self):
+                return self
+
+            async def iter_chunked(self, _size):
+                yield payload
 
             async def __aenter__(self):
                 return self
@@ -167,8 +171,12 @@ class TestPerceptualHashDegradations:
             status = 200
             content_length = len(payload)
 
-            async def read(self):
-                return payload
+            @property
+            def content(self):
+                return self
+
+            async def iter_chunked(self, _size):
+                yield payload
 
             async def __aenter__(self):
                 return self

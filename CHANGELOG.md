@@ -16,6 +16,13 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   connection, such as a tag set in the interface, and every later save failed
   with "database is locked". The selection is now read before the first fetch.
 
+### Fixed — the size limit of a media applies while it is read
+
+- **A file over `media_max_file_size` is no longer loaded whole.** The limit
+  was checked on the size the server announces, then on the bytes once in
+  memory: a server that announces none, or sends a small compressed body that
+  grows, went past it. The reading now stops at the limit.
+
 ### Fixed — shortened addresses, video channels and the notice of X
 
 - **A page at a shortened address takes the address it leads to.** A link
