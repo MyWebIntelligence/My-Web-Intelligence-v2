@@ -45,9 +45,10 @@ before: a rename or a merge that fails or is refused is not in it (C4e,
 Z6). A winner whose promotion failed keeps its variant address: the merges
 into it are skipped. A simulation reports its plan.
 
-Each pair processed in its own `DB.atomic()`, so the script is safely
-interruptible and re-runnable (converges). At production scale (tens of
-thousands of pairs) expect one transaction per pair. Chains (Wayback of
+A run that was reviewed (`--expect`, or the question at a terminal) is one
+write transaction, from the check of the plan to the last merge: whole or not
+at all. Without a review each pair is processed in its own `DB.atomic()`: the
+run is interruptible and re-runnable (converges). Chains (Wayback of
 Wayback that span multiple Expressions) are resolved before any
 modification — structurally impossible since `normalize_url` is
 idempotent, kept as defense in depth.
@@ -56,7 +57,8 @@ idempotent, kept as defense in depth.
 from __future__ import annotations
 
 import hashlib
-from typing import Callable, Dict, List, Optional, Set, Tuple
+import json
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from . import core, model
 from .redaction import redact_text, redact_url
@@ -343,20 +345,49 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
         print(f"  link metadata absorption skipped: {redact_text(exc)}")
 
 
-def _cascade_counts(expression_id: int) -> Dict[str, int]:
-    """Count the rows that deleting this Expression removes by CASCADE.
+# The rows that go with the pages of `gone`, one line each, by page. A row that
+# ties two of these pages is given once, so that a sum counts rows.
+_LOSSES = {
+    'media_lost': 'SELECT expression_id AS page FROM media WHERE expression_id IN gone',
+    'paragraphs_lost': 'SELECT expression_id AS page FROM paragraph'
+                       ' WHERE expression_id IN gone',
+    'embeddings_lost': 'SELECT p.expression_id AS page FROM paragraph p'
+                       ' JOIN paragraph_embedding e ON e.paragraph_id = p.id'
+                       ' WHERE p.expression_id IN gone',
+    'similarities_lost': 'SELECT s.expression_id AS page FROM paragraph s'
+                         ' JOIN paragraph_similarity x ON x.source_paragraph_id = s.id'
+                         ' WHERE s.expression_id IN gone'
+                         ' UNION ALL SELECT t.expression_id FROM paragraph t'
+                         ' JOIN paragraph_similarity x ON x.target_paragraph_id = t.id'
+                         ' JOIN paragraph s ON s.id = x.source_paragraph_id'
+                         ' WHERE t.expression_id IN gone'
+                         ' AND s.expression_id NOT IN gone',
+    'tagged_lost': 'SELECT expression_id AS page FROM taggedcontent'
+                   ' WHERE expression_id IN gone',
+    # Not lost by cascade: a merge moves them first, or drops them when the
+    # canonical page has them already.
+    'links_touched': 'SELECT source_id AS page FROM expressionlink'
+                     ' WHERE source_id IN gone'
+                     ' UNION ALL SELECT target_id FROM expressionlink'
+                     ' WHERE target_id IN gone AND source_id NOT IN gone',
+}
 
-    Takes an id rather than an object: a simulation never loads the
-    duplicate it counts for.
+
+def _cascade_counts(expression_ids: Iterable[int]) -> Dict[int, Dict[str, int]]:
+    """Count, page by page, the rows that deleting these pages removes.
+
+    One query per table whatever the number of pages: the plan of a large
+    land is made again inside the write transaction that applies it.
     """
-    return {
-        'media_lost': model.Media.select().where(
-            model.Media.expression == expression_id).count(),
-        'paragraphs_lost': model.Paragraph.select().where(
-            model.Paragraph.expression == expression_id).count(),
-        'tagged_lost': model.TaggedContent.select().where(
-            model.TaggedContent.expression == expression_id).count(),
-    }
+    ids = list(expression_ids)
+    counts = {ident: dict.fromkeys(_LOSSES, 0) for ident in ids}
+    for key, rows in _LOSSES.items():
+        for page, count in model.DB.execute_sql(
+                'WITH gone(id) AS (SELECT value FROM json_each(?))'
+                ' SELECT page, COUNT(*) FROM (%s) GROUP BY page' % rows,
+                (json.dumps(ids),)):
+            counts[page][key] = count
+    return counts
 
 
 def _merge_one(duplicate: model.Expression,
@@ -376,7 +407,7 @@ def _merge_one(duplicate: model.Expression,
     ``lock_sink`` goes to `_absorb_link`, the one step that swallows its
     own failures."""
     # What the delete below takes by CASCADE, counted before any write.
-    doomed = _cascade_counts(duplicate.id)
+    doomed = _cascade_counts([duplicate.id])[duplicate.id]
     if model.is_protected(duplicate.id):
         return None
 
@@ -455,12 +486,73 @@ def _merge_one(duplicate: model.Expression,
 
 def plan_fingerprint(land: model.Land, reset_status: bool,
                      to_rename: List[Tuple[int, str, str, bool]],
-                     to_merge: List[Tuple[int, str, int, str]]) -> str:
-    """Digest of what a run is about to do, in the order it does it."""
+                     to_merge: List[Tuple[int, str, int, str]],
+                     doomed: Dict[int, Dict[str, int]]) -> str:
+    """Digest of what a run is about to do, in the order it does it, with
+    what each page merged takes away (`_LOSSES`)."""
     lines = ['%s|%d' % (land.name, reset_status)]
     lines += ['%d|%s|%s' % row[:3] for row in to_rename]
-    lines += ['%d|%s|%d|%s' % row for row in to_merge]
+    lines += ['%d|%s|%d|%s|%s' % (*row, '|'.join(map(str, doomed[row[0]].values())))
+              for row in to_merge]
     return hashlib.sha256('\n'.join(lines).encode()).hexdigest()[:16]
+
+
+class _Plan(NamedTuple):
+    """What a run is about to do, `limit` applied."""
+    to_rename: List[Tuple[int, str, str, bool]]
+    to_merge: List[Tuple[int, str, int, str]]
+    losses: Dict[int, Dict[str, int]]
+    annotated: List[Tuple[int, str, int, str]]
+    refused: List[Tuple[str, str]]
+    trash_read: int
+    collision_groups: int
+    summary: str
+    fingerprint: str
+
+
+def _make_plan(land: model.Land, limit: int, reset_status: bool) -> _Plan:
+    """Read the land and decide every rename and merge. Writes nothing."""
+    to_rename, to_merge, plan_stats = _collect_pairs(land)
+
+    # The one count of the plan, per duplicate: what its merge would delete.
+    # A duplicate that carries tagged excerpts leaves the plan here, in both
+    # modes and before `limit` slices it: the budget goes to merges that can
+    # run, and reruns converge.
+    doomed = _cascade_counts(row[0] for row in to_merge)
+    protected = {ident for ident, in model.protected_ids().where(
+        model.Expression.land == land).tuples()}
+    annotated = [row for row in to_merge if row[0] in protected]
+    to_merge = [row for row in to_merge if row[0] not in protected]
+    # A canonical URL of the trash is taken by no page (Z7): its rename,
+    # or its promotion and the merges into the winner, leave the plan here,
+    # in both modes and before `limit`.
+    in_trash, trash_read = _trash_addresses(land)
+    trashed = {row[0] for row in to_rename if row[2] in in_trash}
+    refused = ([(row[1], row[2]) for row in to_rename if row[0] in trashed]
+               + [(row[1], row[3]) for row in to_merge if row[2] in trashed])
+    to_rename = [row for row in to_rename if row[0] not in trashed]
+    to_merge = [row for row in to_merge if row[2] not in trashed]
+    kept_note = (f', {len(annotated)} annotated duplicates kept'
+                 if annotated else '')
+    summary = (f'  {len(to_rename)} URLs to rename, {len(to_merge)} duplicates to merge'
+               f' ({plan_stats["collision_groups"]} collision groups){kept_note}.')
+
+    if limit:
+        # A cap on GROUPS, not on elementary operations. The previous formula
+        # spent the budget on renames first, so on a land with more pending
+        # renames than `limit` no merge ever ran -- and merges are the risky
+        # half (edge remapping, backfill, cascading delete), precisely the one
+        # an operator slices in order to rehearse. Selecting whole groups also
+        # preserves the invariant that a collision group is never split.
+        keep_canonical = {row[2] for row in to_rename[:limit]}
+        keep_canonical |= {row[3] for row in to_merge[:limit]}
+        chosen = sorted(keep_canonical)[:limit]
+        to_rename = [row for row in to_rename if row[2] in chosen]
+        to_merge = [row for row in to_merge if row[3] in chosen]
+
+    return _Plan(to_rename, to_merge, doomed, annotated, refused, trash_read,
+                 plan_stats['collision_groups'], summary,
+                 plan_fingerprint(land, reset_status, to_rename, to_merge, doomed))
 
 
 def normalize_land(land: model.Land,
@@ -469,20 +561,27 @@ def normalize_land(land: model.Land,
                    reset_status: bool = False,
                    verbose: bool = False,
                    mapping_sink=None,
-                   approve: Optional[Callable[[str, int, int], bool]] = None,
+                   expect: Optional[str] = None,
+                   review: Optional[Callable[[_Plan], Any]] = None,
                    ) -> Optional[Dict[str, int]]:
     """Apply the URL normalization pipeline retroactively to a Land.
 
-    `approve` receives the plan before the first write, `limit` applied: its
-    fingerprint, the count of its renames and that of its merges. When it
-    answers False, nothing is done and None is returned.
+    `review` receives the plan of a simulation, or that of a real run when
+    there is anything to do; no lock is held meanwhile. A real run is reviewed
+    when it answers True, or when `expect` gives the fingerprint of a
+    simulation. It is then one write transaction: the plan is made again under
+    the lock, nothing is written unless it is the one reviewed, and an
+    interruption undoes all of it. None is returned when the plan is another
+    one or when `review` answers False. Without a review, each rename and each
+    merge is a transaction of its own, and an interruption keeps those made.
 
     Returns a dict with operation counts. When `dry_run=True`, no DB write
     occurs. A simulation counts the plan (`renamed`, `promoted`, `merged`,
-    `collision_groups`) and the rows the merges would delete by CASCADE
-    (`media_lost`, `paragraphs_lost`, `tagged_lost`). It remaps no link and
-    backfills nothing: `remapped_*`, `dropped_*` and `backfilled` stay at 0
-    and mean "not simulated", not "none".
+    `collision_groups`), the rows the merges would delete by CASCADE
+    (`media_lost`, `paragraphs_lost`, `embeddings_lost`, `similarities_lost`,
+    `tagged_lost`) and the links they would move or drop (`links_touched`).
+    It remaps no link and backfills nothing: `remapped_*`, `dropped_*` and
+    `backfilled` stay at 0 and mean "not simulated", not "none".
 
     `annotated_kept` counts the duplicates left unmerged because they are
     protected (`model.protected`: coded, corrected, to review or
@@ -516,61 +615,47 @@ def normalize_land(land: model.Land,
     here only, since its merge went on.
     """
     print(f'Scanning land "{land.name}" for URL normalization...', flush=True)
-    to_rename, to_merge, plan_stats = _collect_pairs(land)
+    if dry_run or expect is None:
+        plan = _make_plan(land, limit, reset_status)
+        print(plan.summary, flush=True)
+        if dry_run or review is None or not plan.to_rename + plan.to_merge:
+            if dry_run and review is not None:
+                review(plan)
+            return _apply_plan(land, plan, dry_run, reset_status, verbose, mapping_sink)
+        if not review(plan):
+            return None
+        expect = plan.fingerprint
+    with model.DB.atomic('IMMEDIATE'):
+        plan = _make_plan(land, limit, reset_status)
+        if plan.fingerprint != expect:
+            print(f'Refused: the plan is not the one expected (fingerprint '
+                  f'{plan.fingerprint}): preview again', flush=True)
+            return None
+        return _apply_plan(land, plan, dry_run, reset_status, verbose, mapping_sink)
 
-    # The one count of the plan, per duplicate: what its merge would delete.
-    # A duplicate that carries tagged excerpts leaves the plan here, in both
-    # modes and before `limit` slices it: the budget goes to merges that can
-    # run, and reruns converge.
-    doomed = {row[0]: _cascade_counts(row[0]) for row in to_merge}
-    protected = {row[0] for row in to_merge if model.is_protected(row[0])}
-    annotated = [row for row in to_merge if row[0] in protected]
-    to_merge = [row for row in to_merge if row[0] not in protected]
-    # A canonical URL of the trash is taken by no page (Z7): its rename,
-    # or its promotion and the merges into the winner, leave the plan here,
-    # in both modes and before `limit`.
-    in_trash, trash_read = _trash_addresses(land)
-    trashed = {row[0] for row in to_rename if row[2] in in_trash}
-    refused = ([(row[1], row[2]) for row in to_rename if row[0] in trashed]
-               + [(row[1], row[3]) for row in to_merge if row[2] in trashed])
-    to_rename = [row for row in to_rename if row[0] not in trashed]
-    to_merge = [row for row in to_merge if row[2] not in trashed]
-    kept_note = (f', {len(annotated)} annotated duplicates kept'
-                 if annotated else '')
-    print(f'  {len(to_rename)} URLs to rename, {len(to_merge)} duplicates to merge'
-          f' ({plan_stats["collision_groups"]} collision groups){kept_note}.',
-          flush=True)
 
-    if limit:
-        # A cap on GROUPS, not on elementary operations. The previous formula
-        # spent the budget on renames first, so on a land with more pending
-        # renames than `limit` no merge ever ran -- and merges are the risky
-        # half (edge remapping, backfill, cascading delete), precisely the one
-        # an operator slices in order to rehearse. Selecting whole groups also
-        # preserves the invariant that a collision group is never split.
-        keep_canonical = {row[2] for row in to_rename[:limit]}
-        keep_canonical |= {row[3] for row in to_merge[:limit]}
-        chosen = sorted(keep_canonical)[:limit]
-        to_rename = [row for row in to_rename if row[2] in chosen]
-        to_merge = [row for row in to_merge if row[3] in chosen]
-
-    if approve is not None and not approve(
-            plan_fingerprint(land, reset_status, to_rename, to_merge),
-            len(to_rename), len(to_merge)):
-        return None
+def _apply_plan(land: model.Land, plan: _Plan, dry_run: bool, reset_status: bool,
+                verbose: bool, mapping_sink) -> Dict[str, int]:
+    """Do what the plan says, or count it (`dry_run`); see `normalize_land`."""
+    to_rename, to_merge, doomed = plan.to_rename, plan.to_merge, plan.losses
+    annotated, refused, trash_read = plan.annotated, plan.refused, plan.trash_read
+    in_one = model.DB.in_transaction()
 
     totals = {
         'renamed': 0,
         'promoted': 0,
         'merged': 0,
-        'collision_groups': plan_stats['collision_groups'],
+        'collision_groups': plan.collision_groups,
         'remapped_in': 0,
         'dropped_in': 0,
         'remapped_out': 0,
         'dropped_out': 0,
         'media_lost': 0,
         'paragraphs_lost': 0,
+        'embeddings_lost': 0,
+        'similarities_lost': 0,
         'tagged_lost': 0,
+        'links_touched': 0,
         'backfilled': 0,
         'skipped': 0,
         'lock_errors': 0,
@@ -588,6 +673,20 @@ def normalize_land(land: model.Land,
         """Count one failure when it is a lock held by another writer."""
         if model.is_lock_error(exc):
             totals['lock_errors'] += 1
+
+    def _stop_on_file_error(exc):
+        """Undo a run made in one transaction when the file fails, not the
+        page (a full disk). SQLite may have rolled back the transaction by
+        then: what comes next would be written without what came before."""
+        connection = model.DB.connection()
+        if not in_one or (connection.in_transaction and not model.is_file_error(exc)):
+            return
+        if not connection.in_transaction:
+            connection.execute('BEGIN')  # `atomic` has one to roll back.
+        cause = exc
+        while cause is not None and not model.is_file_error(cause):
+            cause = cause.__context__  # Under "no such savepoint".
+        raise cause or exc
 
     def _keep(dup_url, canonical_url):
         """Count one annotated duplicate left as it is."""
@@ -639,6 +738,7 @@ def normalize_land(land: model.Land,
             print(f'  ! rename failed for id={expr_id}: {redact_text(exc)}', flush=True)
             totals['skipped'] += 1
             _count_lock(exc)
+            _stop_on_file_error(exc)
             # A promoted winner keeps its variant address: no merge into it.
             failed_rows.add(expr_id)
 
@@ -683,7 +783,8 @@ def normalize_land(land: model.Land,
             totals['merged'] += 1
             for k in ('remapped_in', 'dropped_in', 'remapped_out',
                       'dropped_out', 'media_lost', 'paragraphs_lost',
-                      'tagged_lost', 'backfilled'):
+                      'embeddings_lost', 'similarities_lost',
+                      'tagged_lost', 'links_touched', 'backfilled'):
                 totals[k] += stats[k]
             if verbose:
                 print(f'  MERGE {redact_url(dup_url)} -> {redact_url(canon_url)} '
@@ -694,5 +795,6 @@ def normalize_land(land: model.Land,
             print(f'  ! merge failed for id={dup_id}: {redact_text(exc)}', flush=True)
             totals['skipped'] += 1
             _count_lock(exc)
+            _stop_on_file_error(exc)
 
     return totals

@@ -661,14 +661,17 @@ uv run python mywi.py land normalize --name=$LAND --dry-run --verbose
 ```text
 Would renamed: 212, merged: 87
   Link remapping and backfill: not simulated, a real run counts them
+  Links of the merged pages: 431, moved to the page kept or dropped when it has them
   Cascade-deleted Media: 0
   Cascade-deleted Paragraph: 0
+  Cascade-deleted ParagraphEmbedding: 0
+  Cascade-deleted ParagraphSimilarity: 0
   Cascade-deleted TaggedContent: 0
 Run again without --dry-run to apply.
 [dry-run] --expect=3f0c5a1be2d94786 binds the run to this plan
 ```
 
-> 💡 En `--dry-run`, `renamed`/`merged` sont estimés et les trois lignes `Cascade-deleted` comptent
+> 💡 En `--dry-run`, `renamed`/`merged` sont estimés et les cinq lignes `Cascade-deleted` comptent
 > ce que les fusions supprimeraient. Le remappage des liens et le remplissage ne sont pas simulés :
 > une ligne le dit, et l'application réelle imprime leurs volumes. Un doublon annoté apparaît sur
 > une ligne `Merges skipped (annotated duplicate): N`. `--verbose` liste chaque RENAME, MERGE ou
@@ -678,7 +681,8 @@ Si l'aperçu est cohérent (pas de fusion aberrante), on applique :
 
 ```bash
 # 3) Application réelle, liée au plan relu : --expect prend l'empreinte imprimée par l'aperçu
-#    (sans elle, la commande demande confirmation dans le terminal)
+#    (sans elle, la commande demande confirmation dans le terminal). Si la base a changé depuis
+#    l'aperçu, rien n'est écrit ; interrompue, l'application laisse le land tel qu'il était
 uv run python mywi.py land normalize --name=$LAND --expect=EMPREINTE --mapping-out=normalize_map_${LAND}.csv
 # --mapping-out écrit old_id,new_id,old_url,canonical_url — produit AUSSI en --dry-run (il décrit
 #   alors le plan). old_id == new_id = renommage ; old_id != new_id = fusion. À archiver : c'est la

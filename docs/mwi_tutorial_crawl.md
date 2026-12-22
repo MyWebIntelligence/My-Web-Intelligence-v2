@@ -510,7 +510,8 @@ uv run python mywi.py db migrate
 # et se termine par l'empreinte du plan
 uv run python mywi.py land normalize --name=melenchon --dry-run
 
-# Application de ce plan précis ; sans --expect, la commande demande confirmation
+# Application de ce plan précis ; sans --expect, la commande demande confirmation.
+# Si la base a changé depuis l'aperçu, rien n'est écrit
 uv run python mywi.py land normalize --name=melenchon --expect=EMPREINTE
 
 # Tracer les identités : CSV old_id,new_id,old_url,canonical_url
@@ -532,6 +533,8 @@ Done. renamed: 10901, merged: 9123
   Links dropped  (outgoing): 2880
   Cascade-deleted Media: 14302
   Cascade-deleted Paragraph: 8911
+  Cascade-deleted ParagraphEmbedding: 0
+  Cascade-deleted ParagraphSimilarity: 0
   Cascade-deleted TaggedContent: 0
 ```
 

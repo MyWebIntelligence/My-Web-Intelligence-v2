@@ -10,7 +10,7 @@ import sys
 import unicodedata
 from datetime import datetime
 
-from peewee import JOIN, IntegrityError, fn
+from peewee import JOIN, IntegrityError, OperationalError, fn
 import aiohttp
 
 import settings
@@ -120,29 +120,15 @@ def _land_name_refusal(name: str) -> Optional[str]:
     return None
 
 
-def _normalize_approved(args: core.Namespace, plan: str, renames: int,
-                        merges: int) -> bool:
-    """Tell whether a real `land normalize` may apply the plan it computed.
-
-    With `expect`, only when the plan is the one of the dry run. Without it,
-    a terminal is asked, as for `land delete`; `force`, or a plan with
-    nothing to do, asks nothing. A program that gives neither is served
-    after a warning: it was launched so before `--expect` existed.
-    """
-    expect = getattr(args, 'expect', None)
-    if expect is not None:
-        if expect != plan:
-            print('Refused: the plan is not the one expected (fingerprint %s): '
-                  'preview again' % plan)
-        return expect == plan
-    if getattr(args, 'force', False) or not renames + merges:
-        return True
-    if sys.stdin is None or not sys.stdin.isatty():
-        print('Warning: plan applied without a review, give the '
-              '--expect of its dry run')
-        return True
-    if core.confirm("%d page(s) will be renamed, %d merged into another and "
-                    "deleted, type 'Y' to proceed : " % (renames, merges)):
+def _confirm_normalize(plan: Any) -> bool:
+    """Ask at the terminal about the plan of `land normalize`."""
+    lost = {key: sum(plan.losses[row[0]][key] for row in plan.to_merge)
+            for key in ('media_lost', 'paragraphs_lost', 'embeddings_lost',
+                        'similarities_lost')}
+    if core.confirm("%d page(s) will be renamed, %d merged into another and deleted, "
+                    "with %d media, %d paragraph(s), %d embedding(s) and %d "
+                    "similarity(ies), type 'Y' to proceed : "
+                    % (len(plan.to_rename), len(plan.to_merge), *lost.values())):
         return True
     print('Aborted')
     return False
@@ -1206,8 +1192,12 @@ class LandController:
         written before the first, and each row is written and flushed as
         soon as its operation succeeded, so a run stopped by an error or a
         signal keeps the rows of what it did; a simulation maps its plan
-        (Z6). A simulation prints the fingerprint of its plan; a real run is
-        bound to it by `expect`, or confirmed (`_normalize_approved`).
+        (Z6). A simulation prints the fingerprint of its plan. A real run is
+        bound to it by `expect`, or asked for at a terminal: it is then done
+        whole or not at all, and so is its mapping, written beside
+        (`.partial`) and named at the end. With `force`, or from a program
+        that gives nothing (after a warning: it was launched so before
+        `expect` existed), each change is kept as soon as it is made.
 
         Args:
             args: Namespace with `name` (required), optional `dry_run`,
@@ -1245,12 +1235,26 @@ class LandController:
         mapping_out = core.get_arg_option('mapping_out', args,
                                           set_type=str, default=None)
         mapping: Any = None
+        expect = None if dry_run else getattr(args, 'expect', None)
+        previewed: List[Any] = []
+        review: Any = previewed.append if dry_run else None
+        if not dry_run and expect is None and not getattr(args, 'force', False):
+            if sys.stdin is not None and sys.stdin.isatty():
+                review = _confirm_normalize
+            else:
+                print('Warning: plan applied without a review, give the '
+                      '--expect of its dry run')
+        whole = expect is not None or review is not None
+        draft = mapping_out
+        if mapping_out and whole:
+            draft = '.partial'.join(os.path.splitext(mapping_out))
         if mapping_out:
             # Opened, and its header written, before the first operation:
             # fails on a mistyped path in a second, not after forty minutes
-            # of merges. The merges are not reversible.
+            # of merges. The merges are not reversible. A draft already there
+            # is what a killed run left: never written over.
             try:
-                mapping = open(mapping_out, 'w', encoding='utf-8',
+                mapping = open(draft, 'x' if whole else 'w', encoding='utf-8',
                                newline='')
                 writer = csv.writer(mapping, quoting=csv.QUOTE_ALL,
                                     lineterminator='\n')
@@ -1260,7 +1264,7 @@ class LandController:
             except OSError as exc:
                 if mapping is not None:
                     mapping.close()
-                print(f'Cannot write mapping to {mapping_out}: {exc}')
+                print(f'Cannot write mapping to {draft}: {exc}')
                 return 0
         mapped: Dict[str, Any] = {'rows': 0, 'error': None}
 
@@ -1277,31 +1281,32 @@ class LandController:
             except OSError as exc:
                 mapped['error'] = exc
 
-        previewed: List[str] = []
-
-        def approve(plan, renames, merges):
-            """Asked once the plan is made, before the first write."""
-            previewed.append(plan)
-            return dry_run or _normalize_approved(args, plan, renames, merges)
-
+        totals = None
         try:
             totals = normalize_pipeline.normalize_land(
                 land, dry_run=dry_run, limit=limit,
                 reset_status=reset_status, verbose=verbose,
                 mapping_sink=write_row if mapping is not None else None,
-                approve=approve)
+                expect=expect, review=review)
+        except OperationalError as exc:
+            # The lock a reviewed run takes first: nothing was done.
+            if not model.is_lock_error(exc):
+                raise
+            return _lock_errors_outcome(1)
         finally:
             if mapping is not None:
                 try:
                     mapping.close()
+                    if totals is None and (whole or not mapped['rows']):
+                        # Nothing was done: a file would say otherwise, and
+                        # keep the next run from naming it.
+                        os.remove(draft)
+                    elif whole:
+                        os.replace(draft, mapping_out)
                 except OSError as exc:
                     mapped['error'] = mapped['error'] or exc
 
         if totals is None:
-            # Nothing was done: the header alone would keep the next run from
-            # naming the same file.
-            if mapping_out:
-                os.remove(mapping_out)
             return 0
 
         if mapping_out:
@@ -1332,6 +1337,8 @@ class LandController:
             # link lines at 0 would read as "no link to remap".
             print('  Link remapping and backfill: not simulated, '
                   'a real run counts them')
+            print(f'  Links of the merged pages: {totals["links_touched"]}, moved '
+                  f'to the page kept or dropped when it has them')
         else:
             print(f'  Links remapped (incoming): {totals["remapped_in"]}')
             print(f'  Links dropped  (incoming): {totals["dropped_in"]}')
@@ -1339,6 +1346,10 @@ class LandController:
             print(f'  Links dropped  (outgoing): {totals["dropped_out"]}')
         print(f'  Cascade-deleted Media: {totals["media_lost"]}')
         print(f'  Cascade-deleted Paragraph: {totals["paragraphs_lost"]}')
+        print(f'  Cascade-deleted ParagraphEmbedding: '
+              f'{totals.get("embeddings_lost", 0)}')
+        print(f'  Cascade-deleted ParagraphSimilarity: '
+              f'{totals.get("similarities_lost", 0)}')
         print(f'  Cascade-deleted TaggedContent: {totals["tagged_lost"]}')
         if totals['annotated_kept']:
             print(f'  Merges skipped (annotated duplicate): '
@@ -1352,7 +1363,7 @@ class LandController:
         if dry_run:
             print('Run again without --dry-run to apply.')
             for plan in previewed:
-                print('[dry-run] --expect=%s binds the run to this plan' % plan)
+                print('[dry-run] --expect=%s binds the run to this plan' % plan.fingerprint)
         outcome = _lock_errors_outcome(totals['lock_errors'])
         done = totals['renamed'] + totals['merged']
         return 0 if _nothing_succeeded(done, totals['skipped']) else outcome

@@ -10,8 +10,10 @@ from types import SimpleNamespace
 import peewee
 import pytest
 
+from mwi import normalize_pipeline
 from tests.test_38_normalize_pipeline import _land_with_variants, dedup_rules  # noqa: F401
 from tests.test_45_exit_code import _run_mywi
+from tests.test_56_write_lock import _write_lock, short_timeout_db  # noqa: F401
 
 
 def _db_path(env):
@@ -260,6 +262,17 @@ class TestDatabaseOfAnotherProgram:
         assert model.DB.database == str(path)
 
 
+def _write(path, sql, timeout=0):
+    """One write of another program."""
+    con = sqlite3.connect(path, timeout=timeout)
+    try:
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute(sql)
+        con.commit()
+    finally:
+        con.close()
+
+
 VARIANTS = ["https://a.eu/p", "http://www.a.eu/p", "http://www.a.eu/q"]
 
 
@@ -319,6 +332,100 @@ class TestNormalizeIsReviewed:
         # The same command can name the same file again.
         assert not mapping.exists()
 
+    def children(self, env, kind, page, other):
+        """One more row of `kind`, that the merge of `page` deletes or moves."""
+        model = env["model"]
+
+        def paragraph(of):
+            row, _ = model.Paragraph.get_or_create(
+                expression=of, para_index=0, defaults={
+                    "domain": of.domain, "text": "x", "text_hash": "hash %d" % of.id})
+            return row
+        if kind == "media":
+            model.Media.create(expression=page, url="https://a.eu/i.png", type="img")
+        elif kind == "paragraph":
+            paragraph(page)
+        elif kind == "embedding":
+            model.ParagraphEmbedding.create(paragraph=paragraph(page), embedding="[1]",
+                                            norm=1.0, model_name="m")
+        elif kind == "similarity from":
+            model.ParagraphSimilarity.create(
+                source_paragraph=paragraph(page), target_paragraph=paragraph(other),
+                score=1.0, method="cosine")
+        elif kind == "similarity to":
+            model.ParagraphSimilarity.create(
+                source_paragraph=paragraph(other), target_paragraph=paragraph(page),
+                score=1.0, method="cosine")
+        elif kind == "link from":
+            model.ExpressionLink.create(source=page, target=other)
+        elif kind == "link to":
+            model.ExpressionLink.create(source=other, target=page)
+
+    KINDS = ["media", "paragraph", "embedding", "similarity from", "similarity to",
+             "link from", "link to"]
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_what_a_merge_deletes_is_part_of_the_plan(self, fresh_db, land, capsys, kind):
+        """The page merged gains a row after the preview: another plan."""
+        _, (_, duplicate, other) = land
+        if not kind.startswith(("media", "paragraph", "link")):
+            self.children(fresh_db, "paragraph", duplicate, other)
+            self.children(fresh_db, "paragraph", other, other)
+        plan = self.plan(fresh_db, capsys)
+        self.children(fresh_db, kind, duplicate, other)
+
+        assert self.run(fresh_db, expect=plan) == 0
+
+        assert "Refused: the plan is not the one expected" in capsys.readouterr().out
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+
+    def test_a_row_of_a_page_that_stays_is_not(self, fresh_db, land, capsys):
+        _, (canonical, _, renamed) = land
+        plan = self.plan(fresh_db, capsys)
+        for page in (canonical, renamed):
+            self.children(fresh_db, "media", page, canonical)
+
+        assert self.run(fresh_db, expect=plan) == 1
+
+    def test_the_losses_are_counted_page_by_page(self, fresh_db, dedup_rules,  # noqa: F811
+                                                 capsys):
+        """The same totals, on other pages: another plan."""
+        _, pages = _land_with_variants(fresh_db, [
+            "https://a.eu/p", "http://www.a.eu/p", "http://a.eu/p"])
+        self.children(fresh_db, "media", pages[1], pages[0])
+        plan = self.plan(fresh_db, capsys)
+        fresh_db["model"].Media.update(expression=pages[2]).execute()
+
+        assert self.run(fresh_db, expect=plan) == 0
+
+    def test_the_preview_says_what_the_run_deletes(self, fresh_db, dedup_rules,  # noqa: F811
+                                                   capsys):
+        """The same counts, table by table, in the simulation and in the run. Two
+        pages merged share a similarity and a link: each is counted once."""
+        _, pages = _land_with_variants(fresh_db, [
+            "https://a.eu/p", "http://www.a.eu/p", "http://a.eu/p", "https://a.eu/s"])
+        for kind in self.KINDS:
+            self.children(fresh_db, kind, pages[1], pages[3])
+        self.children(fresh_db, "similarity from", pages[1], pages[2])
+        self.children(fresh_db, "link from", pages[1], pages[2])
+        capsys.readouterr()
+
+        assert self.run(fresh_db, dry_run="TRUE") == 1
+        seen = capsys.readouterr().out
+        assert self.run(fresh_db, force=True) == 1
+        done = capsys.readouterr().out
+
+        def losses(out):
+            return [line for line in out.splitlines() if "Cascade-deleted" in line]
+        assert losses(seen) == losses(done) == [
+            "  Cascade-deleted Media: 1",
+            "  Cascade-deleted Paragraph: 2",
+            "  Cascade-deleted ParagraphEmbedding: 1",
+            "  Cascade-deleted ParagraphSimilarity: 3",
+            "  Cascade-deleted TaggedContent: 0"]
+        assert ("  Links of the merged pages: 3, moved to the page kept or dropped"
+                " when it has them") in seen.splitlines()
+
     @pytest.mark.parametrize("options", [{"limit": 1}, {"reset_status": "TRUE"}],
                              ids=["limit", "reset_status"])
     def test_the_options_of_the_dry_run_are_part_of_it(self, fresh_db, land, capsys,
@@ -336,7 +443,9 @@ class TestNormalizeIsReviewed:
         assert self.run(fresh_db) == 0
 
         assert len(asked) == 1
-        assert "1 page(s) will be renamed, 1 merged into another and deleted" in asked[0]
+        assert asked[0].startswith(
+            "1 page(s) will be renamed, 1 merged into another and deleted, with 0 media, "
+            "0 paragraph(s), 0 embedding(s) and 0 similarity(ies), type 'Y'")
         assert "Aborted" in capsys.readouterr().out.splitlines()
         assert self.urls(fresh_db) == sorted(VARIANTS)
 
@@ -382,3 +491,171 @@ class TestNormalizeIsReviewed:
         assert sum(line.startswith("Warning: plan applied without a review")
                    for line in proc.stdout.splitlines()) == 1
         assert model.Expression.select().count() == 1
+
+    # The plan is compared and applied in one write transaction, whether the dry run
+    # or the question showed it: all of it is done, or nothing.
+
+    @pytest.fixture(params=["expect", "terminal"])
+    def reviewed(self, request, fresh_db, land, monkeypatch, capsys):
+        """The options of a run whose plan was seen, one way or the other."""
+        if request.param == "expect":
+            return {"expect": self.plan(fresh_db, capsys)}
+        self.terminal(monkeypatch, fresh_db, True)
+        return {}
+
+    def nothing_left(self, tmp_path):
+        return [p.name for p in tmp_path.glob("*.csv*")] == []
+
+    @pytest.mark.parametrize("change", [
+        "UPDATE expression SET url = 'https://a.eu/other' WHERE url = 'http://www.a.eu/p'",
+        "INSERT INTO expression (land_id, url, domain_id, created_at, depth, relevance)"
+        " SELECT land_id, 'https://a.eu/q', domain_id, created_at, 0, 1 FROM expression LIMIT 1",
+        "INSERT INTO media (expression_id, url, type)"
+        " SELECT id, 'https://a.eu/i.png', 'img' FROM expression WHERE url = 'http://www.a.eu/p'",
+    ], ids=["an address", "a page", "a media"])
+    def test_a_base_changed_during_the_question(self, fresh_db, land, monkeypatch, capsys,
+                                                tmp_path, change):
+        """The question waits as long as the person does, and holds no lock."""
+        self.terminal(monkeypatch, fresh_db, True)
+
+        def confirm(message):
+            _write(_db_path(fresh_db), change)
+            return True
+        monkeypatch.setattr(fresh_db["core"], "confirm", confirm)
+        capsys.readouterr()
+
+        assert self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv")) == 0
+
+        out = capsys.readouterr().out
+        assert "Refused: the plan is not the one expected (fingerprint " in out
+        assert "Done." not in out
+        assert "http://www.a.eu/q" in self.urls(fresh_db)
+        assert len(self.urls(fresh_db)) == 3 + ("INTO expression" in change)
+        assert self.nothing_left(tmp_path)
+
+    @pytest.mark.parametrize("step", ["plan_fingerprint", "_rename_one", "_merge_one"])
+    def test_nobody_writes_from_the_check_to_the_end(self, fresh_db, land, reviewed,
+                                                     monkeypatch, step):
+        refused = []
+        real = getattr(normalize_pipeline, step)
+
+        def then_another_writes(*args, **kwargs):
+            done = real(*args, **kwargs)
+            try:
+                _write(_db_path(fresh_db), "UPDATE land SET description = 'written'")
+            except sqlite3.OperationalError as exc:
+                refused.append(str(exc))
+            return done
+        monkeypatch.setattr(normalize_pipeline, step, then_another_writes)
+
+        assert self.run(fresh_db, **reviewed) == 1
+
+        assert refused == ["database is locked"]
+        assert self.urls(fresh_db) == ["https://a.eu/p", "https://a.eu/q"]
+
+    def test_a_run_that_breaks_writes_nothing(self, fresh_db, land, reviewed, monkeypatch,
+                                              tmp_path):
+        """The rename is done when the merge is stopped: it is undone, and no
+        table says otherwise."""
+        mapping = tmp_path / "mapping.csv"
+        seen = []
+
+        def stop(*args, **kwargs):
+            seen.append(mapping.exists())
+            raise KeyboardInterrupt
+        monkeypatch.setattr(normalize_pipeline, "_merge_one", stop)
+
+        with pytest.raises(KeyboardInterrupt):
+            self.run(fresh_db, mapping_out=str(mapping), **reviewed)
+
+        assert seen == [False]      # No table under its name before the end.
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert self.nothing_left(tmp_path)
+
+    def test_a_table_is_there_once_the_run_is_done(self, fresh_db, land, reviewed, tmp_path):
+        mapping = tmp_path / "mapping.csv"
+
+        assert self.run(fresh_db, mapping_out=str(mapping), **reviewed) == 1
+
+        assert len(mapping.read_text().splitlines()) == 3
+        assert [p.name for p in tmp_path.glob("*.csv*")] == ["mapping.csv"]
+
+    def test_ctrl_c_at_the_question(self, fresh_db, land, monkeypatch, tmp_path):
+        self.terminal(monkeypatch, fresh_db, True)
+
+        def confirm(message):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(fresh_db["core"], "confirm", confirm)
+
+        with pytest.raises(KeyboardInterrupt):
+            self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"))
+
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert self.nothing_left(tmp_path)
+
+    @pytest.mark.parametrize("options", [{"dry_run": "TRUE"}, {"force": True}],
+                             ids=["preview", "no review"])
+    def test_ctrl_c_before_anything_is_done(self, fresh_db, land, monkeypatch, tmp_path,
+                                            options):
+        def stop(*args, **kwargs):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(normalize_pipeline, "_trash_addresses", stop)
+
+        with pytest.raises(KeyboardInterrupt):
+            self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"), **options)
+
+        assert self.nothing_left(tmp_path)
+
+    def test_the_table_of_a_killed_run_is_not_written_over(self, fresh_db, land, reviewed,
+                                                           tmp_path, capsys):
+        """A run killed right after its transaction left it, and it is the only one."""
+        left = tmp_path / "mapping.partial.csv"
+        left.write_text("the pages merged")
+
+        assert self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"), **reviewed) == 0
+
+        assert "Cannot write mapping to %s" % left in capsys.readouterr().out
+        assert left.read_text() == "the pages merged"
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+
+    def test_a_base_held_by_another_program(self, short_timeout_db, land, reviewed,  # noqa: F811
+                                            tmp_path, capsys):
+        with _write_lock(_db_path(short_timeout_db)):
+            assert self.run(short_timeout_db, mapping_out=str(tmp_path / "mapping.csv"),
+                            **reviewed) == 0
+
+        assert "Lock errors (database is locked): 1" in capsys.readouterr().out.splitlines()
+        assert self.urls(short_timeout_db) == sorted(VARIANTS)
+        assert self.nothing_left(tmp_path)
+
+    @pytest.mark.parametrize("sql", [
+        "UPDATE land SET description = ?", "INSERT INTO filler (a) VALUES (?)"],
+        ids=["the statement is undone", "the transaction is undone"])
+    def test_a_full_disk_undoes_the_run(self, fresh_db, land, reviewed, monkeypatch,
+                                        tmp_path, sql):
+        """SQLite undoes the statement or the whole transaction: in the second case
+        the merges to come would be written alone."""
+        model = fresh_db["model"]
+        model.DB.execute_sql("CREATE TABLE filler (a)")
+
+        def fill(*args, **kwargs):
+            model.DB.execute_sql("PRAGMA max_page_count = 1")   # No more than now.
+            model.DB.execute_sql(sql, ("x" * 10 ** 6,))
+        monkeypatch.setattr(normalize_pipeline, "_rename_one", fill)
+
+        with pytest.raises(peewee.OperationalError, match="is full"):
+            self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"), **reviewed)
+
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert self.nothing_left(tmp_path)
+
+    def test_a_change_that_fails_leaves_the_others(self, fresh_db, land, reviewed,
+                                                   monkeypatch):
+        """An error on one page is counted, as in a run without a review."""
+        def refuse(*args, **kwargs):
+            raise RuntimeError("this page only")
+        monkeypatch.setattr(normalize_pipeline, "_rename_one", refuse)
+
+        assert self.run(fresh_db, **reviewed) == 1
+
+        assert self.urls(fresh_db) == ["http://www.a.eu/q", "https://a.eu/p"]
