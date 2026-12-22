@@ -2259,3 +2259,10 @@ class Export:
                 n += 1
             zf.writestr('manifest.csv', manifest.getvalue())
         return n
+
+
+def longest_ending(export_type: str, fullhtml: bool) -> str:
+    """The longest end that `Export.write(export_type, base)` gives a file."""
+    part = {'nodelinkcsv': '_domainlinksfullhtml' if fullhtml else '_domainlinks',
+            'corpus': '_00001'}.get(export_type, '')
+    return part + Export.extension(export_type)

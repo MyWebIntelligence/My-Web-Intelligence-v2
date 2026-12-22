@@ -30,7 +30,7 @@ import trafilatura
 import settings
 from . import body_links, link_context, local_network, shorteners
 from . import model
-from .export import DEFAULT_LINK_PROFILE, Export
+from .export import DEFAULT_LINK_PROFILE, Export, longest_ending
 from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
 from .redaction import redact_domain, redact_text, redact_url
 
@@ -4039,15 +4039,15 @@ def gated_relevance(dictionary, expression: model.Expression) -> int:
     return expression_relevance(dictionary, expression)
 
 
-def _export_path(kind: str, land: model.Land, export_type: str) -> str:
+def _export_path(kind: str, land: model.Land, export_type: str, ending: str) -> str:
     """The path of an export, less its extension: a file of the data folder,
     whatever the name of the land. A slash, a backslash or a control character
-    of the name becomes `_`; a name too long for a file name is cut."""
+    of the name becomes `_`. The name is cut only when a file of the export,
+    whose longest end is `ending`, would pass the 255 bytes a disk allows."""
     name = re.sub(r'[/\\\x00-\x1f\x7f-\x9f]', '_', str(land.name))
-    if len(name.encode()) > 200:
-        # 255 bytes at most, with the type, the date and the longest suffix.
-        name = name.encode()[:190].decode(errors='ignore')
     date_tag = model.datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    room = 255 - len(f'export_{kind}__{export_type}_{date_tag}{ending}')
+    name = name.encode()[:room].decode(errors='ignore')
     return path.join(settings.data_location, f'export_{kind}_{name}_{export_type}_{date_tag}')
 
 
@@ -4093,7 +4093,7 @@ def export_land(land: model.Land, export_type: str, minimum_relevance: int,
           export without a record.
         - See Export class for format-specific details.
     """
-    filename = _export_path('land', land, export_type)
+    filename = _export_path('land', land, export_type, longest_ending(export_type, fullhtml))
     export = Export(export_type, land, minimum_relevance, fullhtml=fullhtml,
                     link_profile=link_profile or DEFAULT_LINK_PROFILE,
                     method=method, resolve_twins=resolve_twins, ids=ids)
@@ -4169,7 +4169,7 @@ def export_tags(land: model.Land, export_type: str, minimum_relevance: int,
           `ids`, the `Selection` line takes the place of the latter.
         - See Export class for tag export details.
     """
-    filename = _export_path('tags', land, export_type) + '.csv'
+    filename = _export_path('tags', land, export_type, '.csv') + '.csv'
     export = Export(export_type, land, minimum_relevance, ids=ids)
     count = export.export_tags(filename)
     if count > 0:

@@ -1236,8 +1236,8 @@ The file is written in the data folder as
 `export_land_<land>_<type>_<timestamp>` followed by the extension of its
 type: `.csv` for the CSV types, the three `pseudolinks*` types included,
 `.gexf`, `.json`, and `.zip` for `corpus` and `htmldump`. In the name of the
-land, a slash, a backslash or a control character becomes `_`, and a name of
-more than 200 bytes is cut. The success line,
+land, a slash, a backslash or a control character becomes `_`, and the name is
+cut when that of a file would pass 255 bytes. The success line,
 `Successfully exported <n> records to <path>`, prints the path written.
 `nodelinkcsv` and `corpus` write several files from that base,
 `<base>_<part>.csv` and `<base>_<nnnnn>.zip`: their line prints the base

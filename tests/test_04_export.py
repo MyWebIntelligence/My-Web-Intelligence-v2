@@ -909,19 +909,28 @@ class TestExportFileName:
         ("..", None), ("%s", None),
         ("a/b", "a_b"), ("/etc/x", "_etc_x"), ("../../x", ".._.._x"), ("x/../../../y", "x_.._.._.._y"),
         ("..\\..\\x", ".._.._x"), ("a\nb\x1b[2J\x7f", "a_b_[2J_"),
-        ("x" * 200, None), ("x" * 201, "x" * 190), ("é" * 101, "é" * 95),
+        ("x" * 216, None), ("x" * 217, "x" * 216), ("é" * 108, None), ("é" * 120, "é" * 108),
+        ("x" + "é" * 120, "x" + "é" * 107),
     ], ids=["ordinary", "accents", "chinese", "dots", "percent", "slash", "absolute", "climbs",
-            "climbs back", "backslash", "control", "longest", "too long", "too long in bytes"])
+            "climbs back", "backslash", "control", "longest", "too long", "longest in bytes",
+            "too long in bytes", "cut between two letters"])
     def test_the_name_of_the_land(self, name, shown, fresh_db):
+        """Cut only when the name of the file would pass the 255 bytes of a disk."""
         written = self._written(fresh_db, name)
+        assert all(len(file.encode()) <= 255 for file in written)
         assert [re.sub(r"_\d{14}\.csv$", "", file) for file in written] == [
             f"export_land_{shown or name}_pagecsv", f"export_tags_{shown or name}_content"]
 
-    @pytest.mark.parametrize("fullhtml", [False, True])
-    def test_a_long_name_leaves_room_for_the_parts(self, fullhtml, fresh_db):
-        files = self._written(fresh_db, "x" * 400, "nodelinkcsv", fullhtml)
-        assert len(files) == 5
-        assert all(len(file.encode()) <= 255 for file in files)
+    @pytest.mark.parametrize("kind, fullhtml, parts, room", [
+        ("nodelinkcsv", False, 4, 200), ("nodelinkcsv", True, 4, 192), ("corpus", False, 1, 211)])
+    @pytest.mark.parametrize("over", [0, 1, 200])
+    def test_a_long_name_leaves_room_for_the_parts(self, kind, fullhtml, parts, room, over,
+                                                   fresh_db):
+        files = [file for file in self._written(fresh_db, "x" * (room + over), kind, fullhtml)
+                 if file.startswith("export_land_")]
+        assert len(files) == parts
+        assert all(file.startswith(f"export_land_{'x' * room}_{kind}_") for file in files)
+        assert max(len(file.encode()) for file in files) == 255
 
     def test_a_percent_in_the_data_folder(self, fresh_db, monkeypatch, tmp_path):
         folder = tmp_path / "100 %s"
