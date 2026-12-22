@@ -329,6 +329,44 @@ class TestNoKeyIsShown:
 
         assert "API key: ***" in self._assert_hidden(capsys)
 
+    # An id that is the name of a marker, `serpapi`, would skip the test.
+    @pytest.mark.parametrize("service", ["serpapi", "seorank", "openrouter"], ids="{} key".format)
+    def test_a_key_with_an_end_of_line(self, monkeypatch, capsys, service):
+        """A key read from a file: it is sent without its end of line, that
+        `requests` refused with a message quoting the key, and this is said."""
+        from types import SimpleNamespace
+
+        import requests
+        tester = self._load("test-apis.py", monkeypatch)
+        sent = []
+
+        def request(url, **kwargs):
+            sent.append("%s %s" % (url, kwargs))
+            raise requests.exceptions.InvalidHeader("refused: %r" % (self.KEY + "\n"))
+
+        monkeypatch.setattr(requests, "get", request)
+        monkeypatch.setattr(requests, "post", request)
+        settings = SimpleNamespace(
+            seorank_api_base_url="https://api.test", openrouter_enabled=True,
+            **{service + "_api_key": self.KEY + "\n"})
+
+        assert getattr(tester, "test_" + service)(settings, verbose=True) is False
+
+        assert self.KEY in sent[0] and self.KEY + "\\n" not in sent[0] and "\n" not in sent[0]
+        shown = self._assert_hidden(capsys)
+        assert service + "_api_key: " in shown and "InvalidHeader" in shown
+
+    def test_an_answer_that_repeats_the_key_encoded(self, monkeypatch):
+        import json
+        from urllib.parse import quote, quote_plus
+        tester = self._load("test-apis.py", monkeypatch)
+        key = "a b/c+d'\"é\\e"
+
+        for form in (key, quote(key), quote(key, safe=""), quote_plus(key), quote_plus(key, safe="/"),
+                     repr(key)[1:-1], json.dumps(key)[1:-1],
+                     json.dumps(key, ensure_ascii=False)[1:-1]):
+            assert tester.without_key("<%s>" % form, key) == "<***>"
+
 
 class TestSettingsTemplateEnvironment:
     """In the template, a variable defined but empty is unset.

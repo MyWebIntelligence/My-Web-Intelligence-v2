@@ -19,8 +19,10 @@ Usage:
 
 import sys
 import argparse
+import json
+import traceback
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 # Add parent directory to path to import install_utils and settings
 sys.path.insert(0, str(Path(__file__).parent))
@@ -115,10 +117,34 @@ def main():
     return 0 if all_passed else 1
 
 
+def read_key(settings, name: str) -> str:
+    """The key of a setting, without the spaces or the end of line around it.
+
+    The engine sends the setting as it is, and fails: hence the warning.
+    """
+    key = str(getattr(settings, name, '') or '')
+    if key != key.strip():
+        print(warning(f"{name}: spaces or an end of line around the key, remove them"))
+    return key.strip()
+
+
 def without_key(text, api_key: str) -> str:
-    """The text of an answer or of an exception, which may repeat the address
-    or the key of the request, with `***` in the place of the key."""
-    return str(text).replace(api_key, "***").replace(quote(api_key, safe=""), "***")
+    """The text of an answer, which may repeat the address or the key of the
+    request, with `***` in the place of the key, encoded or not."""
+    text = str(text)
+    for form in (api_key, quote(api_key), quote(api_key, safe=""),
+                 quote_plus(api_key), quote_plus(api_key, safe="/"), repr(api_key)[1:-1],
+                 json.dumps(api_key)[1:-1], json.dumps(api_key, ensure_ascii=False)[1:-1]):
+        text = text.replace(form, "***")
+    return text
+
+
+def show_failure(exc: Exception, verbose: bool) -> None:
+    """The kind of an exception and its place, never its text: it may quote
+    the address or the header of the request, with the key."""
+    print(error(f"Test failed: {type(exc).__name__}"))
+    if verbose:
+        traceback.print_tb(exc.__traceback__)
 
 
 def test_serpapi(settings, verbose: bool = False) -> bool:
@@ -135,7 +161,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
     print_section("Testing SerpAPI")
 
     # Check if API key is configured
-    api_key = getattr(settings, 'serpapi_api_key', '')
+    api_key = read_key(settings, 'serpapi_api_key')
     if not api_key or api_key == 'os.getenv("MWI_SERPAPI_API_KEY", "")':
         print(warning("SerpAPI key not configured"))
         print(info("Configure in settings.py or run: python scripts/install-api.py"))
@@ -207,10 +233,7 @@ def test_serpapi(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {without_key(e, api_key)}"))
-        if verbose:
-            import traceback
-            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
+        show_failure(e, verbose)
         return False
 
 
@@ -228,7 +251,7 @@ def test_seorank(settings, verbose: bool = False) -> bool:
     print_section("Testing SEO Rank API")
 
     # Check if API key is configured
-    api_key = getattr(settings, 'seorank_api_key', '')
+    api_key = read_key(settings, 'seorank_api_key')
     if not api_key or api_key == 'os.getenv("MWI_SEORANK_API_KEY", "")':
         print(warning("SEO Rank API key not configured"))
         print(info("Configure in settings.py or run: python scripts/install-api.py"))
@@ -308,10 +331,7 @@ def test_seorank(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {without_key(e, api_key)}"))
-        if verbose:
-            import traceback
-            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
+        show_failure(e, verbose)
         return False
 
 
@@ -340,7 +360,7 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
         return False
 
     # Check if API key is configured
-    api_key = getattr(settings, 'openrouter_api_key', '')
+    api_key = read_key(settings, 'openrouter_api_key')
     if not api_key or api_key == 'os.getenv("MWI_OPENROUTER_API_KEY", "")':
         print(warning("OpenRouter API key not configured"))
         return False
@@ -427,10 +447,7 @@ def test_openrouter(settings, verbose: bool = False) -> bool:
         return False
 
     except Exception as e:
-        print(error(f"Test failed: {without_key(e, api_key)}"))
-        if verbose:
-            import traceback
-            print(without_key(traceback.format_exc(), api_key), file=sys.stderr)
+        show_failure(e, verbose)
         return False
 
 
