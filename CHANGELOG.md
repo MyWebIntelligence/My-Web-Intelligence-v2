@@ -5,6 +5,124 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### BREAKING — `land normalize` without a review is refused
+
+- **A script that applies `land normalize` has to give the plan it reviewed.**
+  The dry run ends with `--expect=<fingerprint>`, which covers each rename,
+  each merge and what each merge deletes. Without that value, the command asks
+  on a terminal; elsewhere it is refused, exit 1, unless `--force` is given.
+- **A reviewed run is one write transaction**: nothing is written if the plan
+  has changed, and an interruption undoes it all. The file of `--mapping-out`
+  appears once the run is saved. The write lock is held meanwhile, about four
+  seconds for a thousand changes; `--limit` makes it shorter.
+- The preview counts the embeddings, the similarities and the links too.
+
+### Security — command line and files
+
+- **A new land takes no name that a file or a message cannot hold.** `land
+  create` refuses an empty name, one over 120 characters, a leading dot, `/`,
+  `\` and control characters: `Land name refused: <reason>`, exit 1. A land
+  created before keeps its name, and every command still takes it.
+- **An export stays in the data folder whatever the name of the land**, which
+  is cut only when the name of a file would pass 255 bytes.
+- **`--db` refuses the database of another program.** A file that holds
+  tables without being a MyWebIntelligence database is left untouched by
+  every command, `db setup` included, in the data folder too. A database is
+  recognised by the columns of its `land` table or by its migration history,
+  whatever tables were added to it. An empty file is still accepted.
+- **Migrations 013 and 015 read any index name.** A quote in a name stopped
+  `db migrate`.
+- **`reconstruct_domains.py` opens a database of the engine or none.** A
+  mistyped `--db` created an empty file; another application's file ended in
+  a traceback.
+- **`docker-compose-setup.sh` reads `.env` without running it.** A path with a
+  space now works; a `HOST_DATA_DIR` that holds a `$VARIABLE`, or a `\`
+  sequence between double quotes, is refused.
+
+### Security — network and secrets
+
+- **Printed lines, errors and logs mask** the credentials of an address, the
+  value of its sensitive parameters, the keys and the tokens of the settings,
+  in the name of a domain too. The database and the exports are unchanged.
+- **The guard of the local network judges each redirection of trafilatura
+  before it is asked**, reads the host as the clients decode it
+  (`http://%31%32%37.0.0.1/`), refuses an address that is not http(s) with a
+  host, and judges the address each connection of `requests` and trafilatura
+  reaches.
+- **The copy of archive.org and the home pages of `domain crawl`** are
+  decompressed under the 20,000,000 byte limit of the crawl; so are the direct
+  requests of `domain crawl`.
+- **The Gemini key is sent in the `x-goog-api-key` header**, no longer in the
+  address, and does not follow a redirection to another host. The keys of
+  Brave, Serper and Tavily follow no redirection.
+- `search check` warns when the queries reach a public SearXNG over http, and
+  one line says, before the first call, that `openrouter_max_calls_per_run = 0`
+  sets no limit.
+- **The installers and `test-apis.py` show no part of an API key.** They showed
+  its first characters, and an error could show it whole. `test-apis.py` also
+  says when a key has a space or an end of line around it.
+
+### Security — what a page or a model could do
+
+- **A hostile block of HTML no longer holds the link coder.** Four expressions
+  read the block again from each of its characters when a tag, an attribute
+  or an anchor had no end. The block is now read once, with the same result.
+- **A link profile names link kinds only.** The names of
+  `settings.link_profiles` went as they were into the SQL of the exports, and
+  the links of a mistyped kind were missing from the network in silence, all
+  of them when no name was right. An export that filters its links now
+  refuses the profile and says which name is unknown. **A network exported
+  earlier under a profile with a mistyped kind has to be exported again**;
+  the default profiles are not concerned.
+- **The relation models are loaded at a fixed commit.** The two proposed models
+  have theirs in the code; `settings.nli_model_revisions` gives one to any
+  other. Without it, the latest state is loaded and the command says so.
+
+### Security — container image
+
+- **What is downloaded for the image is checked against a digest.** Python,
+  Node and uv are named by the digest of their multi-architecture index,
+  Mercury Parser comes from `scripts/mercury/package-lock.json` and no script
+  of a package runs, the NLTK tokenizers are checked before they are unpacked,
+  and `uv sync` refuses a lock that no longer matches `pyproject.toml`. The
+  packages of Debian come from its signed repositories, and Chromium from
+  Playwright. Security fixes of the base images come with a new digest: the
+  header of the `Dockerfile` says how to change it.
+- **The containers start without privileges.** `docker-compose.yml` drops every
+  Linux capability, forbids gaining new ones, and keeps at most 30 MB of logs.
+- **`make image-check` runs a seventh check**: a page extracted by
+  `mercury-parser`.
+
+### Changed — continuous integration and requirements
+
+- **anyio, filelock, setuptools and torch move to versions without a published
+  advisory.** The NLI scores do not move. transformers stays at 5.12.1: its
+  advisory is in `transformers serve`, never started here, and the fixed version
+  cuts some texts into other tokens, which moves the scores of a corpus. On
+  Python 3.10, filelock, Pillow and soupsieve no longer publish fixes: prefer
+  Python 3.11.5 or later.
+- **`requirements.txt` and `requirements-ml.txt` carry the digests of every
+  package**, and pip refuses an archive that differs. `requirements-ml.txt` is now
+  generated from the lock and complete: install it instead of `requirements.txt`,
+  not after it.
+- **`make audit`** compares the whole lock with the published advisories. A
+  second workflow, `security.yml`, runs it and builds the image every week and
+  when the lock or the `Dockerfile` changes. It holds back no merge.
+- **Actions are named by commit**, with their version in a comment.
+  `pre-commit-config.example.yaml`, never adopted, is removed.
+
+### Fixed — an unreadable file or database is said in one line
+
+- **`db setup` is one transaction**: interrupted, it leaves the database as it
+  was instead of without its tables.
+- **`land addurl --path` on a missing file, a folder or a binary file** prints
+  one line on stderr and exits 1, without a traceback.
+- **An error of SQLite on the database file** (locked, full disk, damaged, not
+  a database) prints `Database error: <reason>` on stderr and exits 1. A
+  defect of the code keeps its traceback.
+- **A number of 19 digits or more in a list of ids** is refused like any other
+  invalid line instead of stopping the command.
+
 ### Fixed — `domain crawl` on a bounded run
 
 - **A next run goes on where the last one stopped.** With `--http`, a domain
@@ -30,7 +148,8 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   under 3.14 by the test double of its responses: the double is completed in
   `tests/conftest.py`. One advisory on Pillow has no corrected version yet.
   On Python 3.10, Pillow and soupsieve stop at the last versions that support
-  it, 12.3.0 and 2.10: the corrected ones need Python 3.11.
+  it, 12.3.0 and 2.10: the corrected ones need Python 3.11, and 3.11.5 for
+  soupsieve.
 
 ### Fixed — what a page or a command could do
 
