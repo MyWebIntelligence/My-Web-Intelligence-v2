@@ -23,6 +23,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   memory: a server that announces none, or sends a small compressed body that
   grows, went past it. The reading now stops at the limit.
 
+### Security — dependencies
+
+- **aiohttp, Pillow, nltk, soupsieve, urllib3, multidict, lxml-html-clean and
+  certifi move to versions without a published advisory.** aiohttp was held
+  under 3.14 by the test double of its responses: the double is completed in
+  `tests/conftest.py`. One advisory on Pillow has no corrected version yet.
+  On Python 3.10, Pillow and soupsieve stop at the last versions that support
+  it, 12.3.0 and 2.10: the corrected ones need Python 3.11.
+
 ### Fixed — shortened addresses, video channels and the notice of X
 
 - **A page at a shortened address takes the address it leads to.** A link

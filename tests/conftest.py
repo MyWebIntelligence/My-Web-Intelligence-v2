@@ -4,7 +4,26 @@ import importlib
 import sys
 import json
 from datetime import datetime
+from unittest.mock import Mock
+
+import aiohttp
+import aioresponses.core
 import pytest
+
+
+class _MockedResponse(aiohttp.ClientResponse):
+    """The response aioresponses builds, with the writer aiohttp 3.14 requires.
+
+    aioresponses 0.7.9 does not pass ``stream_writer``. Remove this class once
+    a release does.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("stream_writer", Mock(output_size=0))
+        super().__init__(*args, **kwargs)
+
+
+aioresponses.core.ClientResponse = _MockedResponse
 
 
 # =============================================================================
