@@ -148,13 +148,39 @@ fi
 # Step 2: Create data directory
 section "Data Directory Setup"
 
-# Read HOST_DATA_DIR from .env
+# Read HOST_DATA_DIR from .env, as data: the file holds values, it is never
+# run. The value is the one Docker Compose reads: last line of that name,
+# quotes and end-of-line comment taken off, ~ for the home directory. Without
+# such a line, the variable of the shell, then ./data.
+DATA_DIR="${HOST_DATA_DIR:-}"
+LINE_RE='^[[:space:]]*(export[[:space:]]+)?HOST_DATA_DIR[[:space:]]*=[[:space:]]*(.*)$'
+ENV_LINE=""
 if [ -f .env ]; then
-    source .env
-    DATA_DIR="${HOST_DATA_DIR:-./data}"
-else
-    DATA_DIR="./data"
+    while IFS= read -r LINE || [ -n "$LINE" ]; do
+        if [[ "$LINE" =~ $LINE_RE ]]; then
+            ENV_LINE="$LINE"
+        fi
+    done < .env
 fi
+if [[ "$ENV_LINE" =~ $LINE_RE ]]; then
+    DATA_DIR="${BASH_REMATCH[2]}"
+    case "$DATA_DIR" in
+        \"*) DATA_DIR="${DATA_DIR#\"}"; DATA_DIR="${DATA_DIR%%\"*}" ;;
+        \'*) DATA_DIR="${DATA_DIR#\'}"; DATA_DIR="${DATA_DIR%%\'*}" ;;
+        *) DATA_DIR="${DATA_DIR%% #*}"
+           DATA_DIR="${DATA_DIR%"${DATA_DIR##*[![:space:]]}"}" ;;
+    esac
+    if [[ "$DATA_DIR" == *'$'* ]]; then
+        error "HOST_DATA_DIR in .env holds a variable ($DATA_DIR): write the full path"
+        exit 1
+    fi
+    if [[ "$DATA_DIR" == "~" || "$DATA_DIR" == "~/"* ]]; then
+        DATA_DIR="$HOME${DATA_DIR#\~}"
+    fi
+fi
+DATA_DIR="${DATA_DIR:-./data}"
+# Compose mounts this folder, even when the shell sets the variable otherwise.
+export HOST_DATA_DIR="$DATA_DIR"
 
 if [ ! -d "$DATA_DIR" ]; then
     mkdir -p "$DATA_DIR"

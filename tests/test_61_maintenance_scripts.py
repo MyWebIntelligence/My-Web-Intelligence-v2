@@ -153,6 +153,103 @@ class TestPruneMalformedLinks:
         assert not missing.exists()
 
 
+@pytest.mark.skipif(shutil.which('bash') is None, reason='the shell scripts need bash')
+class TestDockerComposeSetup:
+    """`scripts/docker-compose-setup.sh` reads `.env` as data.
+
+    It ran the file: a value between `$(` and `)` was a command, and a path
+    with a space ended the script.
+    """
+
+    @staticmethod
+    def _setup(folder, env_text, home=None, shell='./shell'):
+        """Run the script in `folder`, `.env` kept, with a `docker` that
+        records its arguments and the data folder it is given."""
+        fakebin, log = folder / 'fakebin', folder / 'docker.log'
+        fakebin.mkdir()
+        for name, body in (('docker', 'echo "$HOST_DATA_DIR|$*" >> "%s"' % log), ('sleep', ':')):
+            (fakebin / name).write_text('#!/bin/sh\n%s\n' % body, encoding='utf-8')
+            (fakebin / name).chmod(0o755)
+        (folder / '.env').write_bytes(env_text.encode('utf-8'))
+        env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ['PATH'],
+                   HOST_DATA_DIR=shell, HOME=str(home or folder))
+        result = subprocess.run(['bash', str(SCRIPTS / 'docker-compose-setup.sh')], cwd=folder,
+                                capture_output=True, text=True, env=env, timeout=120, input='n\n')
+        calls = [line.split('|', 1) for line in log.read_text(encoding='utf-8').splitlines()]
+        return result, calls
+
+    @pytest.mark.parametrize('line, expected', [
+        ('HOST_DATA_DIR=./corpus', './corpus'),
+        ('HOST_DATA_DIR=./my corpus', './my corpus'),
+        ('HOST_DATA_DIR="./my corpus"  # on the disk', './my corpus'),
+        ("export HOST_DATA_DIR='./corpus # 2'", './corpus # 2'),
+        ('HOST_DATA_DIR = ./corpus   # on the disk\r', './corpus'),
+        ('HOST_DATA_DIR=./first\nHOST_DATA_DIR=./corpus#2', './corpus#2'),
+        ('HOST_DATA_DIR=./`touch run`', './`touch run`'),
+        ('HOST_DATA_DIR=', './data'),
+        ('#HOST_DATA_DIR=./other\nMY_HOST_DATA_DIR=./other', './shell'),
+    ])
+    def test_the_data_folder_is_the_one_compose_mounts(self, tmp_path, line, expected):
+        result, calls = self._setup(tmp_path, 'TZ=UTC\n%s' % line)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / expected).is_dir()
+        started = [folder for folder, command in calls if command == 'compose up -d --build']
+        assert started == [expected]
+        assert not (tmp_path / 'run').exists()
+
+    def test_the_default_folder(self, tmp_path):
+        result, calls = self._setup(tmp_path, 'TZ=UTC\n', shell='')
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / 'data').is_dir()
+        assert ['./data', 'compose up -d --build'] in calls
+
+    def test_a_folder_of_the_home_directory(self, tmp_path):
+        home = tmp_path / 'home'
+        home.mkdir()
+
+        result, _ = self._setup(tmp_path, 'HOST_DATA_DIR=~/corpus\n', home)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (home / 'corpus').is_dir()
+
+    def test_no_line_of_the_file_is_run(self, tmp_path):
+        result, calls = self._setup(
+            tmp_path, 'MWI_OPENROUTER_API_KEY=$(touch run1)\nTZ=`touch run2`\n'
+                      'MWI_EMBED_MODEL=a; touch run3\ntouch run4\nHOST_DATA_DIR=./corpus\n')
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / 'corpus').is_dir()
+        assert not list(tmp_path.glob('run*'))
+
+    @pytest.mark.parametrize('value', ['$(touch run)', '"$(touch run)"', '${HOME}/corpus', '$X'])
+    def test_a_folder_that_holds_a_variable_is_refused(self, tmp_path, value):
+        """The script would look for the database in another folder than the
+        one Compose mounts, and create one over it."""
+        result, calls = self._setup(tmp_path, 'HOST_DATA_DIR=%s\n' % value)
+
+        assert result.returncode != 0
+        assert 'HOST_DATA_DIR' in result.stdout, result.stdout
+        assert not [command for _, command in calls if command.startswith('compose up')]
+        assert not (tmp_path / 'run').exists()
+
+    def test_a_database_already_there_is_migrated(self, tmp_path):
+        folder = tmp_path / 'my corpus'
+        folder.mkdir()
+        con = sqlite3.connect(str(folder / 'mwi.db'))
+        con.execute('CREATE TABLE land (id INTEGER PRIMARY KEY)')
+        con.commit()
+        con.close()
+
+        result, calls = self._setup(tmp_path, 'HOST_DATA_DIR=%s\n' % folder)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        commands = [command for _, command in calls]
+        assert 'compose exec mwi python mywi.py db migrate' in commands
+        assert 'compose exec mwi python mywi.py db setup' not in commands
+
+
 class TestReconstructDomains:
     """`scripts/reconstruct_domains.py` opens the database of the engine or none.
 
