@@ -7,6 +7,7 @@ import csv
 import os
 import sqlite3
 import sys
+import unicodedata
 from datetime import datetime
 
 from peewee import JOIN, IntegrityError, fn
@@ -24,6 +25,9 @@ from .redaction import redact_domain, redact_text, redact_url
 # Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
 # targeted recomputation of the pages whose relevance is stale.
 MAX_CONSOLIDATE_IDS = 500
+
+# Longest name of a new land, the bound MyWebAPI puts on it.
+MAX_LAND_NAME = 120
 
 
 def _get_event_loop():
@@ -93,6 +97,27 @@ def _dry_run_asked(args: core.Namespace) -> bool:
             return raw.strip().upper() != 'FALSE'
         return bool(raw)
     return False
+
+
+def _land_name_refusal(name: str) -> Optional[str]:
+    """Why a new land cannot take this name, or None when it can.
+
+    The name goes into the names of the exported files and into messages of
+    one line. Asked at creation only: a land already there keeps its name.
+    """
+    if not name.strip():
+        return 'it is empty'
+    if len(name) > MAX_LAND_NAME:
+        return 'it is longer than %d characters' % MAX_LAND_NAME
+    if name.startswith('.'):
+        return 'it starts with a dot'
+    if '/' in name or '\\' in name:
+        return 'it holds a slash or a backslash'
+    # Control characters, the two Unicode line breaks, and the bytes of the
+    # command line that are not UTF-8.
+    if any(unicodedata.category(char) in ('Cc', 'Zl', 'Zp', 'Cs') for char in name):
+        return 'it holds a control character'
+    return None
 
 
 def _cascades_missing() -> bool:
@@ -1456,7 +1481,8 @@ class LandController:
         Returns:
             int: 1 if the land was created, 0 if a land of that name already
             exists (one line, `Land "<name>" already exists`, and nothing is
-            written).
+            written) or if the name is refused (`_land_name_refusal`, one
+            line, `Land name refused: <reason>`).
 
         Notes:
             The language parameter can be a list or a single string. Multiple
@@ -1464,6 +1490,10 @@ class LandController:
             at data_location/lands/{land_id} for storing land-specific files.
         """
         core.check_args(args, ('name', 'desc'))
+        refusal = _land_name_refusal(args.name)
+        if refusal:
+            print('Land name refused: %s' % refusal)
+            return 0
         # Store lang as comma-separated string
         raw_lang = getattr(args, 'lang', None)
         if isinstance(raw_lang, list):

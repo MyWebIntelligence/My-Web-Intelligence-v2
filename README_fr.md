@@ -404,6 +404,12 @@ uv run python mywi.py land create --name="MyResearchTopic" --desc="A description
 Un nom déjà pris est refusé : la commande affiche
 `Land "<nom>" already exists`, n'écrit rien et sort en `1`.
 
+Le nom entre dans celui des fichiers exportés. Un nouveau land ne peut prendre
+un nom vide, de plus de 120 caractères, qui commence par un point, ou qui
+contient `/`, `\` ou un caractère de contrôle : la commande affiche
+`Land name refused: <raison>` et sort en `1`. Un land créé avant cette règle
+garde son nom, et toutes les commandes le prennent encore.
+
 **Exemple :**
 ```bash
 uv run python mywi.py land create --name="AsthmaResearch" --desc="Research on asthma and air quality" --lang="en"
