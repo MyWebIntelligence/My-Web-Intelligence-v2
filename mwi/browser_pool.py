@@ -25,6 +25,8 @@ from typing import Any, Optional
 
 import settings
 
+from mwi import local_network
+
 try:
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
@@ -129,6 +131,8 @@ class BrowserPool:
             context = await self._browser.new_context(
                 user_agent=self._user_agent or None,
             )
+            if not local_network.allowed():
+                await context.route('**/*', local_network.guard_route)
             page = await context.new_page()
             try:
                 yield page

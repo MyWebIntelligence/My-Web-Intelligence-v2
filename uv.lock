@@ -2051,7 +2051,7 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12.3" },
     { name = "certifi", specifier = ">=2023.1.1" },
     { name = "colorama", specifier = ">=0.4.4" },
-    { name = "curl-cffi", specifier = ">=0.7.0" },
+    { name = "curl-cffi", specifier = ">=0.15.0" },
     { name = "faiss-cpu", marker = "extra == 'ml'", specifier = ">=1.12.0" },
     { name = "langdetect", specifier = ">=1.0.9" },
     { name = "lxml", specifier = ">=4.9.0" },
@@ -2066,7 +2066,7 @@ requires-dist = [
     { name = "sentencepiece", marker = "extra == 'ml'", specifier = ">=0.1.99" },
     { name = "tokenizers", marker = "extra == 'ml'", specifier = ">=0.15" },
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.2" },
-    { name = "trafilatura", specifier = ">=1.6.0" },
+    { name = "trafilatura", specifier = ">=2.0.0" },
     { name = "transformers", marker = "extra == 'ml'", specifier = ">=4.40" },
 ]
 provides-extras = ["ml"]

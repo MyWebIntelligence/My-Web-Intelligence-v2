@@ -897,7 +897,7 @@ class TestWaybackSetting:
     def test_off_no_lookup_is_made(self, fresh_db, monkeypatch, capsys):
         pipeline, sessions = self._pipeline(monkeypatch, False)
 
-        result = run(pipeline._extract_with_mercury("http://127.0.0.1/p"))
+        result = run(pipeline._extract_with_mercury("http://example.org/p"))
 
         assert result.error == "unreachable"
         assert sessions == []
@@ -906,7 +906,7 @@ class TestWaybackSetting:
     def test_on_the_lookup_is_made(self, fresh_db, monkeypatch):
         pipeline, sessions = self._pipeline(monkeypatch, True)
 
-        result = run(pipeline._extract_with_mercury("http://127.0.0.1/p"))
+        result = run(pipeline._extract_with_mercury("http://example.org/p"))
 
         assert result.error == "unreachable"
         assert len(sessions) == 1

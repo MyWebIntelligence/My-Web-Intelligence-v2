@@ -46,9 +46,23 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   could enter the corpus. It is now encoded, and asked over https.
 - **`embedding reset --name=""` deletes nothing.** An empty shell variable was
   read as no name, that is every land.
-- **The `.env` written by the installer is readable by its owner only**, and
-  so are the backups the installers make: they hold the API keys. The backups
-  made before keep their mode.
+- **The `.env` and the `settings.py` written by the installers are readable by
+  their owner only**, and so are the backups they make: they hold the API keys.
+  The files written before keep their mode.
+- **The crawl reads nothing on the local network.** A page of the web could
+  lead to a router or to another service of the machine, by a link, a media or
+  a redirection, and what they answered entered the corpus. Such an address is
+  refused, also behind a name or a redirection, and `land addurl` refuses it
+  too. `crawl_allow_local_addresses = True` in `settings.py` lets an intranet be
+  crawled. The floors of curl_cffi and trafilatura rise to 0.15 and 2.0, the
+  versions installed already.
+- **`--mapping-out`, `--report` and `--manifest` no longer replace a file.**
+  Given the path of a database, they left a CSV in its place. A file already
+  there is now refused before any work, as `--sheet` does: a run done again
+  needs a new name.
+- **`land addurl --path` no longer prints a line that is no address.** Given
+  another file than the one meant, it printed what it held, keys included. The
+  line is named by its number.
 
 ### Fixed — shortened addresses, video channels and the notice of X
 

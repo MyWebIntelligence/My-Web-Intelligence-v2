@@ -494,15 +494,18 @@ Added URL: https://example.com/page1 to land MyResearchTopic
 Already in land: https://anothersite.org/article
 Refused URL: https://example.com/report.pdf (not crawlable)
 Refused URL: https://example.com/old (removed from this land)
+Refused line 7: not an http(s) address
 1 URLs created in land MyResearchTopic
-1 URLs already in land MyResearchTopic, 2 refused
+1 URLs already in land MyResearchTopic, 3 refused
 ```
 
 `Added URL` n'est imprimé que pour une création. `Already in land` désigne
 une adresse que le land contient déjà après normalisation, avant l'appel ou
 donnée deux fois dans le même appel. Une URL refusée n'est pas crawlable
-(hors http(s), extension binaire) ou a été retirée de ce land (corbeille ou
-registre d'exclusion). La commande échoue (sortie `1`) quand des URL sont
+(hors http(s), extension binaire, adresse du réseau local) ou a été retirée de
+ce land (corbeille ou registre d'exclusion). Une ligne du fichier qui n'est pas
+une adresse http(s) est désignée par son numéro, son texte n'est pas imprimé.
+La commande échoue (sortie `1`) quand des URL sont
 données et que toutes sont refusées ; un passage dont toutes les URL sont
 déjà dans le land réussit.
 
@@ -865,6 +868,14 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > Utilisez `--retry-status=403,429` pour rejouer la cascade sur des URLs déjà
 > crawlées sans réinitialiser leur `fetched_at`. Bloc de configuration :
 > clés `crawl_fallback_*` dans `settings-example.py`.
+>
+> **Le crawl ne lit rien sur le réseau local.** Une page, un lien, un média ou
+> une redirection qui mène à `127.0.0.1`, à `192.168.x.x` ou à un nom qui se
+> résout vers une telle adresse n'est pas lu : la réponse d'un routeur ou d'un
+> autre service n'entre jamais dans un corpus ; le statut de la page est `000`.
+> Mettez `crawl_allow_local_addresses = True` dans `settings.py` pour crawler un
+> intranet. Une limite : une page qui n'y redirige que lorsque Mercury Parser la
+> lit n'est pas vue, Mercury suivant les redirections dans son propre processus.
 >
 > **Les certificats TLS ne sont pas vérifiés pendant `land crawl`.** C'est un
 > arbitrage assumé, pas un oubli : les sites institutionnels à certificat expiré
@@ -1548,6 +1559,9 @@ uv run python mywi.py land normalize --name=LAND_NAME --reset-status
 # Exporte la correspondance old_id -> new_id (produite aussi en --dry-run)
 uv run python mywi.py land normalize --name=LAND_NAME --dry-run --mapping-out=plan.csv
 ```
+
+`--mapping-out`, `--report` et `--manifest` écrivent un fichier neuf : un
+fichier déjà présent est refusé avant tout travail, quel que soit son contenu.
 
 **Ce que fait `land normalize`** — les Expressions sont planifiées par groupe
 d'URL canonique (toutes les variantes qui convergent vers la même cible

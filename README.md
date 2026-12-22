@@ -489,14 +489,17 @@ Added URL: https://example.com/page1 to land MyResearchTopic
 Already in land: https://anothersite.org/article
 Refused URL: https://example.com/report.pdf (not crawlable)
 Refused URL: https://example.com/old (removed from this land)
+Refused line 7: not an http(s) address
 1 URLs created in land MyResearchTopic
-1 URLs already in land MyResearchTopic, 2 refused
+1 URLs already in land MyResearchTopic, 3 refused
 ```
 
 `Added URL` is printed for a creation only. `Already in land` is an address
 the land already holds after normalization, before the call or given twice
-in it. A refused URL is not crawlable (not http(s), binary extension) or
-was removed from this land (trash or exclusion register). The command fails
+in it. A refused URL is not crawlable (not http(s), binary extension,
+address of the local network) or was removed from this land (trash or
+exclusion register). A line of the file that is no http(s) address is
+named by its number, its text is not printed. The command fails
 (exit `1`) when URLs are given and every one is refused; a run whose URLs
 are all already in the land succeeds.
 
@@ -858,6 +861,14 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > Use `--retry-status=403,429` to re-run the cascade on previously crawled
 > URLs without resetting their `fetched_at`. Configuration block:
 > `crawl_fallback_*` keys in `settings-example.py`.
+>
+> **The crawl reads nothing on the local network.** A page, a link, a media or
+> a redirection that leads to `127.0.0.1`, `192.168.x.x` or a name that
+> resolves to such an address is not read, so that the answer of a router or of
+> another service never enters a corpus; the status of the page is `000`. Set
+> `crawl_allow_local_addresses = True` in `settings.py` to crawl an intranet.
+> One limit: a page that redirects there only when Mercury Parser reads it is
+> not seen, Mercury following redirections in its own process.
 >
 > **TLS certificates are not verified during `land crawl`.** This is a
 > deliberate trade-off, not an oversight: institutional sites with expired or
@@ -1537,6 +1548,9 @@ uv run python mywi.py land normalize --name=LAND_NAME --reset-status
 # Export the old_id -> new_id mapping (also produced in --dry-run)
 uv run python mywi.py land normalize --name=LAND_NAME --dry-run --mapping-out=plan.csv
 ```
+
+`--mapping-out`, `--report` and `--manifest` write a new file: a file already
+there is refused before any work, whatever it holds.
 
 **What `land normalize` does** — Expressions are planned by canonical-URL
 group (every variant converging on the same target belongs to one group):

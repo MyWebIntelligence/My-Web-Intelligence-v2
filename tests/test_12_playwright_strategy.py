@@ -37,6 +37,9 @@ class _FakeResponse:
     def __init__(self, status):
         self.status = status
 
+    async def server_addr(self):
+        return {"ipAddress": "93.184.216.34", "port": 443}
+
 
 class _FakePage:
     """Minimal stub of playwright.async_api.Page used by PlaywrightStrategy."""

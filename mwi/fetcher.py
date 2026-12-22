@@ -23,6 +23,8 @@ import aiohttp
 import requests
 import settings
 
+from mwi import local_network
+
 
 # ---------------------------------------------------------------------------
 # Circuit breaker (kept here so all archive.org-aware code shares one state)
@@ -297,6 +299,8 @@ class CurlCffiStrategy(FetchStrategy):
                     impersonate=self._impersonate,
                     timeout=self._timeout,
                     content_callback=keep,
+                    # curl refuses a redirection to a local address itself.
+                    allow_redirects=True if local_network.allowed() else 'safe',
                 )
             status = str(r.status_code)
             content_type = (r.headers.get('content-type') or '').lower()
@@ -381,6 +385,12 @@ class PlaywrightStrategy(FetchStrategy):
                     wait_until='domcontentloaded',
                     timeout=timeout_ms,
                 )
+                # A redirection does not go through the route of the context.
+                server = await response.server_addr() if response is not None else None
+                if server and local_network.refused_host(server['ipAddress']):
+                    print(f"Page dropped for {url}: {local_network.REFUSED}")
+                    return FetchResult(url=url, status_code="000", html=None,
+                                       method_used=self.name, error=local_network.REFUSED)
                 # Wait for the page to settle. networkidle can hang on
                 # streaming endpoints, so we cap it strictly.
                 try:
@@ -560,6 +570,8 @@ async def fetch_html(url: str,
         previous status code is in ``retry_codes``.
       * Other strategies (e.g. archive.org) run whenever no HTML has been
         recovered yet.
+      * None runs after the first for a host of the local network, which
+        archive.org must not learn either.
       * The ``status_code`` of the returned :class:`FetchResult` reflects
         the strategy that actually delivered the HTML. If aiohttp returned
         403 but curl_cffi rescued the page with a 200, we report 200 and
@@ -575,12 +587,18 @@ async def fetch_html(url: str,
 
     first_result: Optional[FetchResult] = None
     last_status: Optional[str] = None
+    looked_up = False
     for strategy in strategies:
         # Skip retry-only strategies when previous attempt didn't fail
         # in a way that warrants a heavier retry.
         if strategy.only_on_retry:
             if last_status is None or last_status not in retry_codes:
                 continue
+        # Looked up on a failure only: a page read costs no second lookup.
+        if first_result is not None and not looked_up:
+            looked_up = True
+            if await asyncio.to_thread(local_network.refused, url):
+                break
 
         result = await strategy.fetch(url)
         if result is None:

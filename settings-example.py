@@ -78,6 +78,13 @@ crawl_fallback_playwright_timeout_sec = 30
 # after a Mercury failure.
 crawl_fallback_archive_org = True
 
+# crawl_allow_local_addresses: read the addresses of the local network
+#   (127.0.0.1, 192.168.x.x, a name that resolves to one). Off: a page, a
+#   link, a media or a redirection that leads to one is not read, so that the
+#   answer of a router or of another service never enters a corpus. Turn it on
+#   to crawl an intranet. Ollama and SearXNG are not concerned.
+crawl_allow_local_addresses = False
+
 # crawl_retry_status_codes: status strings that trigger retry-only
 # strategies (curl_cffi, Playwright). Keep "ERR" to retry on unhandled
 # exceptions during the primary fetch.

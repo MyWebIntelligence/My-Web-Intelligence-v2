@@ -1,0 +1,372 @@
+"""The crawl asks nothing of the local network (`mwi/local_network.py`).
+
+The servers of these tests listen on 127.0.0.1. Where a test needs a public
+page that leads to a local address, 127.0.0.1 is taken for the public one and
+127.0.0.2 stays local: a refused address is never connected to.
+"""
+
+import asyncio
+import socket
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import aiohttp
+import pytest
+import requests
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from mwi import core, fetcher, local_network
+from mwi.fetcher import AiohttpStrategy, CurlCffiStrategy, FetchResult, PlaywrightStrategy
+
+LOCAL = [
+    "127.0.0.1", "127.8.9.10", "127.1", "2130706433", "0x7f000001", "localhost",
+    "LOCALHOST.", "box.localhost", "0.0.0.0", "10.0.0.1", "172.16.3.4",
+    "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "::1", "::",
+    "fe80::1", "fd00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+]
+PUBLIC = ["93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822",
+          "example.org", "10.example.org", "localhost.example.org", "2020.org"]
+
+
+def url_of(host):
+    return "http://%s/p" % ("[%s]" % host if ":" in host else host)
+
+
+@pytest.fixture()
+def names(monkeypatch):
+    """The addresses each name resolves to; any other name does not resolve."""
+    known = {}
+    monkeypatch.setattr(local_network, "_addresses", lambda host: known.get(host, []))
+    return known
+
+
+@pytest.fixture()
+def one_public(monkeypatch):
+    """127.0.0.1 is taken for a public address, any other is judged as usual."""
+    real = local_network.is_local_address
+    monkeypatch.setattr(local_network, "is_local_address",
+                        lambda address: address != "127.0.0.1" and real(address))
+
+
+def serve(scenario):
+    """Run `scenario(base address)` next to a server; the paths it was asked."""
+    asked = []
+
+    async def page(request):
+        asked.append(request.path)
+        if request.path == "/leads-inside":
+            raise web.HTTPFound("http://127.0.0.2:%d/secret" % request.url.port)
+        if request.path == "/leads-back":
+            # Closed: curl judges the connections it opens, not one it keeps.
+            raise web.HTTPFound("http://127.0.0.1:%d/secret" % request.url.port,
+                                headers={"Connection": "close"})
+        return web.Response(text="<html><title>secret</title></html>",
+                            content_type="text/html")
+
+    async def run():
+        app = web.Application()
+        app.router.add_get("/{path:.*}", page)
+        async with TestServer(app, host="127.0.0.1") as server:
+            return await scenario("http://127.0.0.1:%d" % server.port)
+
+    return asyncio.run(run()), asked
+
+
+class TestWhatIsLocal:
+    @pytest.mark.parametrize("host", LOCAL)
+    def test_a_local_address_is_no_page(self, host, names):
+        assert local_network.refused(url_of(host))
+        assert not core.is_crawlable(url_of(host))
+
+    @pytest.mark.parametrize("host", PUBLIC)
+    def test_a_public_one_is(self, host, names):
+        assert not local_network.refused(url_of(host))
+        assert core.is_crawlable(url_of(host))
+
+    def test_a_name_is_judged_on_every_address_it_has(self, names):
+        names["inside.example.org"] = ["93.184.216.34", "192.168.1.7"]
+        names["www.example.org"] = ["93.184.216.34"]
+        assert local_network.refused("https://inside.example.org/")
+        assert not local_network.refused("https://www.example.org/")
+
+    @pytest.mark.real_names
+    def test_a_name_is_looked_up_for_real(self, monkeypatch):
+        def resolve(host, *_args, **_kwargs):
+            if host != "box.example.org":
+                raise socket.gaierror(socket.EAI_NONAME, "unknown name")
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::1%en0", 0, 0, 4))]
+        monkeypatch.setattr(local_network.socket, "getaddrinfo", resolve)
+        assert local_network.refused("http://box.example.org/")
+        assert not local_network.refused("http://unknown.example.org/")
+
+    def test_the_links_of_a_page_are_not_looked_up(self, monkeypatch):
+        """A page holds hundreds of them: only the address itself is read."""
+        def never(_host):
+            raise AssertionError("name looked up")
+        monkeypatch.setattr(local_network, "_addresses", never)
+        assert core.is_crawlable("https://www.example.org/")
+
+    def test_an_address_without_a_host_does_not_raise(self, names):
+        for url in ("http://", "data:text/html,x", "http://[bad/", ""):
+            assert not local_network.refused(url)
+
+    def test_the_setting_allows_them(self, names, monkeypatch):
+        monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                            True, raising=False)
+        assert not local_network.refused("http://127.0.0.1/p")
+        assert core.is_crawlable("http://127.0.0.1/p")
+
+
+class TestTheCascade:
+    @staticmethod
+    def fetch(url, strategy):
+        async def scenario(base):
+            async with aiohttp.ClientSession(connector=local_network.connector()) as session:
+                reader = strategy(session) if strategy is AiohttpStrategy else strategy()
+                return await reader.fetch(url(base))
+        return serve(scenario)
+
+    def test_nothing_is_asked_of_a_local_address(self):
+        result, asked = self.fetch(lambda base: base + "/p", AiohttpStrategy)
+        assert (result.html, result.status_code, asked) == (None, "000", [])
+        assert "local network" in result.error
+
+    def test_the_setting_lets_it_through(self, monkeypatch):
+        monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                            True, raising=False)
+        result, asked = self.fetch(lambda base: base + "/p", AiohttpStrategy)
+        assert (result.status_code, asked) == ("200", ["/p"])
+
+    def test_a_redirection_inside_is_not_followed(self, one_public):
+        result, asked = self.fetch(lambda base: base + "/leads-inside", AiohttpStrategy)
+        assert result.html is None
+        assert asked == ["/leads-inside"]
+
+    @pytest.mark.parametrize("allowed, asked", [
+        (False, ["/leads-back"]), (True, ["/leads-back", "/secret"])])
+    def test_curl_judges_a_redirection_itself(self, monkeypatch, allowed, asked):
+        monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                            allowed, raising=False)
+        result, found = self.fetch(lambda base: base + "/leads-back", CurlCffiStrategy)
+        assert found == asked
+        assert (result.html is not None) == allowed
+
+    @pytest.mark.parametrize("address, following", [("10.0.0.5", 0), ("93.184.216.34", 1)])
+    def test_no_other_service_learns_a_local_name(self, names, address, following):
+        """The last strategy sends the address to archive.org."""
+        names["intranet.example.org"] = [address]
+        calls = []
+
+        class Fails(fetcher.FetchStrategy):
+            async def fetch(self, url):
+                return FetchResult(url, "000", None, "aiohttp", "refused")
+
+        class Archive(fetcher.FetchStrategy):
+            async def fetch(self, url):
+                calls.append(url)
+
+        result = asyncio.run(fetcher.fetch_html(
+            "https://intranet.example.org/", None, strategies=[Fails(), Archive()]))
+        assert result.status_code == "000"
+        assert len(calls) == following
+
+
+class TestTheCommands:
+    """Each reading of the network goes through the guard."""
+
+    @staticmethod
+    def page_of(env, url):
+        model = env["model"]
+        land = model.Land.create(name="l", description="d")
+        domain = model.Domain.create(name="127.0.0.1")
+        return land, model.Expression.create(land=land, domain=domain, url=url, depth=0)
+
+    def test_land_crawl(self, fresh_db, monkeypatch):
+        monkeypatch.setattr(fetcher.settings, "crawl_fallback_archive_org", True, raising=False)
+
+        async def scenario(base):
+            land, page = self.page_of(fresh_db, base + "/p")
+            await fresh_db["core"].crawl_land(land)
+            return fresh_db["model"].Expression.get_by_id(page.id)
+
+        page, asked = serve(scenario)
+        assert (page.http_status, page.readable, asked) == ("000", None, [])
+
+    def test_land_medianalyse(self, fresh_db):
+        async def scenario(base):
+            land, page = self.page_of(fresh_db, "https://example.org/")
+            media = fresh_db["model"].Media.create(
+                expression=page, url=base + "/i.jpg", type="img")
+            await fresh_db["core"].medianalyse_land(land)
+            return fresh_db["model"].Media.get_by_id(media.id)
+
+        media, asked = serve(scenario)
+        assert asked == []
+        assert "local network" in media.analysis_error
+
+    def test_land_reanalyze(self, fresh_db):
+        model = fresh_db["model"]
+
+        def reanalyze():
+            # It runs its own loop, hence a thread, whose connection it closes.
+            try:
+                return fresh_db["controller"].LandController.reanalyze(
+                    core.Namespace(name="l"))
+            finally:
+                model.DB.close()
+
+        async def scenario(base):
+            _land, page = self.page_of(fresh_db, "https://example.org/")
+            media = model.Media.create(expression=page, url=base + "/i.jpg", type="img")
+            assert await asyncio.to_thread(reanalyze) == 1
+            return model.Media.get_by_id(media.id)
+
+        media, asked = serve(scenario)
+        assert asked == []
+        assert "local network" in media.analysis_error
+
+    def test_the_pages_of_a_platform(self, monkeypatch):
+        async def scenario(base):
+            monkeypatch.setattr(core, "_missing_targets", lambda *_a, **_k: [base + "/p"])
+            return await core.fetch_missing_opaque_html()
+
+        assert serve(scenario) == ({}, [])
+
+    def test_a_direct_request_carries_the_guard(self, fresh_db, names, monkeypatch):
+        env_core, given = fresh_db["core"], []
+
+        def get(url, **options):
+            if "www.example.org" in url and "archive.org" not in url:
+                given.append(options.get("hooks"))
+            raise requests.ConnectionError("down")
+        monkeypatch.setattr(env_core.requests, "get", get)
+        monkeypatch.setattr(env_core, "_fetch_url_with_retry_and_timeout",
+                            lambda *_args, **_kwargs: None)
+        fresh_db["model"].Domain.create(name="www.example.org")
+        env_core.crawl_domains()
+        of_the_crawl = len(given)
+        env_core.extract_metadata("www.example.org")
+        assert of_the_crawl and len(given) == of_the_crawl + 1
+        assert all(hooks == local_network.REQUESTS_HOOKS for hooks in given)
+        env_core.extract_metadata("127.0.0.1/www.example.org")
+        assert len(given) == of_the_crawl + 1
+
+    def test_domain_crawl(self, fresh_db, names, monkeypatch):
+        env_core, model = fresh_db["core"], fresh_db["model"]
+
+        def never(*_args, **_kwargs):
+            raise AssertionError("request sent")
+        monkeypatch.setattr(env_core.trafilatura, "fetch_response", never)
+        monkeypatch.setattr(env_core.requests, "get", never)
+        names["intranet.example.org"] = ["10.0.0.5"]
+        model.Domain.create(name="intranet.example.org")
+        assert env_core.crawl_domains() == 0
+        domain = model.Domain.get()
+        assert (domain.http_status, domain.title) == ("000", None)
+        assert domain.fetched_at is not None
+
+    def test_a_domain_page_that_led_inside_is_dropped(self, names, monkeypatch):
+        answer = SimpleNamespace(status=200, url="http://192.168.1.1/login",
+                                 html="<html><title>Router</title></html>")
+        monkeypatch.setattr(core.trafilatura, "fetch_response", lambda url, decode: answer)
+        assert core._fetch_url_with_retry_and_timeout(
+            "https://example.org", max_retries=1) is None
+        answer.url = "https://www.example.org/"
+        assert core._fetch_url_with_retry_and_timeout(
+            "https://example.org", max_retries=1) == answer.html
+
+    def test_requests_stops_before_a_local_address(self, one_public):
+        async def scenario(base):
+            with pytest.raises(requests.RequestException, match="local network"):
+                await asyncio.to_thread(
+                    requests.get, base + "/leads-inside", timeout=5,
+                    hooks=local_network.REQUESTS_HOOKS)
+            return await asyncio.to_thread(
+                requests.get, base + "/p", timeout=5, hooks=local_network.REQUESTS_HOOKS)
+
+        answer, asked = serve(scenario)
+        assert answer.status_code == 200
+        assert asked == ["/leads-inside", "/p"]
+
+    def test_mercury_is_not_started(self, monkeypatch):
+        from mwi.readable_pipeline import MercuryReadablePipeline
+
+        async def never(*_args, **_kwargs):
+            raise AssertionError("asked")
+        pipeline = MercuryReadablePipeline()
+        monkeypatch.setattr(pipeline, "_run_mercury", never)
+        monkeypatch.setattr(pipeline, "_fetch_wayback_first_snapshot", never)
+        result = asyncio.run(pipeline._extract_with_mercury("http://127.0.0.1/p"))
+        assert "local network" in result.error
+
+
+class TestTheBrowser:
+    def test_a_page_asks_nothing_of_the_local_network(self, names):
+        names["www.example.org"] = ["93.184.216.34"]
+        seen = []
+
+        class Route:
+            def __init__(self, url):
+                self.request = SimpleNamespace(url=url)
+
+            async def abort(self, *_reason):
+                seen.append(("stopped", self.request.url))
+
+            async def continue_(self):
+                seen.append(("sent", self.request.url))
+
+        for url in ("https://www.example.org/a.js", "http://192.168.1.1/x", "data:,x"):
+            asyncio.run(local_network.guard_route(Route(url)))
+        assert seen == [("sent", "https://www.example.org/a.js"),
+                        ("stopped", "http://192.168.1.1/x"), ("sent", "data:,x")]
+
+    @pytest.mark.parametrize("server, kept", [
+        ("93.184.216.34", True), ("[fe80::1]", False), ("192.168.1.1", False)])
+    def test_a_page_that_led_inside_is_dropped(self, names, server, kept):
+        """Chromium follows a redirection without asking the guard again."""
+        class Page:
+            status = 200
+
+            async def goto(self, *_args, **_kwargs):
+                return self
+
+            async def server_addr(self):
+                return {"ipAddress": server, "port": 80}
+
+            async def wait_for_load_state(self, *_args, **_kwargs):
+                pass
+
+            async def content(self):
+                return "<html>page</html>"
+
+        class Pool:
+            @asynccontextmanager
+            async def page(self):
+                yield Page()
+
+        result = asyncio.run(PlaywrightStrategy(pool=Pool()).fetch("https://www.example.org/"))
+        assert (result.html is not None) == kept
+
+    @pytest.mark.playwright
+    def test_chromium_reads_no_local_page(self, one_public):
+        """The real browser: a local page, a redirection and a script."""
+        from mwi.browser_pool import BrowserPool
+
+        async def scenario(base):
+            pool = BrowserPool()
+            strategy = PlaywrightStrategy(pool=pool, timeout_sec=10)
+            try:
+                port = base.rsplit(":", 1)[1]
+                return [await strategy.fetch(url) for url in (
+                    base + "/p", "http://127.0.0.2:%s/secret" % port,
+                    "http://localhost:%s/secret" % port, base + "/leads-inside")]
+            finally:
+                await pool.shutdown()
+
+        (page, *local, redirected), asked = serve(scenario)
+        assert "secret" in page.html
+        assert [r.html for r in local] == [None, None]
+        assert redirected.html is None
+        # The redirection alone is asked, where 127.0.0.2 answers (Linux).
+        assert asked.count("/secret") <= 1

@@ -20,6 +20,7 @@ from enum import Enum
 import aiohttp
 from peewee import IntegrityError
 
+from . import local_network
 from . import model
 from .core import (_keeps_its_text, _protected_text, get_land_dictionary,
                    prefer_earlier_datetime, publication_date)
@@ -438,6 +439,10 @@ class MercuryReadablePipeline:
               is False (C4e, Z15): the setting of the crawl covers the
               extraction too; the failure of Mercury is returned as it is
         """
+        # Mercury reads the page itself, in its own process.
+        if await asyncio.to_thread(local_network.refused, url):
+            return MercuryResult(error=local_network.REFUSED,
+                                 extraction_timestamp=datetime.now())
         primary_result = await self._run_mercury(url)
 
         if not primary_result.error:

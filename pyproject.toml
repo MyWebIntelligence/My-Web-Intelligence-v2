@@ -41,7 +41,7 @@ dependencies = [
     "beautifulsoup4>=4.12.3",
     "certifi>=2023.1.1",     # imported directly in core.py for SSL cert hardening
     "colorama>=0.4.4",       # optional colored output in scripts/install_utils.py
-    "curl_cffi>=0.7.0",      # TLS impersonation, sprint-403 fetch cascade
+    "curl_cffi>=0.15.0",     # TLS impersonation; 0.15 refuses a redirection to a local address
     "langdetect>=1.0.9",
     "lxml>=4.9.0",
     "nltk>=3.8",
@@ -51,7 +51,7 @@ dependencies = [
     "playwright>=1.42.0",    # browser fallback of the fetch
     "requests>=2.31.0",
     "scikit-learn>=1.4.2",
-    "trafilatura>=1.6.0",
+    "trafilatura>=2.0.0",    # fetch_response, for the address a redirection led to
 ]
 
 [project.urls]

@@ -829,7 +829,7 @@ def test_core_extract_metadata(monkeypatch, test_env):
         def raise_for_status(self):
             return None
 
-    monkeypatch.setattr(core.requests, "get", lambda url, headers=None, timeout=None: DummyResponse())
+    monkeypatch.setattr(core.requests, "get", lambda url, headers=None, timeout=None, hooks=None: DummyResponse())
 
     meta = core.extract_metadata("example.com")
     assert meta["title"] == "Example"

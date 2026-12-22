@@ -2,7 +2,7 @@
 Application controller
 """
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 import csv
 import os
 import sqlite3
@@ -14,6 +14,7 @@ import aiohttp
 
 import settings
 from . import core
+from . import local_network
 from . import model
 from . import trash
 from .export import _link_profiles
@@ -894,7 +895,7 @@ class LandController:
 
         async def process():
             count = failed = 0
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(connector=local_network.connector()) as session:
                 analyzer = MediaAnalyzer(session, {
                     'user_agent': settings.user_agent,
                     'min_width': settings.media_min_width,
@@ -1643,14 +1644,18 @@ class LandController:
             print('Land "%s" not found' % args.land)
         else:
             created = present = refused = 0
-            urls = []
+            # Each URL given, with its line when it comes from the file.
+            urls: List[Tuple[str, Optional[int]]] = []
             if args.urls:
-                urls += [url for url in core.split_arg(args.urls)]
+                urls += [(url, None) for url in core.split_arg(args.urls)]
             if args.path:
                 with open(args.path, 'r', encoding='utf-8') as file:
-                    urls += file.read().splitlines()
-            # A blank line of the file is not a URL given.
-            for url in (url for url in urls if url.strip()):
+                    urls += [(text, number) for number, text
+                             in enumerate(file.read().splitlines(), 1)]
+            for url, line in urls:
+                # A blank line of the file is not a URL given.
+                if not url.strip():
+                    continue
                 # The same normalization as add_expression, read before it
                 # runs: it returns the row it finds as well as the one it
                 # creates.
@@ -1660,6 +1665,11 @@ class LandController:
                     & (model.Expression.land == land)).exists()
                 if not core.add_expression(land, url):
                     refused += 1
+                    if line is not None and not url.startswith(('http://', 'https://')):
+                        # The file may be another than the one meant: what it
+                        # holds is not printed.
+                        print(f"Refused line {line}: not an http(s) address")
+                        continue
                     removed = core._removed_from_land(land, stored)
                     reason = 'removed from this land' if removed else 'not crawlable'
                     print(f"Refused URL: {url} ({reason})")

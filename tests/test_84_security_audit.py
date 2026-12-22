@@ -143,3 +143,75 @@ def test_the_env_file_is_readable_by_its_owner_only(tmp_path):
     out.chmod(0o644)
     installer.write_env_file({}, str(out))
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
+def test_the_settings_file_is_readable_by_its_owner_only(tmp_path):
+    """The installers write the keys typed in it, as in the `.env`."""
+    import install_utils
+    out = tmp_path / "settings.py"
+    for _ in ("created", "replaced"):
+        install_utils.write_settings({"serpapi_api_key": "k"}, str(out))
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
+        out.chmod(0o644)
+    assert "serpapi_api_key" in out.read_text()
+
+
+class TestAddurlFromAFile:
+    def test_a_line_that_is_no_address_is_not_printed(self, fresh_db, tmp_path, capsys):
+        """`--path` given a file of keys printed each of its lines."""
+        controller, model = fresh_db["controller"], fresh_db["model"]
+        model.Land.create(name="l", description="d")
+        given = tmp_path / "f.txt"
+        given.write_text("API_KEY=FAKE-1\n\nhttps://x.org/a.pdf\nwww.x.org/FAKE-2\n")
+        capsys.readouterr()
+        controller.LandController.addurl(
+            core.Namespace(land="l", urls=None, path=str(given)))
+        out = capsys.readouterr().out
+        assert "FAKE" not in out
+        assert "Refused line 1: not an http(s) address" in out
+        assert "Refused line 4: not an http(s) address" in out
+        assert "Refused URL: https://x.org/a.pdf (not crawlable)" in out
+        assert "0 URLs already in land l, 3 refused" in out
+
+    def test_an_address_typed_by_hand_is_still_named(self, fresh_db, capsys):
+        controller, model = fresh_db["controller"], fresh_db["model"]
+        model.Land.create(name="l", description="d")
+        controller.LandController.addurl(
+            core.Namespace(land="l", urls="www.x.org", path=None))
+        assert "Refused URL: www.x.org (not crawlable)" in capsys.readouterr().out
+
+
+class TestOutputFiles:
+    """`--mapping-out`, `--report` and `--manifest` write a new file."""
+
+    @pytest.mark.parametrize("option, verb", [
+        ("mapping_out", "normalize"), ("report", "resolution"), ("manifest", "linkdraw")])
+    def test_a_file_already_there_is_kept(self, fresh_db, capsys, option, verb):
+        """`--mapping-out=mwi.db` left a base of 44 bytes."""
+        from mwi import cli
+        model = fresh_db["model"]
+        model.Land.create(name="l", description="d")
+        base = model.DB.database
+        ret = cli.dispatch(core.Namespace(
+            object="land", verb=verb, name="l", dry_run="TRUE", limit=1, **{option: base}))
+        assert ret == 0
+        assert "already exists" in capsys.readouterr().out
+        assert Path(base).read_bytes()[:15] == b"SQLite format 3"
+        assert model.Land.select().count() == 1
+
+    def test_a_link_to_nowhere_is_not_followed(self, fresh_db, tmp_path):
+        from mwi import cli
+        fresh_db["model"].Land.create(name="l", description="d")
+        link = tmp_path / "report.csv"
+        link.symlink_to(tmp_path / "elsewhere.csv")
+        assert cli.dispatch(core.Namespace(
+            object="land", verb="resolution", name="l", limit=1, report=str(link))) == 0
+        assert not (tmp_path / "elsewhere.csv").exists()
+
+    def test_a_new_file_is_written(self, fresh_db, tmp_path):
+        from mwi import cli
+        fresh_db["model"].Land.create(name="l", description="d")
+        out = tmp_path / "map.csv"
+        cli.dispatch(core.Namespace(
+            object="land", verb="normalize", name="l", dry_run="TRUE", mapping_out=str(out)))
+        assert out.read_text().startswith("\"old_id\"")

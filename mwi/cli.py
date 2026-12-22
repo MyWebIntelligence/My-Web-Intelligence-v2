@@ -2,6 +2,7 @@
 Command Line Interface
 """
 import argparse
+import os
 from typing import Any
 from .controller import (
     DbController,
@@ -535,7 +536,6 @@ def _switch_database(db_path: str) -> None:
     same pragma set as the default initialization — model.SQLITE_PRAGMAS —
     rather than a second copy of it, which is how the two could diverge.
     """
-    import os
     from . import model
     abs_path = os.path.abspath(db_path)
     if not os.path.exists(abs_path):
@@ -588,6 +588,11 @@ def _refresh_planner_statistics() -> None:
         print(f'PRAGMA optimize skipped ({exc})')
 
 
+# The options that name a file to write. One already there is refused before any
+# work: it may be a corpus, and a run may have been paid for.
+_OUTPUT_OPTIONS = ('mapping_out', 'report', 'manifest')
+
+
 def dispatch(args):
     """Dispatch parsed arguments to the appropriate application controller.
 
@@ -615,6 +620,11 @@ def dispatch(args):
         and nested commands (e.g., 'land llm validate'). Nested commands
         require a subverb argument to identify the specific action.
     """
+    for option in _OUTPUT_OPTIONS:
+        target = getattr(args, option, None)
+        if target and os.path.lexists(target):
+            print(f"--{option.replace('_', '-')}: {target} already exists, name a new file")
+            return 0
     controllers = {
         'db': {
             'setup': DbController.setup,

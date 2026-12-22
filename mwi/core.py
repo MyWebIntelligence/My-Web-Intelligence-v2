@@ -28,7 +28,7 @@ from peewee import IntegrityError, JOIN, ModelSelect
 import trafilatura
 
 import settings
-from . import body_links, link_context, shorteners
+from . import body_links, link_context, local_network, shorteners
 from . import model
 from .export import DEFAULT_LINK_PROFILE, Export
 from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
@@ -37,7 +37,7 @@ from .platform_heuristics import PLATFORM_HEURISTICS as _PLATFORM_HEURISTICS
 # Circuit breaker and fetch pipeline live in mwi.fetcher; re-exported here
 # for backwards-compat (tests reach into core._ArchiveOrgBreaker).
 from mwi.fetcher import (  # noqa: E402,F401
-    _ArchiveOrgBreaker, archive_lookup_url, fetch_html, FetchResult)
+    _ArchiveOrgBreaker, archive_lookup_url, fetch_html, FetchResult, MAX_PAGE_BYTES)
 
 # SerpAPI routing lives in mwi.serpapi_router; re-exported here for backwards-compat
 # (controller and tests still reach core.SerpApiError / core.fetch_serpapi_url_list).
@@ -999,6 +999,22 @@ def _timeout_handler(signum, frame):
     raise TimeoutException("Operation timed out")
 
 
+def _download_page(url: str) -> Optional[str]:
+    """`trafilatura.fetch_url`, less the page a redirection found inside the
+    local network."""
+    response = trafilatura.fetch_response(url, decode=True)
+    if response is None or response.status != 200:
+        return None
+    page = response.html
+    # The bounds `fetch_url` sets on the decoded page.
+    if not page or not 10 <= len(page) <= MAX_PAGE_BYTES:
+        return None
+    if local_network.refused(response.url):
+        print(f"Page dropped for {url}: {local_network.REFUSED}")
+        return None
+    return page
+
+
 def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: int = 3,
                                       backoff_delays: Optional[List[int]] = None) -> Optional[str]:
     """Fetch URL with timeout and retry logic using exponential backoff.
@@ -1028,7 +1044,7 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
                 old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
                 signal.alarm(timeout)
                 try:
-                    result = trafilatura.fetch_url(url)
+                    result = _download_page(url)
                     signal.alarm(0)  # Cancel the alarm
                     if result:
                         return result
@@ -1038,7 +1054,7 @@ def _fetch_url_with_retry_and_timeout(url: str, timeout: int = 10, max_retries: 
             else:
                 # Windows: Use ThreadPoolExecutor as fallback
                 with ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(trafilatura.fetch_url, url)
+                    future = executor.submit(_download_page, url)
                     result = future.result(timeout=timeout)
                     if result:
                         return result
@@ -1146,6 +1162,13 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         domain.description = None
         domain.keywords = None
 
+        if local_network.refused(domain_url_https):
+            print(f"Domain {domain.name} not read: {local_network.REFUSED}")
+            domain.fetched_at = model.datetime.datetime.now()
+            domain.http_status = "000"
+            _save_domain(domain)
+            continue
+
         # Attempt 1: Trafilatura (tries HTTPS then HTTP internally if not specified)
         print(f"Attempting Trafilatura for {domain.name} ({domain_url_https})")
         try:
@@ -1251,7 +1274,8 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         current_url_to_try,
                         headers={"User-Agent": settings.user_agent},
                         timeout=settings.default_timeout,
-                        allow_redirects=True  # Allow redirects to find the final page
+                        allow_redirects=True,  # Allow redirects to find the final page
+                        hooks=local_network.REQUESTS_HOOKS
                     )
                     final_status_code = str(response.status_code)
                     effective_url = response.url  # URL after redirects
@@ -1307,14 +1331,19 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
             # Ensure some basic info if all fails
             domain.title = None  # Set to None as per the initial request
 
-        try:
-            _restore_hand_edits(domain)
-            domain.save()
-        except Exception as e_save:
-            print(f"CRITICAL: Failed to save domain {domain.name}: {e_save}")
-            # Potentially log this more severely or handle retry
+        _save_domain(domain)
 
     return processed_count
+
+
+def _save_domain(domain: model.Domain) -> None:
+    """Save what `domain crawl` read, the fields corrected by hand kept."""
+    try:
+        _restore_hand_edits(domain)
+        domain.save()
+    except Exception as e_save:
+        print(f"CRITICAL: Failed to save domain {domain.name}: {e_save}")
+        # Potentially log this more severely or handle retry
 
 
 def process_domain_content(domain: model.Domain, html_content: str,
@@ -1450,7 +1479,10 @@ def extract_metadata(url: str) -> dict:
             url = 'https://' + url
 
         print(f"Extracting metadata from {url}")
-        response = requests.get(url, headers={"User-Agent": settings.user_agent}, timeout=5)
+        if local_network.refused(url):
+            raise requests.exceptions.InvalidURL(local_network.REFUSED)
+        response = requests.get(url, headers={"User-Agent": settings.user_agent}, timeout=5,
+                                hooks=local_network.REQUESTS_HOOKS)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
 
@@ -1970,7 +2002,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
         # guaranteed by `async with` on every exit path of this coroutine
         # (normal return, --limit early return, per-expression exception,
         # hard exception in the body).
-        connector = aiohttp.TCPConnector(limit=settings.parallel_connections, ssl=False)
+        connector = local_network.connector(limit=settings.parallel_connections, ssl=False)
         async with aiohttp.ClientSession(connector=connector, max_field_size=16384) as session:
             if query is None:
                 await _crawl_corpus(session)
@@ -3586,6 +3618,7 @@ def is_crawlable(url: str):
 
     Notes:
         - Requires URL to start with 'http://' or 'https://'.
+        - Excludes addresses of the local network (`mwi.local_network`).
         - Excludes URLs ending with image extensions (.jpg, .png, etc.).
         - Excludes URLs ending with document extensions (.pdf, .doc, etc.).
         - Excludes URLs ending with data files (.csv, .xlsx, etc.).
@@ -3602,6 +3635,9 @@ def is_crawlable(url: str):
         # borrowed from whichever stdlib happens to be installed.
         host = parsed.netloc.rsplit('@', 1)[-1]
         if ('[' in host or ']' in host) and not _IPV6_HOST.match(host):
+            return False
+        # The names are looked up when the page is read, not for each link.
+        if local_network.refused_host(parsed.hostname):
             return False
         # Test the extension on the PATH only (not the whole URL): a query
         # string or fragment must not smuggle a binary past the filter
@@ -4384,7 +4420,7 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
     html_map: Dict[str, str] = {}
     concurrency = max(1, int(settings.parallel_connections))
     semaphore = asyncio.Semaphore(concurrency)
-    connector = aiohttp.TCPConnector(limit=concurrency)
+    connector = local_network.connector(limit=concurrency)
     async with aiohttp.ClientSession(connector=connector) as session:
         async def _one(u: str):
             async with semaphore:
@@ -4584,7 +4620,7 @@ async def medianalyse_land(land: model.Land,
     # At most a thousand lines, however long the analysis.
     step = math.ceil(len(ids) / 1000)
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(connector=local_network.connector()) as session:
         analyzer = MediaAnalyzer(session, {
             'user_agent': settings.user_agent,
             'min_width': settings.media_min_width,

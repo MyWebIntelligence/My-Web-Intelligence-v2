@@ -73,6 +73,9 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "slow: tests taking more than 5 seconds"
     )
+    config.addinivalue_line(
+        "markers", "real_names: the test replaces the name lookup itself"
+    )
 
 
 def pytest_runtest_setup(item):
@@ -168,6 +171,18 @@ def no_external_requests(request, monkeypatch):
     if blocked:
         pytest.fail(f'{test_id} tried to reach external host(s): {", ".join(blocked)}',
                     pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def no_name_lookup(request, monkeypatch):
+    """No test asks a name server which address a host has.
+
+    The names of the tests are fictitious: none is one of the local network.
+    `real_names` leaves the lookup to the test.
+    """
+    if request.node.get_closest_marker('real_names') is None:
+        from mwi import local_network
+        monkeypatch.setattr(local_network, '_addresses', lambda host: [])
 
 
 @pytest.fixture(autouse=True)
