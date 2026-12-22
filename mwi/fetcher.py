@@ -412,11 +412,8 @@ class PlaywrightStrategy(FetchStrategy):
                         pass  # CF still won — we report what we have
 
                 # A redirection does not go through the route of the context,
-                # be it that of a page a script went to since.
+                # be it that of an address a script of the page asked for.
                 for answer in answers:
-                    if (not answer.request.is_navigation_request()
-                            or answer.frame != page.main_frame):
-                        continue
                     server = await answer.server_addr()
                     if server and local_network.refused_host(server['ipAddress']):
                         print(f"Page dropped for {url}: {local_network.REFUSED}")

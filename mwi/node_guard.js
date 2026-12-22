@@ -1,7 +1,8 @@
 'use strict'
 // Loaded by Node before Mercury Parser (`local_network.node_environment`): the
 // process opens no connection to the local network, whatever the name or the
-// redirection that led there. The addresses are judged as in local_network.py.
+// redirection that led there, nor to a socket of the machine, which
+// `http://unix:/a/file:/path` names. The addresses are judged as in local_network.py.
 const dns = require('dns')
 const net = require('net')
 
@@ -43,12 +44,13 @@ dns.lookup = function (host, options, callback) {
   })
 }
 
-// An address written as such is not looked up.
+// Neither an address written as such nor the path of a socket is looked up.
 const connect = net.Socket.prototype.connect
 net.Socket.prototype.connect = function (...args) {
-  const target = Array.isArray(args[0]) ? args[0][0] : args[0]
-  const host = target && typeof target === 'object' ? target.host : args[1]
-  if (typeof host === 'string' && net.isIP(host) && isLocal(host)) {
+  let target = Array.isArray(args[0]) ? args[0][0] : args[0]
+  if (typeof target !== 'object') target = isNaN(target) ? { path: target } : { host: args[1] }
+  const { host, path } = target || {}
+  if (path || (typeof host === 'string' && net.isIP(host) && isLocal(host))) {
     process.nextTick(() => this.destroy(new Error(REFUSED)))
     return this
   }

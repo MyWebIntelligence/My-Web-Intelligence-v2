@@ -27,6 +27,7 @@ LOCAL = [
     "LOCALHOST.", "box.localhost", "0.0.0.0", "10.0.0.1", "172.16.3.4",
     "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "::1", "::",
     "fe80::1", "fd00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+    "unix",  # Mercury Parser reads http://unix:/a/file:/path on a socket of the machine
 ]
 PUBLIC = ["93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822",
           "example.org", "10.example.org", "localhost.example.org", "2020.org"]
@@ -367,6 +368,17 @@ class TestNode:
 
         assert serve(scenario) == (local_network.REFUSED, [])
 
+    @pytest.mark.parametrize("call", [
+        "http.get({ socketPath: file })", "net.connect(file)", "net.connect({ path: file })",
+        "new net.Socket().connect(file)"])
+    def test_node_opens_no_socket_of_the_machine(self, call, clean_proxies):
+        """There is none at that address: without the guard, Node says so (ENOENT)."""
+        script = ("const [http, net, file] = [require('http'), require('net'), '/no/such.sock'];"
+                  + call + ".on('error', e => process.stdout.write(e.message))")
+        said = subprocess.run(["node", "-e", script], env=local_network.node_environment(),
+                              timeout=30, capture_output=True, text=True).stdout
+        assert said == local_network.REFUSED
+
     def test_without_it_the_page_is_read(self):
         """The witness of the test above."""
         async def scenario(base):
@@ -421,22 +433,22 @@ class TestTheBrowser:
         assert seen == [("sent", "https://www.example.org/a.js"),
                         ("stopped", "http://192.168.1.1/x"), ("sent", "data:,x")]
 
-    @pytest.mark.parametrize("first, then, frame, kept", [
-        ("93.184.216.34", None, "main", True),
-        ("[fe80::1]", None, "main", False),
-        ("192.168.1.1", None, "main", False),
-        ("93.184.216.34", "192.168.1.1", "main", False),
-        ("93.184.216.34", "192.168.1.1", "advert", True)])
-    def test_a_page_that_led_inside_is_dropped(self, names, first, then, frame, kept):
+    @pytest.mark.parametrize("first, then, kept", [
+        ("93.184.216.34", None, True),
+        ("93.184.216.34", "93.184.216.35", True),
+        ("[fe80::1]", None, False),
+        ("192.168.1.1", None, False),
+        ("93.184.216.34", "192.168.1.1", False)])
+    def test_a_page_that_led_inside_is_dropped(self, names, first, then, kept):
         """Chromium follows a redirection without asking the guard again, that
-        of the address given or of one a script went to since. What a frame
-        holds is not in the text of the page."""
+        of the address given or of one a script asked for: what the script
+        read there may be in the text of the page."""
         class Answer:
             status = 200
 
-            def __init__(self, server, frame="main"):
-                self.server, self.frame = server, frame
-                self.request = SimpleNamespace(is_navigation_request=lambda: True)
+            def __init__(self, server, navigation):
+                self.server, self.frame = server, "main"
+                self.request = SimpleNamespace(is_navigation_request=lambda: navigation)
 
             async def server_addr(self):
                 return {"ipAddress": self.server, "port": 80}
@@ -449,13 +461,13 @@ class TestTheBrowser:
                 self.heard = heard
 
             async def goto(self, *_args, **_kwargs):
-                answer = Answer(first)
+                answer = Answer(first, navigation=True)
                 self.heard(answer)
                 return answer
 
             async def wait_for_load_state(self, *_args, **_kwargs):
                 if then:
-                    self.heard(Answer(then, frame))
+                    self.heard(Answer(then, navigation=False))
 
             async def content(self):
                 return "<html>page</html>"

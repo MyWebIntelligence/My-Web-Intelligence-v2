@@ -63,7 +63,8 @@ def refused_host(host: Optional[str]) -> bool:
     if not host or allowed():
         return False
     host = host.strip('[]').rstrip('.').lower()
-    if host == 'localhost' or host.endswith('.localhost'):
+    # `unix` is no name: Mercury Parser reads what follows as a socket file.
+    if host in ('localhost', 'unix') or host.endswith('.localhost'):
         return True
     try:
         return is_local_address(host)
