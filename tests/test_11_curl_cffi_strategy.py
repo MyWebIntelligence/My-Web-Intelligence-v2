@@ -152,14 +152,7 @@ class TestCurlCffiStrategy:
             async def __aenter__(self): raise RuntimeError("tls failed")
             async def __aexit__(self, *_): return False
 
-        fake_module = types.ModuleType('curl_cffi')
-        fake_requests = types.ModuleType('curl_cffi.requests')
-        fake_requests.AsyncSession = lambda: _Boom()
-        fake_module.requests = fake_requests
-        with patch.dict(sys.modules, {
-            'curl_cffi': fake_module,
-            'curl_cffi.requests': fake_requests,
-        }):
+        with _install_fake_curl_module(_Boom()):
             result = run(CurlCffiStrategy().fetch('https://broken.test'))
         assert result.status_code == "ERR"
         assert "tls failed" in (result.error or "")
