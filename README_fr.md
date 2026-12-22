@@ -1669,10 +1669,12 @@ appartiennent à un même groupe) :
   de la page retirée.
 - **La correspondance dit ce qui a été fait.** Une application relue l'écrit à
   côté du fichier nommé (`map.partial.csv` pour `map.csv`) et lui donne son nom
-  une fois tout enregistré : un passage refusé ou interrompu ne laisse pas de
-  `map.csv`. Un fichier `.partial` est ce qu'a laissé un passage tué ; le
-  suivant s'arrête plutôt que de l'écraser : supprimez-le. Avec `--force`, chaque
-  ligne est écrite et vidée sur le disque après la réussite de son renommage ou
+  une fois tout enregistré : un passage refusé, ou interrompu avant cela, ne
+  laisse pas de `map.csv`. Un fichier `.partial` est ce qu'a laissé un passage
+  tué ; le suivant s'arrête plutôt que de l'écraser. Cherchez dans le land
+  l'adresse de sa première ligne (`old_url`) : si une page la porte encore, rien
+  n'a été enregistré, supprimez le fichier ; sinon le passage a été enregistré,
+  donnez son nom au fichier. Avec `--force`, chaque ligne est écrite et vidée sur le disque après la réussite de son renommage ou
   de sa fusion : un passage arrêté par une erreur ou un signal garde les lignes
   des fusions faites. Une opération échouée ou refusée (doublon protégé depuis
   l'analyse, adresse de la corbeille) n'y figure pas, ni une fusion dans une

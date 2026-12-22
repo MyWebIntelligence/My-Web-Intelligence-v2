@@ -47,16 +47,17 @@ def main() -> int:
 
     from mwi import cli
     from mwi.core import UsageError
-    from mwi.model import is_file_error
+    from mwi.model import file_error_behind
     try:
         return 0 if cli.command_input() == 1 else 1
     except UsageError as error:
         print(error, file=sys.stderr)
         return 2
     except Exception as error:
-        if not is_file_error(error):
+        file_error = file_error_behind(error)
+        if file_error is None:
             raise
-        print('Database error: %s' % error, file=sys.stderr)
+        print('Database error: %s' % file_error, file=sys.stderr)
         return 1
 
 

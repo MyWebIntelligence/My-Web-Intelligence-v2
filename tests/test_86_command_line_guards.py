@@ -141,6 +141,43 @@ class TestDatabaseErrorsReachingMain:
         assert captured.err == "Database error: %s\n" % error
         assert captured.out == ""
 
+    @pytest.mark.parametrize("hides", [
+        "cannot rollback - no transaction is active", "no such savepoint: s1"])
+    def test_an_undone_transaction_does_not_hide_it(self, monkeypatch, capsys, hides):
+        """SQLite undoes the transaction by itself; Peewee then asks for it, in vain."""
+        import mywi
+        from mwi import cli
+
+        def fail():
+            try:
+                raise peewee.OperationalError("disk I/O error")
+            except peewee.OperationalError:
+                raise peewee.OperationalError(hides)
+        monkeypatch.setattr(cli, "command_input", fail)
+
+        assert mywi.main() == 1
+        assert capsys.readouterr().err == "Database error: disk I/O error\n"
+
+    @pytest.mark.parametrize("error", [
+        TypeError("a defect met while the error was handled"),
+        peewee.OperationalError("cannot rollback - no transaction is active"),
+    ], ids=["another error", "nothing hidden"])
+    def test_a_defect_behind_it_keeps_its_traceback(self, monkeypatch, error):
+        import mywi
+        from mwi import cli
+
+        def fail():
+            if isinstance(error, TypeError):
+                try:
+                    raise peewee.OperationalError("disk I/O error")
+                except peewee.OperationalError:
+                    raise error
+            raise error
+        monkeypatch.setattr(cli, "command_input", fail)
+
+        with pytest.raises(type(error)):
+            mywi.main()
+
     @pytest.mark.parametrize("error", [
         TypeError("unsupported operand"),
         ValueError("not a usage error"),
@@ -761,6 +798,72 @@ class TestNormalizeIsReviewed:
 
         assert self.urls(fresh_db) == sorted(VARIANTS)
         assert self.nothing_left(tmp_path)
+
+    def test_a_full_disk_while_two_links_become_one(self, fresh_db, land, reviewed,
+                                                    monkeypatch, tmp_path, capsys):
+        """What a link holds is copied before it is deleted, and a copy that fails is
+        let go: not when SQLite has undone the transaction, the rest would be written."""
+        model = fresh_db["model"]
+        kept, double, page = (model.Expression.get(url=url) for url in (
+            "https://a.eu/p", "http://www.a.eu/p", "http://www.a.eu/q"))
+        for target, kind in ((kept, "nav"), (double, "body")):
+            model.ExpressionLink.create(source=page, target=target, kind=kind)
+        model.DB.execute_sql("CREATE TABLE filler (a)")
+        links = "SELECT source_id, target_id, kind FROM expressionlink ORDER BY 1, 2"
+        before = model.DB.execute_sql(links).fetchall()
+        if "expect" in reviewed:
+            reviewed["expect"] = self.plan(fresh_db, capsys)
+
+        def fill(**changed):
+            model.DB.execute_sql("PRAGMA max_page_count = 1")   # No more than now.
+            model.DB.execute_sql("INSERT INTO filler (a) VALUES (?)", ("x" * 10 ** 6,))
+        monkeypatch.setattr(model.ExpressionLink, "update", fill)
+
+        with pytest.raises(peewee.OperationalError, match="is full"):
+            self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"), **reviewed)
+
+        assert self.urls(fresh_db) == sorted(VARIANTS)
+        assert model.DB.execute_sql(links).fetchall() == before
+        assert self.nothing_left(tmp_path)
+
+    @pytest.mark.parametrize("wanted", [VARIANTS, VARIANTS[:2]], ids=["a rename", "a merge"])
+    def test_ctrl_c_once_the_run_is_saved(self, fresh_db, dedup_rules, monkeypatch,  # noqa: F811
+                                          capsys, tmp_path, wanted):
+        """Python hears it when COMMIT returns: the table of what was done is kept."""
+        _land_with_variants(fresh_db, wanted)
+        plan = self.plan(fresh_db, capsys)
+        database = fresh_db["model"].DB
+        save = type(database).commit
+
+        def saved_then_stopped(self):
+            save(self)
+            raise KeyboardInterrupt
+        monkeypatch.setattr(type(database), "commit", saved_then_stopped)
+        mapping = tmp_path / "mapping.csv"
+
+        with pytest.raises(KeyboardInterrupt):
+            self.run(fresh_db, expect=plan, mapping_out=str(mapping))
+
+        assert "http://www.a.eu/p" not in self.urls(fresh_db)
+        assert len(mapping.read_text().splitlines()) == len(wanted)
+        assert [p.name for p in tmp_path.glob("*.csv*")] == ["mapping.csv"]
+
+    def test_ctrl_c_just_before_the_run_is_saved(self, fresh_db, land, monkeypatch, capsys,
+                                                 tmp_path):
+        """The changes are seen from the connection, and never saved."""
+        plan = self.plan(fresh_db, capsys)
+        database = fresh_db["model"].DB
+
+        def stopped(self):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(type(database), "commit", stopped)
+
+        with pytest.raises(KeyboardInterrupt):
+            self.run(fresh_db, expect=plan, mapping_out=str(tmp_path / "mapping.csv"))
+
+        assert self.nothing_left(tmp_path)
+        database.rollback()
+        assert self.urls(fresh_db) == sorted(VARIANTS)
 
     def test_a_change_that_fails_leaves_the_others(self, fresh_db, land, reviewed,
                                                    monkeypatch):

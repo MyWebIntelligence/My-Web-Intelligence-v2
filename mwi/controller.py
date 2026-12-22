@@ -134,6 +134,22 @@ def _confirm_normalize(plan: Any) -> bool:
     return False
 
 
+def _normalized(row: Any) -> bool:
+    """Tell whether a reviewed `land normalize` that was stopped had been saved.
+
+    `row` is one line of its table (old_id, new_id, old_url, canonical_url):
+    the run is one transaction, one change answers for all. Ctrl-C during the
+    COMMIT is heard once it is made; just before, the transaction is still open.
+    """
+    if model.DB.connection().in_transaction:
+        return False
+    old_id, new_id, _old_url, canonical_url = row
+    page = model.Expression.get_or_none(model.Expression.id == old_id)
+    if old_id != new_id:
+        return page is None     # Merged into another.
+    return page is not None and page.url == canonical_url
+
+
 def _cascades_missing() -> bool:
     """Tell, in one printed line, whether a delete of expressions can count
     on the cascades of the database file.
@@ -1279,7 +1295,7 @@ class LandController:
                     mapping.close()
                 print(f'Cannot write mapping to {draft}: {exc}')
                 return 0
-        mapped: Dict[str, Any] = {'rows': 0, 'error': None}
+        mapped: Dict[str, Any] = {'rows': 0, 'error': None, 'last': None}
 
         def write_row(row):
             """Write one operation as soon as it is done, and flush it (Z6):
@@ -1291,6 +1307,7 @@ class LandController:
                 writer.writerow(row)
                 mapping.flush()
                 mapped['rows'] += 1
+                mapped['last'] = row
             except OSError as exc:
                 mapped['error'] = exc
 
@@ -1310,7 +1327,8 @@ class LandController:
             if mapping is not None:
                 try:
                     mapping.close()
-                    if totals is None and (whole or not mapped['rows']):
+                    if totals is None and (not mapped['rows'] or whole
+                                           and not _normalized(mapped['last'])):
                         # Nothing was done: a file would say otherwise, and
                         # keep the next run from naming it.
                         os.remove(draft)

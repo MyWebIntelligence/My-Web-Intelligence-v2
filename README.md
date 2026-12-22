@@ -1650,9 +1650,11 @@ group (every variant converging on the same target belongs to one group):
   address of the page removed.
 - **The mapping holds what was done.** A reviewed run writes it beside the
   file named (`map.partial.csv` for `map.csv`) and gives it its name once
-  everything is saved: a run refused or interrupted leaves no `map.csv`. A
-  `.partial` file is what a killed run left; the next run stops rather than
-  write over it: delete it. With `--force`, each row is
+  everything is saved: a run refused, or interrupted before that, leaves no
+  `map.csv`. A `.partial` file is what a killed run left; the next run stops
+  rather than write over it. Look in the land for the address of its first row
+  (`old_url`): if a page still has it, nothing was saved, delete the file; if
+  none has, the run was saved, give the file its name. With `--force`, each row is
   written and flushed once its rename or merge succeeded: a run stopped by an
   error or a signal keeps the rows of the merges it made. An operation that
   failed or was refused (a duplicate protected since the scan, an address of

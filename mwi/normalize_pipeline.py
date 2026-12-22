@@ -314,9 +314,12 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
     ``body`` one would turn a URL canonicalisation into a precision
     regression, so the best kind wins and empty fields are filled in.
 
-    Never raises: a merge must not fail over metadata. A lock failure is
-    swallowed like the rest, after being handed to ``lock_sink``: the merge
-    goes on, but the metadata it lost was lost to another writer.
+    A merge must not fail over metadata: an error is printed and let go. A
+    lock failure is swallowed like the rest, after being handed to
+    ``lock_sink``: the merge goes on, but the metadata it lost was lost to
+    another writer. An error of the file itself (a full disk) is raised:
+    SQLite may have undone the transaction, and the deletions to come would
+    be written alone.
     """
     try:
         from . import body_links
@@ -340,6 +343,8 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
                 (link_model.source == survivor.source_id)
                 & (link_model.target == survivor.target_id)).execute()
     except Exception as exc:
+        if model.is_file_error(exc) and not model.is_lock_error(exc):
+            raise
         if lock_sink is not None and model.is_lock_error(exc):
             lock_sink(exc)
         print(f"  link metadata absorption skipped: {redact_text(exc)}")
@@ -683,10 +688,7 @@ def _apply_plan(land: model.Land, plan: _Plan, dry_run: bool, reset_status: bool
             return
         if not connection.in_transaction:
             connection.execute('BEGIN')  # `atomic` has one to roll back.
-        cause = exc
-        while cause is not None and not model.is_file_error(cause):
-            cause = cause.__context__  # Under "no such savepoint".
-        raise cause or exc
+        raise model.file_error_behind(exc) or exc
 
     def _keep(dup_url, canonical_url):
         """Count one annotated duplicate left as it is."""

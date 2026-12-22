@@ -7,6 +7,8 @@ import settings
 import datetime
 import json
 import sqlite3
+from typing import Optional
+
 from peewee import (
     SqliteDatabase,
     Model,
@@ -86,6 +88,20 @@ def is_file_error(exc: BaseException) -> bool:
     """
     return (isinstance(exc, (DatabaseError, sqlite3.DatabaseError))
             and any(said in str(exc) for said in _FILE_ERRORS))
+
+
+def file_error_behind(exc: Optional[BaseException]) -> Optional[BaseException]:
+    """The error on the database file that `exc` is, or that it hides; or None.
+
+    On a full disk SQLite undoes the whole transaction by itself. Peewee then
+    asks for what is done already, and that refusal is the error raised.
+    """
+    while exc is not None and not is_file_error(exc):
+        if not any(said in str(exc) for said in (
+                'no transaction is active', 'no such savepoint')):
+            return None
+        exc = exc.__context__
+    return exc
 
 
 class BaseModel(Model):
