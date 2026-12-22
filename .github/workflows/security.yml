@@ -1,0 +1,80 @@
+# .github/workflows/security.yml
+#
+# Avis de sécurité et image Docker, chaque semaine et quand ce qu'ils contrôlent
+# change. Séparé de ci.yml et hors de son contrôle « CI passed » : un avis publié
+# dans la nuit ne doit pas bloquer une correction qui n'y touche pas.
+#
+# Comme pour la CI, les commandes sont celles du Makefile : `make audit`,
+# `make image`, `make image-check`. Les avis acceptés y sont écrits avec leur raison.
+
+name: Security
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    branches: ["master", "main"]
+    paths:
+      - "uv.lock"
+      - "pyproject.toml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - "scripts/mercury/**"
+      - ".github/workflows/security.yml"
+  pull_request:
+    paths:
+      - "uv.lock"
+      - "pyproject.toml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - "scripts/mercury/**"
+      - ".github/workflows/security.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Le verrou entier, extras ML et outils compris, sous 3.11 (celui de l'image) et
+  # 3.12 : numpy et scipy n'y ont pas la même version.
+  audit:
+    name: Avis publiés (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.11.23"
+          python-version: ${{ matrix.python-version }}
+
+      - name: Comparer le verrou aux avis publiés
+        run: make audit AUDIT_PYTHON=${{ matrix.python-version }}
+
+  # L'image sur amd64, l'architecture des serveurs.
+  image:
+    name: Image Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Construire l'image
+        run: make image
+
+      - name: Contrôler l'image
+        run: make image-check

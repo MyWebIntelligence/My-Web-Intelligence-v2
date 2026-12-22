@@ -1,4 +1,4 @@
-.PHONY: help test test-basic test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock image image-check
+.PHONY: help test test-basic test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock audit image image-check
 
 # Default target
 .DEFAULT_GOAL := help
@@ -24,6 +24,21 @@ lock: ## Re-resolve and refresh uv.lock, then regenerate the two requirements fi
 	uv lock
 	uv export --quiet --no-default-groups --no-emit-project --no-annotate -o requirements.txt
 	uv export --quiet --extra ml --no-default-groups --no-emit-project --no-annotate -o requirements-ml.txt
+
+# Advisories known and accepted, each for its reason, to read again at every change of
+# version of the package:
+# - GHSA-rr9w-vmjp-9cg9 (Pillow, ImageMath): no fixed version yet, and not used here;
+# - GHSA-p9cj-vqc4-6qf6 (transformers, optional): in `transformers serve`, never started
+#   here. The fixed version cuts some texts (those with "…") into other tokens, which
+#   moves the NLI scores of a corpus: raise it knowingly, not in passing.
+# Python 3.10 is left out: Pillow, soupsieve and filelock publish no fix for it any more.
+AUDIT_ACCEPTED = --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln GHSA-p9cj-vqc4-6qf6
+AUDIT_PYTHON ?= 3.11
+
+audit: ## Compare the whole lock, ML and dev included, with the published advisories (network)
+	@file=$$(mktemp "$${TMPDIR:-/tmp}/mwi-audit.XXXXXX") && trap 'rm -f "$$file"' EXIT && \
+	uv export --quiet --locked --all-extras --all-groups --no-emit-project --no-annotate -o "$$file" && \
+	uvx --python "$(AUDIT_PYTHON)" --exclude-newer 2026-12-22 pip-audit@2.10.1 --progress-spinner off --disable-pip --require-hashes $(AUDIT_ACCEPTED) -r "$$file"
 
 # Container image (needs Docker). Each value can be set on the command line:
 #   make image WITH_PLAYWRIGHT_BROWSERS=1 MWI_IMAGE=mwi:playwright

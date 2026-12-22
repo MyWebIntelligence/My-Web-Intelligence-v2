@@ -162,8 +162,36 @@ class TestNoStaleWorkflowReference:
                 offenders.append(rel)
         assert not offenders, "stale reference to tests.yml in %s" % offenders
 
-    def test_only_one_workflow_remains(self):
-        assert [p.name for p in _workflows()] == ['ci.yml']
+    def test_only_the_known_workflows_remain(self):
+        assert [p.name for p in _workflows()] == ['ci.yml', 'security.yml']
+
+
+class TestSecurityWorkflow:
+    """Advisories and the image, apart from the check that a merge waits for: an
+    advisory published in the night must not hold back a correction."""
+
+    WORKFLOW = WORKFLOW_DIR / 'security.yml'
+
+    def test_it_runs_every_week_and_when_what_it_checks_changes(self):
+        text = _uncommented(self.WORKFLOW)
+        assert re.search(r'^  schedule:\n    - cron: ', text, re.MULTILINE)
+        for path in ('uv.lock', 'Dockerfile', 'scripts/mercury/**'):
+            assert text.count('- "%s"' % path) == 2, "%s: push and pull_request" % path
+
+    def test_it_audits_the_lock_and_builds_the_image(self):
+        text = _uncommented(self.WORKFLOW)
+        for target in ('audit', 'image', 'image-check'):
+            assert re.search(r'make %s(?![\w-])' % target, text), target
+
+    def test_the_merge_check_does_not_wait_for_it(self):
+        text = _uncommented(WORKFLOW_DIR / 'ci.yml')
+        assert re.search(r'needs: \[lint, types, tests\]', text)
+        assert 'make audit' not in text and 'security.yml' not in text
+
+    def test_it_only_reads_the_repository(self):
+        text = _uncommented(self.WORKFLOW)
+        assert re.findall(r'^ *(\w[\w-]*): (?:read|write)\b', text, re.MULTILINE) == ['contents']
+        assert 'contents: read' in text
 
 
 def test_repo_root_is_the_project(self=None):

@@ -440,8 +440,8 @@ class TestMakefile:
 
     MAKEFILE = REPO_ROOT / 'Makefile'
 
-    @pytest.mark.parametrize('target', ['image', 'image-check'])
-    def test_image_targets_are_defined(self, target):
+    @pytest.mark.parametrize('target', ['image', 'image-check', 'audit'])
+    def test_targets_are_defined(self, target):
         text = self.MAKEFILE.read_text(encoding='utf-8')
         assert re.search(r'^%s:' % re.escape(target), text, re.MULTILINE), (
             'no `%s` target' % target)
