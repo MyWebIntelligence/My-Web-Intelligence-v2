@@ -98,6 +98,18 @@ services:
       #   source: ./settings.py
       #   target: /app/settings.py
       #   read_only: true
+    # Le compte de l’image n’est pas root : aucune capacité à garder, aucune à
+    # regagner. Le système de fichiers reste inscriptible : le code appartient à
+    # root, et les modèles NLI se téléchargent dans le dossier du compte.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     tty: true
     stdin_open: true
     restart: unless-stopped
@@ -152,5 +164,14 @@ services:
       - type: bind
         source: ${HOST_DATA_DIR:-./data}
         target: /app/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     entrypoint: ["bash", "-lc"]
     profiles: ["tools"]

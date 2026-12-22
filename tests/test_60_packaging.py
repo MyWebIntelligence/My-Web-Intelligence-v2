@@ -383,6 +383,23 @@ class TestComposeEnvironment:
                 and a.split('=', 1)[0] == 'MYWI_UID'], 'no ARG MYWI_UID in the Dockerfile'
 
 
+class TestComposeLimits:
+    """What a program of the container can do, were a page to take it over."""
+
+    @pytest.mark.parametrize('service', ['mwi', 'mwi-run'])
+    def test_no_privilege_is_left_or_gained(self, service):
+        lists = _yaml_lists(COMPOSE)
+        assert lists.get('services.%s.cap_drop' % service) == ['ALL']
+        assert 'services.%s.cap_add' % service not in lists
+        assert lists.get('services.%s.security_opt' % service) == ['no-new-privileges:true']
+
+    def test_the_logs_are_bounded(self):
+        """Docker keeps the output of a container without limit by default."""
+        text = _uncommented(COMPOSE)
+        for option in ('max-size', 'max-file'):
+            assert len(re.findall(r'^ {8}%s: "\w+"$' % option, text, re.M)) == 2, option
+
+
 class TestSearxngCompose:
     """No key in a tracked file, no instance open to the network."""
 
