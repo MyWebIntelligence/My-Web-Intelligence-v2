@@ -117,15 +117,24 @@ class TestWorkflowsAreVersioned:
             assert res.returncode == 1, (
                 "%s is ignored by .gitignore and can never be committed" % rel)
 
-    def test_dot_claude_stays_ignored(self):
-        """The `.*/ ` rule must keep ignoring the local-only directories."""
+    def test_hidden_folders_and_internal_notes_stay_ignored(self):
+        """Whatever the tool that writes them, and in a clone without the local
+        exclusions of `.git/info/exclude`: the rule must be the versioned one."""
         probe = _git('--version')
         if probe.returncode != 0:
             pytest.skip("git unavailable")
-        res = _git('check-ignore', '-q', '--no-index', '.claude/rules/testing.md')
-        if res.returncode == 128:
-            pytest.skip("git cannot inspect this tree")
-        assert res.returncode == 0, ".claude/ must stay out of version control"
+        for name in ('.any-tool/rules/testing.md', 'docs/.any-tool/notes.md',
+                     '_interne/notes.md', 'docs/_interne/notes.md'):
+            res = _git('check-ignore', '-v', '--no-index', name)
+            if res.returncode == 128:
+                pytest.skip("git cannot inspect this tree")
+            assert res.stdout.startswith('.gitignore:'), (
+                "%s is not ignored by .gitignore: %r" % (name, res.stdout))
+
+    def test_no_other_hidden_folder_is_readmitted(self):
+        rules = (REPO_ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+        assert [r for r in rules if r.startswith('!')] == [
+            '!.github/', '!.env.example', '!/data/.gitkeep']
 
 
 class TestNoStaleWorkflowReference:
