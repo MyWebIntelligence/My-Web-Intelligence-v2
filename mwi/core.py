@@ -3637,7 +3637,7 @@ def is_crawlable(url: str):
         if ('[' in host or ']' in host) and not _IPV6_HOST.match(host):
             return False
         # The names are looked up when the page is read, not for each link.
-        if local_network.refused_host(parsed.hostname):
+        if local_network.names_local(url):
             return False
         # Test the extension on the PATH only (not the whole URL): a query
         # string or fragment must not smuggle a binary past the filter

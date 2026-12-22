@@ -439,7 +439,7 @@ class MercuryReadablePipeline:
               is False (C4e, Z15): the setting of the crawl covers the
               extraction too; the failure of Mercury is returned as it is
         """
-        # Mercury reads the page itself, in its own process.
+        # Said here for the host itself, so that archive.org does not learn it.
         if await asyncio.to_thread(local_network.refused, url):
             return MercuryResult(error=local_network.REFUSED,
                                  extraction_timestamp=datetime.now())
@@ -591,7 +591,8 @@ class MercuryReadablePipeline:
                 proc = await asyncio.create_subprocess_exec(
                     *argv,
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE
+                    stderr=asyncio.subprocess.PIPE,
+                    env=local_network.node_environment()
                 )
 
                 try:

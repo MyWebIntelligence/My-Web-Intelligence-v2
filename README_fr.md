@@ -874,8 +874,9 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > résout vers une telle adresse n'est pas lu : la réponse d'un routeur ou d'un
 > autre service n'entre jamais dans un corpus ; le statut de la page est `000`.
 > Mettez `crawl_allow_local_addresses = True` dans `settings.py` pour crawler un
-> intranet. Une limite : une page qui n'y redirige que lorsque Mercury Parser la
-> lit n'est pas vue, Mercury suivant les redirections dans son propre processus.
+> intranet. Une limite : derrière un proxy HTTP nommé dans l'environnement, les
+> redirections que suit Mercury Parser ne sont pas contrôlées, le proxy ouvrant
+> lui-même les connexions.
 >
 > **Les certificats TLS ne sont pas vérifiés pendant `land crawl`.** C'est un
 > arbitrage assumé, pas un oubli : les sites institutionnels à certificat expiré

@@ -6,20 +6,23 @@ host. What they answer would enter the corpus. Every reading of an address found
 on the web goes through this module; the services named in the settings (Ollama,
 SearXNG) do not. ``settings.crawl_allow_local_addresses = True`` turns it off.
 
-Two readings are only checked at both ends, the library that makes them giving
-no hold on each step: a redirection followed by Mercury Parser is not seen, and
-one followed by Trafilatura (`domain crawl`) or Chromium is asked, its answer
-then dropped. Outside aiohttp, a name is looked up just before the library looks
-it up again: one that changes its address in between is not seen.
+Trafilatura (`domain crawl`) and Chromium give no hold on a redirection: it is
+asked, its answer then dropped. Outside aiohttp and Mercury Parser, a name is
+looked up just before the library looks it up again: one that changes its
+address in between is not seen.
 """
 from __future__ import annotations
 
 import asyncio
 import errno
 import ipaddress
+import os
+import re
 import socket
-from typing import Any, List, Optional, Union
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urljoin, urlsplit
+from urllib.request import getproxies_environment
 
 import aiohttp
 import requests
@@ -31,6 +34,11 @@ REFUSED = 'address of the local network, refused'
 # standard library takes for public whatever they carry.
 _IPV4_CARRIERS = tuple(ipaddress.IPv6Network(block) for block in (
     '::/96', '::ffff:0:0:0/96', '64:ff9b::/96'))
+
+# The slashes a browser reads between the scheme and the host, however many.
+_SLASHES = re.compile(r'^\s*(https?):[/\\]*', re.IGNORECASE)
+
+NODE_GUARD = Path(__file__).with_name('node_guard.js')
 
 
 def allowed() -> bool:
@@ -68,6 +76,26 @@ def refused_host(host: Optional[str]) -> bool:
         return False
 
 
+def _hosts(url: str) -> List[str]:
+    """The hosts `url` names: for the standard library, then for a browser,
+    Node and urllib3, which read a backslash as a slash. `http://a\\@b/` is on
+    `b` for the first and on `a` for the others."""
+    found = []
+    for reading in (url, _SLASHES.sub(r'\1://', url).replace('\\', '/')):
+        try:
+            host = urlsplit(reading).hostname
+        except ValueError:
+            continue
+        if host and host not in found:
+            found.append(host)
+    return found
+
+
+def names_local(url: str) -> bool:
+    """True when `url` is written with a local address; no name is looked up."""
+    return any(refused_host(host) for host in _hosts(url))
+
+
 def _addresses(host: str) -> List[str]:
     """The addresses of a name, none when it does not resolve."""
     try:
@@ -83,13 +111,10 @@ def refused(url: str) -> bool:
     Looks the name up: blocking. A name that does not resolve is not refused,
     the request says so better.
     """
-    try:
-        host = urlsplit(url).hostname
-    except ValueError:
+    if allowed():
         return False
-    if not host or allowed():
-        return False
-    return refused_host(host) or any(is_local_address(a) for a in _addresses(host))
+    return names_local(url) or any(
+        is_local_address(address) for host in _hosts(url) for address in _addresses(host))
 
 
 # ------------------------------------------------------------------- aiohttp
@@ -128,3 +153,16 @@ async def guard_route(route: Any) -> None:
         await route.abort('blockedbyclient')
     else:
         await route.continue_()
+
+
+# --------------------------------------------------------------------- Node
+
+def node_environment() -> Optional[Dict[str, str]]:
+    """The environment in which Node loads `node_guard.js`, None for the current
+    one. Behind a proxy it is not loaded: the proxy opens the connections, and
+    its own address may be a local one."""
+    proxies = getproxies_environment()
+    if allowed() or 'http' in proxies or 'https' in proxies:
+        return None
+    options = f'{os.environ.get("NODE_OPTIONS", "")} --require "{NODE_GUARD.as_posix()}"'
+    return {**os.environ, 'NODE_OPTIONS': options.strip()}

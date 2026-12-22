@@ -6,7 +6,10 @@ page that leads to a local address, 127.0.0.1 is taken for the public one and
 """
 
 import asyncio
+import json
+import shutil
 import socket
+import subprocess
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -28,6 +31,10 @@ LOCAL = [
 PUBLIC = ["93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822",
           "example.org", "10.example.org", "localhost.example.org", "2020.org"]
 
+# The standard library and the client that connects do not read the same host.
+AMBIGUOUS = ["http://127.0.0.1\\@example.org/", "http://example.org\\@127.0.0.1/",
+             "http://127.0.0.1\\.example.org/", "http:\\\\127.0.0.1/", "http:///127.0.0.1/"]
+
 
 def url_of(host):
     return "http://%s/p" % ("[%s]" % host if ":" in host else host)
@@ -47,6 +54,19 @@ def one_public(monkeypatch):
     real = local_network.is_local_address
     monkeypatch.setattr(local_network, "is_local_address",
                         lambda address: address != "127.0.0.1" and real(address))
+
+
+@pytest.fixture()
+def clean_proxies(monkeypatch):
+    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NODE_OPTIONS"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _is_ip(host):
+    try:
+        return bool(local_network.ipaddress.ip_address(host))
+    except ValueError:
+        return False
 
 
 def serve(scenario):
@@ -83,6 +103,16 @@ class TestWhatIsLocal:
     def test_a_public_one_is(self, host, names):
         assert not local_network.refused(url_of(host))
         assert core.is_crawlable(url_of(host))
+
+    @pytest.mark.parametrize("url", AMBIGUOUS)
+    def test_an_address_read_two_ways_is_local_if_one_is(self, url, names):
+        assert local_network.refused(url)
+        assert not core.is_crawlable(url)
+
+    def test_a_backslash_after_the_host_changes_nothing(self, names):
+        url = "https://www.example.org/a\\b?c=\\127.0.0.1"
+        assert not local_network.refused(url)
+        assert core.is_crawlable(url)
 
     def test_a_name_is_judged_on_every_address_it_has(self, names):
         names["inside.example.org"] = ["93.184.216.34", "192.168.1.7"]
@@ -301,6 +331,76 @@ class TestTheCommands:
         assert "local network" in result.error
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="no Node here")
+class TestNode:
+    """`mwi/node_guard.js`, loaded by Node before Mercury Parser."""
+
+    @staticmethod
+    def get(url, env):
+        """What Node reads at `url`, one redirection followed as Mercury does."""
+        script = """const get = (u, n) => require('http').get(u, r => n && r.headers.location
+            ? get(r.resume().headers.location, n - 1) : r.on('data', d => process.stdout.write(d)))
+            .on('error', e => process.stdout.write(e.message)); get(process.argv[1], 1)"""
+        return subprocess.run(["node", "-e", script, url], env=env, timeout=30,
+                              capture_output=True, text=True).stdout
+
+    def test_it_judges_as_the_engine_does(self, tmp_path):
+        script = tmp_path / "judge.js"
+        script.write_text("const { isLocal } = require(process.argv[2]); console.log("
+                          "JSON.stringify(process.argv.slice(3).map(isLocal)))")
+        given = [host for host in LOCAL + PUBLIC if _is_ip(host)] + [
+            "fe80::1%en0", "192.0.2.1", "198.18.0.1", "240.0.0.1", "255.255.255.255",
+            "172.32.0.1", "100.128.0.1", "11.0.0.1", "2001:db8::1", "ff02::1",
+            "2a00:1450:4007:80e::200e", "::ffff:8.8.8.8", "::ffff:0:10.0.0.1"]
+        out = subprocess.run(["node", str(script), str(local_network.NODE_GUARD), *given],
+                             capture_output=True, text=True, check=True).stdout
+        assert dict(zip(given, json.loads(out))) == {
+            host: local_network.is_local_address(host) for host in given}
+
+    @pytest.mark.parametrize("url", [
+        "{base}/p", "http://localhost:{port}/p", "http://127.1:{port}/p"])
+    def test_node_opens_no_local_connection(self, url, clean_proxies):
+        async def scenario(base):
+            port = base.rsplit(":", 1)[1]
+            return await asyncio.to_thread(
+                self.get, url.format(base=base, port=port), local_network.node_environment())
+
+        assert serve(scenario) == (local_network.REFUSED, [])
+
+    def test_without_it_the_page_is_read(self):
+        """The witness of the test above."""
+        async def scenario(base):
+            return await asyncio.to_thread(self.get, base + "/leads-back", None)
+
+        page, asked = serve(scenario)
+        assert "secret" in page and asked == ["/leads-back", "/secret"]
+
+    def test_mercury_is_started_with_it(self, monkeypatch, clean_proxies):
+        from mwi.readable_pipeline import MercuryReadablePipeline
+        given = []
+
+        async def start(*_argv, **options):
+            given.append(options["env"])
+            raise OSError("not started")
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        asyncio.run(MercuryReadablePipeline(max_retries=1)._run_mercury("https://example.org/"))
+        assert str(local_network.NODE_GUARD.as_posix()) in given[0]["NODE_OPTIONS"]
+
+    def test_the_options_of_the_user_are_kept(self, monkeypatch, clean_proxies):
+        monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
+        assert local_network.node_environment()["NODE_OPTIONS"].startswith("--no-warnings ")
+
+    @pytest.mark.parametrize("case", ["allowed", "proxy"])
+    def test_an_intranet_or_a_proxy_goes_without(self, monkeypatch, clean_proxies, case):
+        """The proxy opens the connections, and its own address may be local."""
+        if case == "proxy":
+            monkeypatch.setenv("https_proxy", "http://10.0.0.1:3128")
+        else:
+            monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                                True, raising=False)
+        assert local_network.node_environment() is None
+
+
 class TestTheBrowser:
     def test_a_page_asks_nothing_of_the_local_network(self, names):
         names["www.example.org"] = ["93.184.216.34"]
@@ -321,21 +421,41 @@ class TestTheBrowser:
         assert seen == [("sent", "https://www.example.org/a.js"),
                         ("stopped", "http://192.168.1.1/x"), ("sent", "data:,x")]
 
-    @pytest.mark.parametrize("server, kept", [
-        ("93.184.216.34", True), ("[fe80::1]", False), ("192.168.1.1", False)])
-    def test_a_page_that_led_inside_is_dropped(self, names, server, kept):
-        """Chromium follows a redirection without asking the guard again."""
-        class Page:
+    @pytest.mark.parametrize("first, then, frame, kept", [
+        ("93.184.216.34", None, "main", True),
+        ("[fe80::1]", None, "main", False),
+        ("192.168.1.1", None, "main", False),
+        ("93.184.216.34", "192.168.1.1", "main", False),
+        ("93.184.216.34", "192.168.1.1", "advert", True)])
+    def test_a_page_that_led_inside_is_dropped(self, names, first, then, frame, kept):
+        """Chromium follows a redirection without asking the guard again, that
+        of the address given or of one a script went to since. What a frame
+        holds is not in the text of the page."""
+        class Answer:
             status = 200
 
-            async def goto(self, *_args, **_kwargs):
-                return self
+            def __init__(self, server, frame="main"):
+                self.server, self.frame = server, frame
+                self.request = SimpleNamespace(is_navigation_request=lambda: True)
 
             async def server_addr(self):
-                return {"ipAddress": server, "port": 80}
+                return {"ipAddress": self.server, "port": 80}
+
+        class Page:
+            main_frame = "main"
+
+            def on(self, event, heard):
+                assert event == "response"
+                self.heard = heard
+
+            async def goto(self, *_args, **_kwargs):
+                answer = Answer(first)
+                self.heard(answer)
+                return answer
 
             async def wait_for_load_state(self, *_args, **_kwargs):
-                pass
+                if then:
+                    self.heard(Answer(then, frame))
 
             async def content(self):
                 return "<html>page</html>"

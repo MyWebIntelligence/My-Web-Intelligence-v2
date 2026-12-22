@@ -16,7 +16,7 @@ import asyncio
 import codecs
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Any, List, Optional
 from urllib.parse import quote, urldefrag
 
 import aiohttp
@@ -380,17 +380,13 @@ class PlaywrightStrategy(FetchStrategy):
         try:
             timeout_ms = int(self._timeout_sec * 1000)
             async with pool.page() as page:
+                answers: List[Any] = []
+                page.on('response', lambda answer: answers.append(answer))
                 response = await page.goto(
                     url,
                     wait_until='domcontentloaded',
                     timeout=timeout_ms,
                 )
-                # A redirection does not go through the route of the context.
-                server = await response.server_addr() if response is not None else None
-                if server and local_network.refused_host(server['ipAddress']):
-                    print(f"Page dropped for {url}: {local_network.REFUSED}")
-                    return FetchResult(url=url, status_code="000", html=None,
-                                       method_used=self.name, error=local_network.REFUSED)
                 # Wait for the page to settle. networkidle can hang on
                 # streaming endpoints, so we cap it strictly.
                 try:
@@ -414,6 +410,18 @@ class PlaywrightStrategy(FetchStrategy):
                         content = await page.content()
                     except Exception:
                         pass  # CF still won — we report what we have
+
+                # A redirection does not go through the route of the context,
+                # be it that of a page a script went to since.
+                for answer in answers:
+                    if (not answer.request.is_navigation_request()
+                            or answer.frame != page.main_frame):
+                        continue
+                    server = await answer.server_addr()
+                    if server and local_network.refused_host(server['ipAddress']):
+                        print(f"Page dropped for {url}: {local_network.REFUSED}")
+                        return FetchResult(url=url, status_code="000", html=None,
+                                           method_used=self.name, error=local_network.REFUSED)
 
                 status_code = str(response.status) if response is not None else "200"
                 if response is not None and response.status == 200 and content:

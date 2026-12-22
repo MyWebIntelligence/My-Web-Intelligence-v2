@@ -52,6 +52,9 @@ class _FakePage:
         self._goto_call_count = 0
         self._raise_on_goto = raise_on_goto
 
+    def on(self, _event, _heard):
+        pass
+
     async def goto(self, url, **_):
         self._goto_call_count += 1
         if self._raise_on_goto is not None:
