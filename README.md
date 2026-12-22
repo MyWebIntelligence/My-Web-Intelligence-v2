@@ -149,7 +149,7 @@ Double-clicking the `.sh` file will not execute it.
    itself).
 
 > ⚠️ The image carries no `settings.py` of the host: the build context admits the code only (`.dockerignore`), and a setting without an environment variable (the heuristics, `parallel_connections`) keeps the value of the template. To keep a personal `settings.py`, mount it read-only over `/app/settings.py` (commented example in `docker-compose.yml`); no installer runs inside the container.  
-> The container runs as the account `mwi`, uid `10001` (build argument `MYWI_UID`, set in `.env`): on a Linux host the data folder must be writable by that uid, or build with `MYWI_UID=$(id -u)`.
+> The container runs as the account `mwi`, uid `10001` (build argument `MYWI_UID`, set in `.env`): on a Linux host the data folder must be writable by that uid, or build with `MYWI_UID=$(id -u)`. A folder made by root is given to it from the host, `sudo chown -R 10001 data`: the container has no privilege to do it, even as root.
 
 **Where is my data?**
 
@@ -236,8 +236,8 @@ other than `Y` prints `Aborted` and exits `1`.
 you prefer). Editing dependencies? Change `pyproject.toml`, then run `make lock`
 to refresh `uv.lock` and the two generated files, `requirements.txt` and
 `requirements-ml.txt`. `make audit` compares the lock with the published
-advisories. Prefer Python 3.11 or later: Pillow, soupsieve and filelock no longer
-publish security fixes for 3.10.
+advisories. Prefer Python 3.11.5 or later: soupsieve publishes its security fixes
+from that version on, and Pillow and filelock no longer do for 3.10.
 
 **pip fallback (without uv).** Two files are generated from the lock, with the
 version and the digests of every package (pip refuses an archive that differs):

@@ -149,7 +149,7 @@ Un double-clic sur le fichier `.sh` ne l'exécute pas.
    choix lui-même).
 
 > ⚠️ L'image ne porte aucun `settings.py` de l'hôte : le contexte de build n'admet que le code (`.dockerignore`), et un réglage sans variable d'environnement (les heuristiques, `parallel_connections`) garde la valeur du gabarit. Pour garder un `settings.py` personnel, montez-le en lecture seule sur `/app/settings.py` (exemple commenté dans `docker-compose.yml`) ; aucun assistant ne se lance dans le conteneur.  
-> Le conteneur tourne sous le compte `mwi`, uid `10001` (argument de build `MYWI_UID`, posé dans `.env`) : sur un hôte Linux, le dossier de données doit être inscriptible par cet uid, ou construisez avec `MYWI_UID=$(id -u)`.
+> Le conteneur tourne sous le compte `mwi`, uid `10001` (argument de build `MYWI_UID`, posé dans `.env`) : sur un hôte Linux, le dossier de données doit être inscriptible par cet uid, ou construisez avec `MYWI_UID=$(id -u)`. Un dossier créé par root se donne depuis l'hôte, `sudo chown -R 10001 data` : le conteneur n'a aucun privilège pour le faire, même en root.
 
 **Où sont mes données ?**
 
@@ -236,8 +236,9 @@ pas besoin de `source .venv/bin/activate` (vous pouvez toujours activer `.venv`
 manuellement si vous préférez). Vous modifiez les dépendances ? Changez
 `pyproject.toml`, puis lancez `make lock` pour rafraîchir `uv.lock` et les deux
 fichiers générés, `requirements.txt` et `requirements-ml.txt`. `make audit`
-compare le verrou aux avis de sécurité publiés. Préférez Python 3.11 ou plus
-récent : Pillow, soupsieve et filelock ne publient plus de correctif pour 3.10.
+compare le verrou aux avis de sécurité publiés. Préférez Python 3.11.5 ou plus
+récent : soupsieve publie ses correctifs à partir de cette version, et Pillow et
+filelock n'en publient plus pour 3.10.
 
 **Repli pip (sans uv).** Deux fichiers sont générés depuis le verrou, avec la
 version et les empreintes de chaque paquet (pip refuse une archive différente) :
