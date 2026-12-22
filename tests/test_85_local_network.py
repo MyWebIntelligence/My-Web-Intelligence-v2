@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 from contextlib import asynccontextmanager
+from functools import partial
 from types import SimpleNamespace
 
 import aiohttp
@@ -331,6 +332,81 @@ class TestTheCommands:
         monkeypatch.setattr(pipeline, "_fetch_wayback_first_snapshot", never)
         result = asyncio.run(pipeline._extract_with_mercury("http://127.0.0.1/p"))
         assert "local network" in result.error
+
+
+class TestTrafilatura:
+    """`download_page`: each hop is judged on its whole address, before it is asked."""
+
+    HOPS = {
+        "/": "/fr/", "/fr/": None,
+        "/one": "/two", "/two": "/fr/", "/three": "/one", "/loop": "/loop",
+        "/same-host": "//127.0.0.1:{port}/fr/",
+        "/inside": "http://localhost:{port}/secret",
+        "/inside-then-relative": "http://localhost:{port}/login", "/login": "/secret",
+        "/inside-no-scheme": "//localhost:{port}/secret",
+        "/inside-second": "/inside",
+    }
+
+    @pytest.fixture(autouse=True)
+    def fresh_pools(self, monkeypatch):
+        from trafilatura import downloads
+        monkeypatch.setattr(downloads, "HTTP_POOL", None)
+        monkeypatch.setattr(downloads, "NO_CERT_POOL", None)
+
+    @classmethod
+    def read(cls, path, reader=fetcher.download_page):
+        """What `reader` returns, and the (host, path, headers) of what it asked."""
+        asked = []
+
+        async def answer(request):
+            asked.append((request.host.split(":")[0], request.path, dict(request.headers)))
+            location = cls.HOPS.get(request.path)
+            if location:
+                raise web.HTTPFound(location.format(port=request.url.port))
+            return web.Response(text="<html><title>%s</title>\u00e9</html>" % request.path,
+                                content_type="text/html")
+
+        async def run():
+            app = web.Application()
+            app.router.add_get("/{path:.*}", answer)
+            async with TestServer(app, host="127.0.0.1") as server:
+                return await asyncio.to_thread(
+                    reader, "http://127.0.0.1:%d%s" % (server.port, path))
+
+        return asyncio.run(run()), asked
+
+    @pytest.mark.parametrize("no_ssl", [False, True], ids=["", "after an SSL error"])
+    @pytest.mark.parametrize("path", [
+        "/inside", "/inside-then-relative", "/inside-no-scheme", "/inside-second"])
+    def test_nothing_is_asked_of_a_local_address(self, one_public, monkeypatch, caplog,
+                                                 path, no_ssl):
+        monkeypatch.setattr(core.trafilatura, "fetch_response",
+                            partial(core.trafilatura.fetch_response, no_ssl=no_ssl))
+        page, asked = self.read(path)
+        assert page is None
+        assert {host for host, *_rest in asked} == {"127.0.0.1"}
+        assert local_network.REFUSED in caplog.text  # the reason is said
+
+    @pytest.mark.parametrize("path, hops", [
+        ("/fr/", 0), ("/", 1), ("/same-host", 1), ("/one", 2), ("/three", None),
+        ("/loop", None)])
+    def test_a_public_site_is_read_as_trafilatura_does(self, one_public, path, hops):
+        """The same requests, the same page, the same number of hops."""
+        def without_port(asked):
+            return [(host, path, {**headers, "Host": host}) for host, path, headers in asked]
+        expected, asked_before = self.read(path, core.trafilatura.fetch_url)
+        page, asked = self.read(path)
+        assert page == expected
+        assert (page is None) == (hops is None)
+        assert without_port(asked) == without_port(asked_before)
+        if hops is not None:
+            assert "<title>/fr/</title>\u00e9" in page and len(asked) == hops + 1
+
+    def test_the_setting_lets_it_through(self, one_public, monkeypatch):
+        monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                            True, raising=False)
+        page, asked = self.read("/inside-then-relative")
+        assert "/secret" in page and len(asked) == 3
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="no Node here")

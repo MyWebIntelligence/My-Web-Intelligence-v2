@@ -6,10 +6,9 @@ host. What they answer would enter the corpus. Every reading of an address found
 on the web goes through this module; the services named in the settings (Ollama,
 SearXNG) do not. ``settings.crawl_allow_local_addresses = True`` turns it off.
 
-Trafilatura (`domain crawl`) and Chromium give no hold on a redirection: it is
-asked, its answer then dropped. Outside aiohttp and Mercury Parser, a name is
-looked up just before the library looks it up again: one that changes its
-address in between is not seen.
+Chromium gives no hold on a redirection: it is asked, its answer then dropped.
+Outside aiohttp and Mercury Parser, a name is looked up just before the library
+looks it up again: one that changes its address in between is not seen.
 """
 from __future__ import annotations
 
@@ -19,8 +18,9 @@ import ipaddress
 import os
 import re
 import socket
+import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 from urllib.parse import urljoin, urlsplit
 from urllib.request import getproxies_environment
 
@@ -151,6 +151,39 @@ def _stop_redirection(response: requests.Response, **_options: Any) -> None:
 
 # `hooks=` of a request: called before each redirection is followed.
 REQUESTS_HOOKS = {'response': _stop_redirection}
+
+
+# --------------------------------------------------------------- trafilatura
+
+_POOLS_LOCK = threading.Lock()
+
+
+def guard_trafilatura() -> None:
+    """Have trafilatura judge each address before it is asked, that of every
+    redirection included. To call before each of its downloads.
+
+    Its two pools of connections (the second one after an SSL error) are its
+    own: the requests stay the same. urllib3 follows a redirection by calling
+    `urlopen` again with the whole address, a relative one resolved.
+    """
+    # Lazy import to avoid pulling trafilatura in unrelated paths
+    from trafilatura import downloads
+    from trafilatura.settings import DEFAULT_CONFIG
+
+    with _POOLS_LOCK:  # two threads would each make a pool, one without the guard
+        for no_ssl in (False, True):
+            pool = downloads._initiate_pool(DEFAULT_CONFIG, no_ssl)
+            if 'urlopen' not in vars(pool):
+                setattr(pool, 'urlopen', _judged(pool.urlopen))
+
+
+def _judged(urlopen: Callable[..., Any]) -> Callable[..., Any]:
+    def judged(method: str, url: str, *args: Any, **options: Any) -> Any:
+        if refused(url):
+            # Trafilatura logs it and gives no page.
+            raise requests.exceptions.InvalidURL(f'{REFUSED}: {url}')
+        return urlopen(method, url, *args, **options)
+    return judged
 
 
 # ------------------------------------------------------------------ Chromium

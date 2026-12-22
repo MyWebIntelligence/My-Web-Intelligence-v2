@@ -232,8 +232,8 @@ def _open_compressed(body: bytes) -> bytes:
 
 
 def download_page(url: str) -> Optional[str]:
-    """The page trafilatura downloads and decodes (`fetch_url`), less the one a
-    redirection found inside the local network, and its size bounded.
+    """The page trafilatura downloads and decodes (`fetch_url`), nothing asked of
+    the local network, and its size bounded.
 
     Trafilatura bounds what it receives, not what it opens when the body is
     itself a compressed file: it is asked for the bytes, opened here.
@@ -242,9 +242,12 @@ def download_page(url: str) -> Optional[str]:
     import trafilatura
     from trafilatura.utils import detect_encoding
 
+    local_network.guard_trafilatura()
     response = trafilatura.fetch_response(url, decode=False)
     if response is None or response.status != 200:
         return None
+    # With pycurl, which the engine does not install, trafilatura leaves its pools
+    # aside: this whole address is then all there is to judge.
     if local_network.refused(response.url):
         print(f"Page dropped for {redact_url(url)}: {local_network.REFUSED}")
         return None
