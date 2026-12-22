@@ -242,3 +242,27 @@ class TestRevisionOfTheRelationModel:
         assert self._load(loaded, monkeypatch, "me/mine", "crossencoder") == [
             ("cross-encoder", "me/mine", None)]
         assert "settings.nli_model_revisions" in capsys.readouterr().out
+
+
+class TestErrorOfTheRelationModel:
+
+    def test_the_credentials_of_an_address_are_masked(self, bench, monkeypatch, capsys):
+        def refused(*args, **kwargs):
+            raise OSError("403 for url: https://me:hidden1@hub.test/m?token=hidden2")
+
+        loader = SimpleNamespace(from_pretrained=refused)
+        for name, module in {
+                "sentence_transformers": SimpleNamespace(CrossEncoder=refused),
+                "transformers": SimpleNamespace(
+                    AutoTokenizer=loader, AutoModelForSequenceClassification=loader),
+                "transformers.utils": SimpleNamespace(logging=None),
+                "torch": SimpleNamespace(), "sentencepiece": SimpleNamespace()}.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.setattr(bench["semantic"], "_nli_predictor", None)
+        monkeypatch.setattr(bench["settings"], "nli_backend_preference", "auto", raising=False)
+
+        bench["semantic"]._get_nli_predictor()
+
+        shown = capsys.readouterr().out
+        assert shown.count("https://***@hub.test/m?token=***") == 2
+        assert "hidden" not in shown

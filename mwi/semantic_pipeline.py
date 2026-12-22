@@ -16,6 +16,7 @@ from typing import List, Tuple, Dict, Optional, Callable, Set
 import settings
 from . import model
 from .embedding_pipeline import METHOD_VERBATIM, delete_land_pairs
+from .redaction import redact_text
 
 
 class NoNliModel(RuntimeError):
@@ -365,7 +366,8 @@ def _get_nli_predictor() -> Callable[[List[Tuple[str, str]]], List[Tuple[int, fl
             print("NLI model ready via sentence-transformers.", flush=True)
             return _nli_predictor
         except Exception as e:
-            print(f"CrossEncoder unavailable ({e}); falling back to transformers.", flush=True)
+            print(f"CrossEncoder unavailable ({redact_text(e)}); falling back to transformers.",
+                  flush=True)
 
     # Try transformers AutoModel
     try:
@@ -466,7 +468,8 @@ def _get_nli_predictor() -> Callable[[List[Tuple[str, str]]], List[Tuple[int, fl
         print("NLI model ready via transformers (CPU).", flush=True)
         return _nli_predictor
     except Exception as e:
-        print(f"Transformers NLI unavailable ({e}); using neutral fallback.", flush=True)
+        print(f"Transformers NLI unavailable ({redact_text(e)}); using neutral fallback.",
+              flush=True)
 
     # Fallback heuristic: mark all as neutral
     def _predict_fallback(pairs: List[Tuple[str, str]]) -> List[Tuple[int, float]]:
