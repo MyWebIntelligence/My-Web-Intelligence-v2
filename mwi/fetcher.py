@@ -684,7 +684,7 @@ async def fetch_html(url: str,
         # Looked up on a failure only: a page read costs no second lookup.
         if first_result is not None and not looked_up:
             looked_up = True
-            if await asyncio.to_thread(local_network.refused, url):
+            if await asyncio.to_thread(local_network.not_to_ask, url):
                 break
 
         result = await strategy.fetch(url)

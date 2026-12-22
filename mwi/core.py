@@ -1179,7 +1179,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                 try:
                     # A bit of a hack: check if https version gives content
                     # This is imperfect as trafilatura might have its own redirect logic
-                    requests.get(
+                    local_network.get(
                         domain_url_https,
                         timeout=2,
                         allow_redirects=False,
@@ -1216,7 +1216,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         'available') and archived_snapshot.get('url'):
                     effective_url = archived_snapshot['url']
                     print(f"Found archived URL: {redact_url(effective_url)}")
-                    archived_content_response = requests.get(
+                    archived_content_response = local_network.get(
                         effective_url,
                         headers={"User-Agent": settings.user_agent},
                         timeout=settings.default_timeout,
@@ -1262,7 +1262,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
             urls_to_try = [domain_url_https, domain_url_http]
             for current_url_to_try in urls_to_try:
                 try:
-                    response = requests.get(
+                    response = local_network.get(
                         current_url_to_try,
                         headers={"User-Agent": settings.user_agent},
                         timeout=settings.default_timeout,
@@ -1482,8 +1482,8 @@ def extract_metadata(url: str) -> dict:
         print(f"Extracting metadata from {redact_url(url)}")
         if local_network.refused(url):
             raise requests.exceptions.InvalidURL(local_network.REFUSED)
-        response = requests.get(url, headers={"User-Agent": settings.user_agent}, timeout=5,
-                                hooks=PAGE_HOOKS)
+        response = local_network.get(url, headers={"User-Agent": settings.user_agent}, timeout=5,
+                                     hooks=PAGE_HOOKS)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
 

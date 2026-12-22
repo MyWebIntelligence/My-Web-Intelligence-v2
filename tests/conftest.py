@@ -186,6 +186,19 @@ def no_name_lookup(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fakes_of_requests_get(monkeypatch):
+    """A test that replaces `requests.get` with a fake replaces that of the
+    pages of the web too (`local_network.get`, the same call)."""
+    import requests
+    from mwi import local_network
+    real_get, get_page = requests.get, local_network.get
+
+    def get(url, **options):
+        return (get_page if requests.get is real_get else requests.get)(url, **options)
+    monkeypatch.setattr(local_network, 'get', get)
+
+
+@pytest.fixture(autouse=True)
 def network_safe_settings(monkeypatch):
     """Force network-safe flags regardless of the user's local settings.py.
 

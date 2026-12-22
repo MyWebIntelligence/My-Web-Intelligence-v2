@@ -874,8 +874,14 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > resolves to such an address is not read, so that the answer of a router or of
 > another service never enters a corpus; the status of the page is `000`. Set
 > `crawl_allow_local_addresses = True` in `settings.py` to crawl an intranet.
-> One limit: behind an HTTP proxy named in the environment, the redirections
-> Mercury Parser follows are not checked, the proxy opening the connections.
+> The host is judged as the clients read it (`http://%31%32%37.0.0.1/` is
+> `127.0.0.1`), then the address each connection reaches, at every redirection.
+> Three limits. Chromium follows a redirection before it can be judged: the
+> local address is asked, its answer dropped. The first address `curl_cffi` asks
+> is judged on its name alone: one that changes its address just after is not
+> seen. Behind an HTTP proxy named in the environment, which opens the
+> connections itself, the names alone are judged, and the redirections Mercury
+> Parser follows are not checked.
 >
 > **TLS certificates are not verified during `land crawl`.** This is a
 > deliberate trade-off, not an oversight: institutional sites with expired or

@@ -6,9 +6,19 @@ host. What they answer would enter the corpus. Every reading of an address found
 on the web goes through this module; the services named in the settings (Ollama,
 SearXNG) do not. ``settings.crawl_allow_local_addresses = True`` turns it off.
 
-Chromium gives no hold on a redirection: it is asked, its answer then dropped.
-Outside aiohttp and Mercury Parser, a name is looked up just before the library
-looks it up again: one that changes its address in between is not seen.
+The host of an address is read as each client reads it: a backslash, `%31` or a
+letter of Unicode may write a local one. Beyond the name, aiohttp, `get` and
+trafilatura (the pools of urllib3 below) and Mercury Parser judge the address
+each connection reaches, at every redirection; so does curl_cffi for the
+redirections alone.
+
+What it does not see. The first address asked by curl_cffi and those asked by
+Chromium are judged on their name, looked up just before the client looks it up
+again: one that changes its address in between is asked. The answer Chromium
+got from a local address, after a redirection too, is dropped; that of curl_cffi
+is read. Behind a proxy named in the environment, which opens the connections
+itself, `get` judges the names alone, and Mercury Parser none of the
+redirections it follows.
 """
 from __future__ import annotations
 
@@ -19,14 +29,18 @@ import os
 import re
 import socket
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import getproxies_environment
 
 import aiohttp
 import requests
 import settings
+import urllib3
+
+from .redaction import redact_domain
 
 REFUSED = 'address of the local network, refused'
 
@@ -80,16 +94,17 @@ def refused_host(host: Optional[str]) -> bool:
 def _hosts(url: str) -> List[str]:
     """The hosts `url` names: for the standard library, then for a browser,
     Node and urllib3, which read a backslash as a slash. `http://a\\@b/` is on
-    `b` for the first and on `a` for the others."""
+    `b` for the first and on `a` for the others. Each one as written, then as a
+    client decodes it: `%31`, and the variants of the ASCII letters and dots."""
     found = []
     for reading in (url, _SLASHES.sub(r'\1://', url).replace('\\', '/')):
         try:
-            host = urlsplit(reading).hostname
+            host = urlsplit(reading).hostname or ''
         except ValueError:
             continue
-        if host and host not in found:
-            found.append(host)
-    return found
+        decoded = unicodedata.normalize('NFKC', unquote(host)).replace('\u3002', '.')
+        found += [name for name in (host, decoded) if name]
+    return list(dict.fromkeys(found))
 
 
 def names_local(url: str) -> bool:
@@ -116,6 +131,20 @@ def refused(url: str) -> bool:
         return False
     return names_local(url) or any(
         is_local_address(address) for host in _hosts(url) for address in _addresses(host))
+
+
+def not_to_ask(url: str) -> bool:
+    """True when `url` is `refused`, or is no http(s) address with a host: in
+    `name:8080/p` the standard library reads a scheme and finds no host to judge,
+    urllib3 and curl read a host and ask it."""
+    if allowed():
+        return False
+    try:
+        parts = urlsplit(url)
+        whole = parts.scheme in ('http', 'https') and bool(parts.hostname)
+    except ValueError:
+        whole = False
+    return not whole or refused(url)
 
 
 def reaches_public(url: str) -> bool:
@@ -153,35 +182,87 @@ def _stop_redirection(response: requests.Response, **_options: Any) -> None:
 REQUESTS_HOOKS = {'response': _stop_redirection}
 
 
-# --------------------------------------------------------------- trafilatura
+# ------------------------------------- urllib3, under requests and trafilatura
 
-_POOLS_LOCK = threading.Lock()
+class _JudgedConnection:
+    """A connection of urllib3 judged on the address it reached: closed before
+    anything is sent when it is a local one, whatever the name that led there."""
+
+    def _new_conn(self) -> socket.socket:
+        connected: socket.socket = super()._new_conn()  # type: ignore[misc]
+        if not allowed() and is_local_address(connected.getpeername()[0]):
+            connected.close()
+            raise urllib3.exceptions.NewConnectionError(self, REFUSED)  # type: ignore[arg-type]
+        return connected
+
+
+class _HTTPConnection(_JudgedConnection, urllib3.connection.HTTPConnection):
+    pass
+
+
+class _HTTPSConnection(_JudgedConnection, urllib3.connection.HTTPSConnection):
+    pass
+
+
+class _HTTPPool(urllib3.HTTPConnectionPool):
+    ConnectionCls = _HTTPConnection
+
+
+class _HTTPSPool(urllib3.HTTPSConnectionPool):
+    ConnectionCls = _HTTPSConnection
+
+
+# For the managers made here: the others of the process keep those of urllib3.
+_POOLS = {'http': _HTTPPool, 'https': _HTTPSPool}
+
+
+class _Adapter(requests.adapters.HTTPAdapter):
+    """Behind a proxy, `requests` takes a manager of its own, not judged."""
+
+    def init_poolmanager(self, *args: Any, **options: Any) -> None:
+        super().init_poolmanager(*args, **options)
+        self.poolmanager.pool_classes_by_scheme = _POOLS
+
+
+def get(url: str, **options: Any) -> requests.Response:
+    """`requests.get` for an address of the web, each connection judged."""
+    with requests.Session() as session:
+        for scheme in ('http://', 'https://'):
+            session.mount(scheme, _Adapter())
+        return session.get(url, **options)
+
+
+_TRAFILATURA_LOCK = threading.Lock()
 
 
 def guard_trafilatura() -> None:
     """Have trafilatura judge each address before it is asked, that of every
-    redirection included. To call before each of its downloads.
+    redirection included, then each connection. To call before its downloads.
 
-    Its two pools of connections (the second one after an SSL error) are its
-    own: the requests stay the same. urllib3 follows a redirection by calling
-    `urlopen` again with the whole address, a relative one resolved.
+    Its two managers (the second one after an SSL error) are its own: the
+    requests stay the same. urllib3 follows a redirection by calling `urlopen`
+    again with the whole address, a relative one resolved.
     """
     # Lazy import to avoid pulling trafilatura in unrelated paths
     from trafilatura import downloads
     from trafilatura.settings import DEFAULT_CONFIG
 
-    with _POOLS_LOCK:  # two threads would each make a pool, one without the guard
+    with _TRAFILATURA_LOCK:  # two threads would each make a manager, one left unguarded
         for no_ssl in (False, True):
-            pool = downloads._initiate_pool(DEFAULT_CONFIG, no_ssl)
-            if 'urlopen' not in vars(pool):
-                setattr(pool, 'urlopen', _judged(pool.urlopen))
+            manager = downloads._initiate_pool(DEFAULT_CONFIG, no_ssl)
+            if 'urlopen' in vars(manager):
+                continue
+            setattr(manager, 'urlopen', _judged(manager.urlopen))
+            if type(manager) is urllib3.PoolManager:  # not that of a SOCKS proxy
+                manager.pool_classes_by_scheme = _POOLS
 
 
 def _judged(urlopen: Callable[..., Any]) -> Callable[..., Any]:
     def judged(method: str, url: str, *args: Any, **options: Any) -> Any:
-        if refused(url):
-            # Trafilatura logs it and gives no page.
-            raise requests.exceptions.InvalidURL(f'{REFUSED}: {url}')
+        if not_to_ask(url):
+            # Trafilatura says nothing of it on the screen. There may be no scheme.
+            print(f"Address not asked, {redact_domain(url)}: {REFUSED}")
+            raise requests.exceptions.InvalidURL(REFUSED)
         return urlopen(method, url, *args, **options)
     return judged
 

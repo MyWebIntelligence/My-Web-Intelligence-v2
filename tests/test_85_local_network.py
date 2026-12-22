@@ -13,6 +13,7 @@ import subprocess
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import aiohttp
 import pytest
@@ -29,13 +30,21 @@ LOCAL = [
     "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "::1", "::",
     "fe80::1", "fd00::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
     "unix",  # Mercury Parser reads http://unix:/a/file:/path on a socket of the machine
+    # The clients decode the host: %XX, then for a browser or curl the letters of Unicode.
+    "%31%32%37.0.0.1", "localhos%74", "127%2e0%2e0%2e1", "\uff11\uff12\uff17.0.0.1",
+    "127\u30020\u30020\u30021", "\u24dbocalhost",
 ]
 PUBLIC = ["93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822",
-          "example.org", "10.example.org", "localhost.example.org", "2020.org"]
+          "example.org", "10.example.org", "localhost.example.org", "2020.org",
+          "%65xample.org", "\u00e9cole.example.org"]
 
 # The standard library and the client that connects do not read the same host.
 AMBIGUOUS = ["http://127.0.0.1\\@example.org/", "http://example.org\\@127.0.0.1/",
              "http://127.0.0.1\\.example.org/", "http:\\\\127.0.0.1/", "http:///127.0.0.1/"]
+
+
+# Taken before the fixture that keeps `requests` on the loopback by the name asked.
+REAL_SEND = requests.Session.send
 
 
 def url_of(host):
@@ -60,7 +69,8 @@ def one_public(monkeypatch):
 
 @pytest.fixture()
 def clean_proxies(monkeypatch):
-    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NODE_OPTIONS"):
+    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy",
+                 "ALL_PROXY", "NODE_OPTIONS"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -77,6 +87,10 @@ def serve(scenario):
 
     async def page(request):
         asked.append(request.path)
+        if "to" in request.query:
+            return web.Response(status=302, headers={
+                "Location": request.query["to"].format(port=request.url.port),
+                "Connection": "close"})  # as for "/leads-back"
         if request.path == "/leads-inside":
             raise web.HTTPFound("http://127.0.0.2:%d/secret" % request.url.port)
         if request.path == "/leads-back":
@@ -113,6 +127,11 @@ class TestWhatIsLocal:
 
     def test_a_backslash_after_the_host_changes_nothing(self, names):
         url = "https://www.example.org/a\\b?c=\\127.0.0.1"
+        assert not local_network.refused(url)
+        assert core.is_crawlable(url)
+
+    def test_the_path_and_the_query_say_nothing_of_the_host(self, names):
+        url = "https://www.example.org/%31%32%37.0.0.1/caf%C3%A9?u=http%3A%2F%2Flocalhost%2F"
         assert not local_network.refused(url)
         assert core.is_crawlable(url)
 
@@ -183,6 +202,29 @@ class TestTheCascade:
         result, found = self.fetch(lambda base: base + "/leads-back", CurlCffiStrategy)
         assert found == asked
         assert (result.html is not None) == allowed
+
+    @pytest.mark.parametrize("to", [
+        "http://localhos%74:{port}/secret", "http://%31%32%37.0.0.1:{port}/secret",
+        "//127%2e0%2e0%2e1:{port}/secret", "localhost.:{port}/secret"])
+    def test_curl_judges_it_whatever_the_spelling(self, to):
+        result, asked = self.fetch(
+            lambda base: base + "/go?to=" + quote(to, safe="{}"), CurlCffiStrategy)
+        assert (result.html, asked) == (None, ["/go"])
+
+    @pytest.mark.parametrize("host", [
+        "%31%32%37.0.0.1", "localhos%74", "127%2e0%2e0%2e1", "\uff11\uff12\uff17.0.0.1"])
+    @pytest.mark.parametrize("scheme", ["http://", ""])
+    def test_no_strategy_asks_a_local_host_written_otherwise(self, scheme, host):
+        """curl decodes it, and takes `http` when there is no scheme."""
+        async def scenario(base):
+            async with aiohttp.ClientSession(connector=local_network.connector()) as session:
+                return await fetcher.fetch_html(
+                    "%s%s:%s/p" % (scheme, host, base.rsplit(":", 1)[1]), session,
+                    strategies=[AiohttpStrategy(session), CurlCffiStrategy()],
+                    retry_codes=frozenset({"000", "ERR"}))
+
+        result, asked = serve(scenario)
+        assert (result.html, asked) == (None, [])
 
     @pytest.mark.parametrize("address, following", [("10.0.0.5", 0), ("93.184.216.34", 1)])
     def test_no_other_service_learns_a_local_name(self, names, address, following):
@@ -345,6 +387,13 @@ class TestTrafilatura:
         "/inside-then-relative": "http://localhost:{port}/login", "/login": "/secret",
         "/inside-no-scheme": "//localhost:{port}/secret",
         "/inside-second": "/inside",
+        "/inside-encoded": "http://localhos%74:{port}/secret",
+        "/inside-encoded-dots": "//127%2e0%2e0%2e2:{port}/secret",
+        "/inside-no-host": "localhost.:{port}/secret",
+        "/name-without-scheme": "inside.example.org:{port}/secret",
+        "/other-scheme": "ftp://127.0.0.1:{port}/secret",
+        "/upper-case": "HTTP://127.0.0.1:{port}/fr/",
+        "/encoded-path": "/caf%C3%A9/%31%32%37.0.0.1?u=%2F", "/caf\u00e9/127.0.0.1": None,
     }
 
     @pytest.fixture(autouse=True)
@@ -362,7 +411,9 @@ class TestTrafilatura:
             asked.append((request.host.split(":")[0], request.path, dict(request.headers)))
             location = cls.HOPS.get(request.path)
             if location:
-                raise web.HTTPFound(location.format(port=request.url.port))
+                # Not `HTTPFound`, which writes the address again its own way.
+                return web.Response(status=302, headers={
+                    "Location": location.format(port=request.url.port)})
             return web.Response(text="<html><title>%s</title>\u00e9</html>" % request.path,
                                 content_type="text/html")
 
@@ -377,19 +428,21 @@ class TestTrafilatura:
 
     @pytest.mark.parametrize("no_ssl", [False, True], ids=["", "after an SSL error"])
     @pytest.mark.parametrize("path", [
-        "/inside", "/inside-then-relative", "/inside-no-scheme", "/inside-second"])
-    def test_nothing_is_asked_of_a_local_address(self, one_public, monkeypatch, caplog,
+        "/inside", "/inside-then-relative", "/inside-no-scheme", "/inside-second",
+        "/inside-encoded", "/inside-encoded-dots", "/inside-no-host", "/name-without-scheme",
+        "/other-scheme"])
+    def test_nothing_is_asked_of_a_local_address(self, one_public, monkeypatch, capsys,
                                                  path, no_ssl):
         monkeypatch.setattr(core.trafilatura, "fetch_response",
                             partial(core.trafilatura.fetch_response, no_ssl=no_ssl))
         page, asked = self.read(path)
         assert page is None
         assert {host for host, *_rest in asked} == {"127.0.0.1"}
-        assert local_network.REFUSED in caplog.text  # the reason is said
+        assert local_network.REFUSED in capsys.readouterr().out
 
     @pytest.mark.parametrize("path, hops", [
-        ("/fr/", 0), ("/", 1), ("/same-host", 1), ("/one", 2), ("/three", None),
-        ("/loop", None)])
+        ("/fr/", 0), ("/", 1), ("/same-host", 1), ("/upper-case", 1), ("/encoded-path", 1),
+        ("/one", 2), ("/three", None), ("/loop", None)])
     def test_a_public_site_is_read_as_trafilatura_does(self, one_public, path, hops):
         """The same requests, the same page, the same number of hops."""
         def without_port(asked):
@@ -400,13 +453,121 @@ class TestTrafilatura:
         assert (page is None) == (hops is None)
         assert without_port(asked) == without_port(asked_before)
         if hops is not None:
-            assert "<title>/fr/</title>\u00e9" in page and len(asked) == hops + 1
+            assert "</title>\u00e9" in page and len(asked) == hops + 1
+
+    def test_the_reason_shows_no_credentials(self, capsys):
+        judged = local_network._judged(lambda *_args, **_options: None)
+        for url in ("http://ana:hunter2@localhost/a?token=t0k3n", "ana:hunter2@localhost/a"):
+            with pytest.raises(requests.RequestException) as refusal:
+                judged("GET", url)
+            shown = str(refusal.value) + capsys.readouterr().out
+            assert "***@localhost/a" in shown
+            assert "hunter2" not in shown and "t0k3n" not in shown
 
     def test_the_setting_lets_it_through(self, one_public, monkeypatch):
         monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
                             True, raising=False)
         page, asked = self.read("/inside-then-relative")
         assert "/secret" in page and len(asked) == 3
+
+
+class TestTheConnection:
+    """What urllib3 opens, for `requests` and trafilatura, is judged on the address
+    it reaches, whatever the name or the spelling that led there."""
+
+    @pytest.fixture(autouse=True)
+    def every_name_leads_here(self, monkeypatch, clean_proxies):
+        """`refused` finds no local address, then the name has one: `_addresses`
+        is that of the tests, which says nothing."""
+        from trafilatura import downloads
+        real = socket.getaddrinfo
+        monkeypatch.setattr(socket, "getaddrinfo", lambda host, *args, **options: real(
+            "127.0.0.1" if str(host).rstrip(".").endswith("example.org") else host,
+            *args, **options))
+        monkeypatch.setattr(requests.Session, "send", REAL_SEND)
+        monkeypatch.setattr(downloads, "HTTP_POOL", None)
+        monkeypatch.setattr(downloads, "NO_CERT_POOL", None)
+
+    @staticmethod
+    def with_requests(url):
+        try:
+            return local_network.get(url, timeout=5, hooks=fetcher.PAGE_HOOKS).text
+        except requests.RequestException as error:
+            return error
+
+    @pytest.mark.parametrize("reader", ["with_requests", "download_page"])
+    @pytest.mark.parametrize("host", [
+        "www.example.org", "www.example.org.", "%77ww.example.org", "%31%32%37.0.0.1",
+        "localhos%74", "127%2e0%2e0%2e1"])
+    def test_a_name_that_leads_here(self, host, reader, caplog):
+        read = getattr(self, reader, None) or fetcher.download_page
+
+        async def scenario(base):
+            url = "http://%s:%s/p" % (host, base.rsplit(":", 1)[1])
+            return await asyncio.to_thread(read, url)
+
+        found, asked = serve(scenario)
+        assert asked == []
+        assert local_network.REFUSED in (caplog.text if found is None else str(found))
+
+    @pytest.mark.parametrize("reader", ["with_requests", "download_page"])
+    @pytest.mark.parametrize("scheme", ["http://", "//", ""])
+    def test_a_redirection_to_a_name_that_leads_here(self, scheme, reader, monkeypatch):
+        """The first connection is taken for a public one."""
+        read = getattr(self, reader, None) or fetcher.download_page
+        real, reached = local_network.is_local_address, []
+
+        def judge(address):
+            local = real(address)
+            reached.append(address)
+            return local and len(reached) > 1
+        monkeypatch.setattr(local_network, "is_local_address", judge)
+
+        async def scenario(base):
+            port = base.rsplit(":", 1)[1]
+            return await asyncio.to_thread(read, "http://www.example.org:%s/go?to=%s" % (
+                port, quote("%sinside.example.org:%s/secret" % (scheme, port), safe="")))
+
+        found, asked = serve(scenario)
+        assert asked == ["/go"]
+        if reader == "download_page":
+            assert found is None
+        else:  # `requests` reads no host in an address without a scheme: it stops by itself.
+            assert type(found) is (requests.exceptions.ConnectionError if scheme
+                                   else requests.exceptions.InvalidSchema)
+
+    def test_a_public_address_is_read(self, one_public):
+        async def scenario(base):
+            url = "http://www.example.org:%s/p" % base.rsplit(":", 1)[1]
+            return [await asyncio.to_thread(read, url)
+                    for read in (self.with_requests, fetcher.download_page)]
+
+        pages, asked = serve(scenario)
+        assert all("secret" in page for page in pages) and asked == ["/p", "/p"]
+
+    def test_the_setting_lets_it_through(self, monkeypatch):
+        monkeypatch.setattr(local_network.settings, "crawl_allow_local_addresses",
+                            True, raising=False)
+        self.test_a_public_address_is_read(None)
+
+    def test_the_proxy_is_not_judged(self, monkeypatch):
+        """It opens the connections, and its own address may be local."""
+        async def scenario(base):
+            monkeypatch.setenv("http_proxy", base)
+            return await asyncio.to_thread(self.with_requests, "http://www.example.org/p")
+
+        page, asked = serve(scenario)
+        assert "secret" in page and len(asked) == 1
+
+    def test_the_other_requests_of_the_process_are_not_touched(self):
+        """A service named in the settings (Ollama, SearXNG) may be local."""
+        local_network.guard_trafilatura()
+
+        async def scenario(base):
+            return await asyncio.to_thread(requests.get, base + "/p", timeout=5)
+
+        answer, asked = serve(scenario)
+        assert answer.status_code == 200 and asked == ["/p"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="no Node here")
@@ -436,7 +597,8 @@ class TestNode:
             host: local_network.is_local_address(host) for host in given}
 
     @pytest.mark.parametrize("url", [
-        "{base}/p", "http://localhost:{port}/p", "http://127.1:{port}/p"])
+        "{base}/p", "http://localhost:{port}/p", "http://127.1:{port}/p",
+        "http://%31%32%37.0.0.1:{port}/p", "http://localhos%74:{port}/p"])
     def test_node_opens_no_local_connection(self, url, clean_proxies):
         async def scenario(base):
             port = base.rsplit(":", 1)[1]
@@ -569,13 +731,14 @@ class TestTheBrowser:
                 port = base.rsplit(":", 1)[1]
                 return [await strategy.fetch(url) for url in (
                     base + "/p", "http://127.0.0.2:%s/secret" % port,
-                    "http://localhost:%s/secret" % port, base + "/leads-inside")]
+                    "http://localhost:%s/secret" % port, "http://localhos%%74:%s/secret" % port,
+                    "http://127%%2e0%%2e0%%2e2:%s/secret" % port, base + "/leads-inside")]
             finally:
                 await pool.shutdown()
 
         (page, *local, redirected), asked = serve(scenario)
         assert "secret" in page.html
-        assert [r.html for r in local] == [None, None]
+        assert [r.html for r in local] == [None] * 4
         assert redirected.html is None
         # The redirection alone is asked, where 127.0.0.2 answers (Linux).
         assert asked.count("/secret") <= 1

@@ -881,9 +881,15 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > résout vers une telle adresse n'est pas lu : la réponse d'un routeur ou d'un
 > autre service n'entre jamais dans un corpus ; le statut de la page est `000`.
 > Mettez `crawl_allow_local_addresses = True` dans `settings.py` pour crawler un
-> intranet. Une limite : derrière un proxy HTTP nommé dans l'environnement, les
-> redirections que suit Mercury Parser ne sont pas contrôlées, le proxy ouvrant
-> lui-même les connexions.
+> intranet. L'hôte est jugé comme les clients le lisent
+> (`http://%31%32%37.0.0.1/` est `127.0.0.1`), puis l'adresse que chaque
+> connexion atteint, à chaque redirection. Trois limites. Chromium suit une
+> redirection avant qu'on puisse la juger : l'adresse locale est demandée, sa
+> réponse écartée. La première adresse que demande `curl_cffi` n'est jugée que
+> sur son nom : un nom qui change d'adresse juste après n'est pas vu. Derrière un
+> proxy HTTP nommé dans l'environnement, qui ouvre lui-même les connexions, seuls
+> les noms sont jugés, et les redirections que suit Mercury Parser ne sont pas
+> contrôlées.
 >
 > **Les certificats TLS ne sont pas vérifiés pendant `land crawl`.** C'est un
 > arbitrage assumé, pas un oubli : les sites institutionnels à certificat expiré
