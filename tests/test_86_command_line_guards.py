@@ -799,8 +799,9 @@ class TestNormalizeIsReviewed:
         assert self.urls(fresh_db) == sorted(VARIANTS)
         assert self.nothing_left(tmp_path)
 
-    def test_a_full_disk_while_two_links_become_one(self, fresh_db, land, reviewed,
-                                                    monkeypatch, tmp_path, capsys):
+    @pytest.mark.parametrize("failure", ["a full disk", "no memory left"])
+    def test_sqlite_gives_up_while_two_links_become_one(
+            self, fresh_db, land, reviewed, monkeypatch, tmp_path, capsys, failure):
         """What a link holds is copied before it is deleted, and a copy that fails is
         let go: not when SQLite has undone the transaction, the rest would be written."""
         model = fresh_db["model"]
@@ -814,12 +815,15 @@ class TestNormalizeIsReviewed:
         if "expect" in reviewed:
             reviewed["expect"] = self.plan(fresh_db, capsys)
 
-        def fill(**changed):
+        def fail(**changed):
+            if failure == "no memory left":     # The error names no file.
+                model.DB.connection().rollback()
+                raise MemoryError
             model.DB.execute_sql("PRAGMA max_page_count = 1")   # No more than now.
             model.DB.execute_sql("INSERT INTO filler (a) VALUES (?)", ("x" * 10 ** 6,))
-        monkeypatch.setattr(model.ExpressionLink, "update", fill)
+        monkeypatch.setattr(model.ExpressionLink, "update", fail)
 
-        with pytest.raises(peewee.OperationalError, match="is full"):
+        with pytest.raises((peewee.OperationalError, MemoryError)):
             self.run(fresh_db, mapping_out=str(tmp_path / "mapping.csv"), **reviewed)
 
         assert self.urls(fresh_db) == sorted(VARIANTS)
