@@ -1591,9 +1591,11 @@ what is deleted included; any answer other than `Y` changes nothing.
 A run reviewed either way is **one write transaction**. The plan is made again
 under the lock: if it is another one by then, the run writes nothing, prints
 `Refused: the plan is not the one expected` and exits `1`. Interrupted (Ctrl-C,
-a full disk), it leaves the land as it was. No other program can write to the
-database meanwhile, about four seconds for a thousand changes and six minutes
-for a hundred thousand; `--limit` cuts a large land into shorter runs.
+a full disk), it leaves the land as it was; a Ctrl-C during the final save comes
+too late, the run is saved and the file of `--mapping-out` is there. No other
+program can write to the database meanwhile, about four seconds for a thousand
+changes and six minutes for a hundred thousand; `--limit` cuts a large land into
+shorter runs.
 
 `--force` skips the question; each change is then a transaction of its own, and
 an interruption keeps those already made. A program that gives neither, with no
@@ -1652,9 +1654,10 @@ group (every variant converging on the same target belongs to one group):
   file named (`map.partial.csv` for `map.csv`) and gives it its name once
   everything is saved: a run refused, or interrupted before that, leaves no
   `map.csv`. A `.partial` file is what a killed run left; the next run stops
-  rather than write over it. Look in the land for the address of its first row
-  (`old_url`): if a page still has it, nothing was saved, delete the file; if
-  none has, the run was saved, give the file its name. With `--force`, each row is
+  rather than write over it. Its first row tells whether that run was saved.
+  `old_id` and `new_id` differ: it was if the land has no page `old_id` any more.
+  They are the same: it was if that page has the address `canonical_url`. Saved,
+  give the file its name; not saved, delete it. With `--force`, each row is
   written and flushed once its rename or merge succeeded: a run stopped by an
   error or a signal keeps the rows of the merges it made. An operation that
   failed or was refused (a duplicate protected since the scan, an address of

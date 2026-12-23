@@ -12,7 +12,7 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   each merge and what each merge deletes. Without that value, the command asks
   on a terminal; elsewhere it is refused, exit 1, unless `--force` is given.
 - **A reviewed run is one write transaction**: nothing is written if the plan
-  has changed, and an interruption undoes it all. The file of `--mapping-out`
+  has changed, and an interruption before the final save undoes it all. The file of `--mapping-out`
   appears once the run is saved. The write lock is held meanwhile, about four
   seconds for a thousand changes; `--limit` makes it shorter.
 - The preview counts the embeddings, the similarities and the links too.

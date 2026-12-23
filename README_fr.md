@@ -1607,7 +1607,8 @@ Une application relue de l'une ou l'autre façon est **une seule transaction
 d'écriture**. Le plan est refait sous le verrou : s'il a changé entre-temps,
 l'application n'écrit rien, imprime `Refused: the plan is not the one expected`
 et sort en `1`. Interrompue (Ctrl-C, disque plein), elle laisse le land tel
-qu'il était. Aucun autre programme ne peut écrire dans la base pendant ce
+qu'il était ; un Ctrl-C pendant l'enregistrement final arrive trop tard, le
+passage est enregistré et le fichier de `--mapping-out` est là. Aucun autre programme ne peut écrire dans la base pendant ce
 temps, environ quatre secondes pour mille changements et six minutes pour cent
 mille ; `--limit` découpe un gros land en passages plus courts.
 
@@ -1671,11 +1672,12 @@ appartiennent à un même groupe) :
   côté du fichier nommé (`map.partial.csv` pour `map.csv`) et lui donne son nom
   une fois tout enregistré : un passage refusé, ou interrompu avant cela, ne
   laisse pas de `map.csv`. Un fichier `.partial` est ce qu'a laissé un passage
-  tué ; le suivant s'arrête plutôt que de l'écraser. Cherchez dans le land
-  l'adresse de sa première ligne (`old_url`) : si une page la porte encore, rien
-  n'a été enregistré, supprimez le fichier ; sinon le passage a été enregistré,
-  donnez son nom au fichier. Avec `--force`, chaque ligne est écrite et vidée sur le disque après la réussite de son renommage ou
-  de sa fusion : un passage arrêté par une erreur ou un signal garde les lignes
+  tué ; le suivant s'arrête plutôt que de l'écraser. Sa première ligne dit si ce
+  passage a été enregistré. `old_id` et `new_id` diffèrent : il l'a été si le land
+  n'a plus de page `old_id`. Ils sont égaux : il l'a été si cette page porte
+  l'adresse `canonical_url`. Enregistré, donnez son nom au fichier ; sinon,
+  supprimez-le. Avec `--force`, chaque ligne est écrite et vidée sur le disque
+  après la réussite de son renommage ou de sa fusion : un passage arrêté par une erreur ou un signal garde les lignes
   des fusions faites. Une opération échouée ou refusée (doublon protégé depuis
   l'analyse, adresse de la corbeille) n'y figure pas, ni une fusion dans une
   gagnante dont la promotion a échoué (sautée : cette page garde son adresse
