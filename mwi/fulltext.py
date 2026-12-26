@@ -1,4 +1,4 @@
-"""Rebuild of the full text index of the pages: `db reindex`.
+"""Rebuild of what is derived for the search: `db reindex`.
 
 The index `expression_fts` of migration 018 follows `expression` by its
 triggers. A copy that lost it, or a writer that went round the triggers,
@@ -49,6 +49,7 @@ def reindex(args: core.Namespace) -> int:
 
 def _reindex_postgresql() -> int:
     """The same rebuild, for the words the triggers keep in `expression_fts`."""
+    from . import vectors
     from .postgresql import restore_text_index
     with model.DB.atomic('IMMEDIATE'):
         restore_text_index(model.DB.connection())
@@ -63,4 +64,11 @@ def _reindex_postgresql() -> int:
         print(f"Full text index check failed: {indexed} of {pages} pages")
         return 0
     print(f"Full text index rebuilt and checked: {pages} pages")
+    vectors.install(model.DB.connection())
+    with model.DB.atomic('IMMEDIATE'):
+        connection = model.DB.connection()
+        if vectors.prepare(connection, anew=True):
+            vectors.index(connection)
+            ready = connection.execute('SELECT COUNT(*) FROM paragraph_vector').fetchone()[0]
+            print(f"Vectors of the passages: {ready} ready for the search")
     return 1

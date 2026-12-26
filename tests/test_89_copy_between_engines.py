@@ -20,7 +20,7 @@ import time
 import psycopg
 import pytest
 
-from mwi import controller, core, pgcompat, transfer, trash
+from mwi import controller, core, pgcompat, transfer, trash, vectors
 
 LONG = 'https://x.org/' + 'é' * 3000
 KINDS = ('pagecsv', 'fullpagecsv', 'nodecsv', 'mediacsv', 'pagegexf', 'nodegexf',
@@ -172,6 +172,8 @@ def test_the_copy_has_the_schema_of_a_new_corpus(corpus, pg_corpus, tmp_path):
 
     with model.DB.atomic('IMMEDIATE'):
         controller.DbController.build_schema(controller._migration_module())
+        # What the passages of the source bring with them, on a server that has pgvector.
+        vectors.prepare(model.DB.connection())
     new = _schema(pg_corpus), keys(), enabled()
     raw.execute('DROP SCHEMA "%s" CASCADE' % model.DB.connection().schema)
     model.use_database(corpus['path'])

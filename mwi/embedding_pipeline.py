@@ -8,8 +8,11 @@ import heapq
 import json
 import math
 import re
-from typing import Any, List, Tuple, Dict, DefaultDict
+from array import array
+from collections import defaultdict
+from typing import Any, DefaultDict, Dict, Iterator, List, Sequence, Tuple
 
+import numpy as np
 import requests
 from peewee import IntegrityError
 
@@ -25,6 +28,9 @@ from . import model
 # carries `method` in its composite key, so both natures coexist with no
 # extra migration.
 METHOD_VERBATIM = 'verbatim'
+
+#: A passage to compare: its number, its page, the number of its text, its vector.
+_Passage = Tuple[int, int, str, Sequence[float]]
 
 PROVIDERS = ('fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama')
 
@@ -352,6 +358,10 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
                      f"(one of {', '.join(PROVIDERS)})")
 
 
+def _number(text: str) -> str:
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
 def generate_embeddings_for_paragraphs(
         land: model.Land, limit_expressions: int | None = None,
         max_texts: int | None = None) -> Tuple[int, int]:
@@ -392,7 +402,19 @@ def generate_embeddings_for_paragraphs(
         pidx = 0
         for ptxt in paras:
             pidx += 1
-            th = hashlib.sha256(ptxt.encode('utf-8')).hexdigest()
+            # A server keeps no zero byte: the same number, on both engines.
+            kept = ptxt.replace('\x00', '\ufffd')
+            th = _number(kept)
+            if '\ufffd' in kept and not model.Paragraph.select().where(
+                    model.Paragraph.expression == expr,
+                    model.Paragraph.text_hash == th).exists():
+                # Numbered with its zero byte, before: the same passage, with its vector.
+                # In a corpus copied since to a server, the text no longer shows it.
+                for former in (ptxt, kept.replace('\ufffd', '\x00')):
+                    if model.Paragraph.update(text_hash=th).where(
+                            model.Paragraph.expression == expr,
+                            model.Paragraph.text_hash == _number(former)).execute():
+                        break
             paragraph, created = model.Paragraph.get_or_create(
                 expression=expr,
                 text_hash=th,
@@ -404,6 +426,12 @@ def generate_embeddings_for_paragraphs(
             )
             if created:
                 paragraphs_created += 1
+
+    if model.on_postgresql():
+        from . import vectors
+        vectors.install(model.DB.connection())
+        with model.DB.atomic('IMMEDIATE'):
+            searched = vectors.prepare(model.DB.connection())
 
     # Generate embeddings for paragraphs missing them
     # Collect paragraphs without embedding for this land
@@ -439,6 +467,9 @@ def generate_embeddings_for_paragraphs(
             batch, batch_ids, batch_hashes = [], [], []
     if batch:
         embeddings_created += persist()
+
+    if model.on_postgresql() and searched:
+        vectors.index(model.DB.connection())
 
     print(f"[embedding generate] {sent} texts sent, {q.count()} paragraphs without a vector")
     return paragraphs_created, embeddings_created
@@ -556,7 +587,7 @@ def delete_land_pairs(land: model.Land, method: str) -> None:
     ).execute()
 
 
-def _cosine(a: List[float], b: List[float]) -> float:
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     """Compute cosine similarity between two vectors.
 
     Args:
@@ -626,13 +657,17 @@ def compute_paragraph_similarities(
             )
     if isinstance(minrel, int) and minrel > 0:
         rows = rows.where(model.Expression.relevance >= minrel)
-    data: List[Tuple[int, int, str, List[float]]] = []
+    data: List[_Passage] = []
+    unreadable = 0
     for r in rows.iterator():
         try:
-            vec = json.loads(r.paragraphembedding.embedding)
-        except Exception:
+            vec = array('d', json.loads(r.paragraphembedding.embedding))
+        except (TypeError, ValueError, OverflowError):
+            unreadable += 1
             continue
         data.append((r.id, r.expression.id, r.text_hash, vec))
+    if unreadable:
+        print(f"[embedding similarity] {unreadable} vector(s) unreadable, left out")
 
     # Clear existing similarities for this land to avoid duplicates. The
     # verbatim rows are produced by the same run, so they are cleared with it.
@@ -722,14 +757,68 @@ class _PairWriter:
         self.held = []
 
 
+#: Scores held at once by a comparison: 200 MB in single precision.
+_CELLS = 50_000_000
+
+#: What single precision may take from a score. A candidate is judged on its exact one.
+_MARGIN = 1e-4
+
+
+def _candidates(data: List[_Passage], thr: float) -> Iterator[List[int]]:
+    """For each passage, the later ones whose score may reach the threshold."""
+    n = len(data)
+    if len({len(item[3]) for item in data}) > 1:
+        yield from (list(range(i + 1, n)) for i in range(n))
+        return
+    unit = np.empty((n, len(data[0][3]) if data else 0), dtype=np.float32)
+    for i, item in enumerate(data):
+        vec = np.array(item[3], dtype=np.float64)
+        unit[i] = vec / (np.linalg.norm(vec) or 1.0)
+    step = max(1, _CELLS // max(n, 1))
+    for start in range(0, n, step):
+        scores = unit[start:start + step] @ unit[start:].T
+        for row, line in enumerate(scores):
+            near = np.flatnonzero(line[row + 1:] >= thr - _MARGIN)
+            yield (near + start + row + 1).tolist()
+
+
+def _compare(data: List[_Passage], thr: float, top_k: int | None, pairs: Any) -> None:
+    """Offer to `pairs` every pair of passages of two pages at or above the threshold."""
+    # D-2: identical text. The vectors are identical by construction, so the
+    # score is not worth computing.
+    same: DefaultDict[str, List[int]] = defaultdict(list)
+    for j in range(len(data) - 1, -1, -1):
+        same[data[j][2]].append(j)
+    for i, near in enumerate(_candidates(data, thr)):
+        pid_i, expr_i, hash_i, vec_i = data[i]
+        twins = same[hash_i]
+        twins.pop()  # Itself: the later ones stay, the nearest last.
+        for j in reversed(twins):
+            if data[j][1] != expr_i:
+                pairs.add(pid_i, data[j][0])
+        candidates: List[Tuple[float, int]] = []  # (score, target_pid)
+        for j in near:
+            pid_j, expr_j, hash_j, vec_j = data[j]
+            if expr_i == expr_j or hash_i == hash_j:
+                continue
+            score = _cosine(vec_i, vec_j)
+            if score >= thr:
+                candidates.append((score, pid_j))
+        if top_k and len(candidates) > top_k:
+            candidates.sort(key=lambda x: x[0], reverse=True)
+            candidates = candidates[:top_k]
+        for score, pid_j in candidates:
+            pairs.add(pid_i, pid_j, score)
+
+
 def _compute_similarities_bruteforce(
-    data: List[Tuple[int, int, str, List[float]]], thr: float, meth: str,
+    data: List[_Passage], thr: float, meth: str,
     top_k: int | None, max_pairs: int | None
 ) -> int:
-    """Compute similarities using brute-force pairwise comparison.
+    """Compute similarities between all the passages.
 
     Args:
-        data: List of (paragraph_id, expression_id, embedding_vector) tuples.
+        data: The passages with their vectors.
         thr: Minimum similarity threshold.
         meth: Method name to store.
         top_k: Optional limit on pairs per source paragraph.
@@ -738,38 +827,13 @@ def _compute_similarities_bruteforce(
     Returns:
         Number of similarity pairs created.
     """
-    n = len(data)
     pairs = _PairWriter(meth, max_pairs)
-    # Optional top-k limiter per source paragraph
-    for i in range(n):
-        pid_i, expr_i, hash_i, vec_i = data[i]
-        candidates: List[Tuple[float, int]] = []  # (score, target_pid)
-        verbatim: List[int] = []
-        for j in range(i + 1, n):
-            pid_j, expr_j, hash_j, vec_j = data[j]
-            if expr_i == expr_j:
-                continue
-            if hash_i == hash_j:
-                # D-2: identical text. The vectors are identical by
-                # construction, so the dot product is not worth computing.
-                verbatim.append(pid_j)
-                continue
-            score = _cosine(vec_i, vec_j)
-            if score >= thr:
-                candidates.append((score, pid_j))
-        if top_k and len(candidates) > top_k:
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            candidates = candidates[:top_k]
-        for pid_j in verbatim:
-            pairs.add(pid_i, pid_j)
-        for score, pid_j in candidates:
-            pairs.add(pid_i, pid_j, score)
-
+    _compare(data, thr, top_k, pairs)
     return pairs.close()
 
 
 def _compute_similarities_lsh(
-    data: List[Tuple[int, int, str, List[float]]], thr: float, meth: str,
+    data: List[_Passage], thr: float, meth: str,
     top_k: int | None, lsh_bits: int, max_pairs: int | None
 ) -> int:
     """Compute similarities using LSH (Locality-Sensitive Hashing).
@@ -801,7 +865,7 @@ def _compute_similarities_lsh(
         v = [1.0 if random.random() > 0.5 else -1.0 for _ in range(dim)]
         planes.append(v)
 
-    def signature(vec: List[float]) -> int:
+    def signature(vec: Sequence[float]) -> int:
         sig = 0
         for b, plane in enumerate(planes):
             # dot(vec, plane) sign
@@ -813,38 +877,14 @@ def _compute_similarities_lsh(
         return sig
 
     # Bucketize by signature
-    from collections import defaultdict
-    buckets: DefaultDict[int, List[Tuple[int, int, str, List[float]]]] = defaultdict(list)
+    buckets: DefaultDict[int, List[_Passage]] = defaultdict(list)
     for item in data:
         buckets[signature(item[3])].append(item)
 
     pairs = _PairWriter(meth, max_pairs)
-    # For each bucket, do local brute-force with optional top-k
-    for sig, items in buckets.items():
-        m = len(items)
-        for i in range(m):
-            pid_i, expr_i, hash_i, vec_i = items[i]
-            candidates: List[Tuple[float, int]] = []
-            verbatim: List[int] = []
-            for j in range(i + 1, m):
-                pid_j, expr_j, hash_j, vec_j = items[j]
-                if expr_i == expr_j:
-                    continue
-                if hash_i == hash_j:
-                    # D-2: identical text lands in the same LSH bucket by
-                    # construction; no need to pay for the dot product.
-                    verbatim.append(pid_j)
-                    continue
-                score = _cosine(vec_i, vec_j)
-                if score >= thr:
-                    candidates.append((score, pid_j))
-            if top_k and len(candidates) > top_k:
-                candidates.sort(key=lambda x: x[0], reverse=True)
-                candidates = candidates[:top_k]
-            for pid_j in verbatim:
-                pairs.add(pid_i, pid_j)
-            for score, pid_j in candidates:
-                pairs.add(pid_i, pid_j, score)
+    # An identical text lands in the same bucket by construction.
+    for items in buckets.values():
+        _compare(items, thr, top_k, pairs)
 
     return pairs.close()
 

@@ -25,6 +25,15 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   refused at the opening of the corpus, with its reason.
 - A server that accepts the connection and then says nothing is given up after a
   few seconds, instead of holding the command.
+- **The vectors of the passages are searchable by the server** when it has pgvector:
+  `paragraph_vector` follows `paragraph_embedding`, with an index from 10,000
+  vectors on. The vectors stay as text in both engines, and copies carry that.
+- **`embedding similarity --method=cosine` and `cosine_lsh` compare by blocks**, on
+  both engines: the same pairs and the same scores, 1,000 paragraphs of 1,536
+  dimensions in a tenth of a second instead of a minute and a half. Vectors that
+  cannot be read are counted aloud.
+- The number of a paragraph is the same whether its text holds a zero byte or the
+  `U+FFFD` a server keeps in its place: generating again after a copy adds none.
 - `make test-postgresql`, and the same tests in the CI. New dependency:
   `psycopg[binary]`, loaded only when such a corpus is opened.
 

@@ -1802,6 +1802,7 @@ worth copying here.
 | `test_88` | PostgreSQL adapter: values, errors, locks, SQL translation, corpus creation, full text; nothing without `MWI_TEST_PG_DSN` |
 | `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports, progress to the last row |
 | `test_90` | Four commands at once in one PostgreSQL corpus: domains and words created once, collection of four lands together |
+| `test_91` | Vectors: the comparison by blocks gives the pairs and scores of the one by one; on PostgreSQL the derived table follows, is made again, and is done without when pgvector is missing |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
@@ -2029,7 +2030,7 @@ Quick guidelines for speed vs. quality:
 Pick a method with `--method` when running `embedding similarity`:
 
 - `cosine`: exact pairwise cosine (O(n²)) on embeddings.
-  - Good for small/medium sets. Uses `--threshold` and optional `--minrel`.
+  - Compared by blocks of vectors: 20,000 paragraphs of 1,536 dimensions take about half a minute, four times more for twice as many. Uses `--threshold` and optional `--minrel`.
   - Does not use FAISS.
 - `cosine_lsh`: approximate, LSH hyperplane bucketing + local brute-force.
   - Scales well without external libs. Uses `--lshbits`, `--topk`, `--threshold`, `--minrel`, `--maxpairs`.
@@ -2174,7 +2175,7 @@ The full text index of the pages (`expression_fts`, migration 018) follows `expr
 uv run python mywi.py db reindex
 ```
 
-The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration.
+The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration. On PostgreSQL it also makes the table of the vectors again (see *PostgreSQL corpora*).
 
 ## Remove, restore and purge pages
 
@@ -2327,6 +2328,13 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   and Cyrillic lose more accents here, so a search finds a little more. A phrase
   is not found past the 16,383rd word of a page. A page of more than a million
   bytes of distinct words is findable by its start only, and a line says how much.
+- **Vectors**: `embedding generate` keeps each vector as text on both engines. On a
+  server that has [pgvector](https://github.com/pgvector/pgvector), a second table,
+  `paragraph_vector`, follows them for the search of near passages, with an index
+  from 10,000 vectors of one dimension on (4,000 dimensions at most). It is made by
+  `embedding generate`, `db copy` and `db reindex`; `db copy` never reads it.
+  Without pgvector a line says so, and nothing else changes. If the server loses
+  pgvector afterwards, `db reindex` removes that table, which would refuse new vectors.
 - **Moving a corpus**: `db copy` makes a new corpus on the other engine, in either
   direction, and leaves the first one as it is:
 
@@ -2350,7 +2358,10 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   copied. Two gigabytes took four minutes one way and
   two the other on a laptop.
 - **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file. The copy of the
-  `.mwipg` file alone saves nothing. `scripts/sqlite_recover.sh` and the
+  `.mwipg` file alone saves nothing. A `pg_dump` of one schema carries the table of the
+  vectors but not pgvector: before restoring it into another database, run
+  `CREATE EXTENSION vector SCHEMA public` there, or psql refuses that table. On a server
+  without pgvector, restore from a `db copy` instead. `scripts/sqlite_recover.sh` and the
   `sqlite3` commands of this page are for SQLite files.
 
 ## SQLite Recovery

@@ -15,7 +15,7 @@ import time
 import psycopg
 from peewee import PostgresqlDatabase, __exception_wrapper__
 
-from . import pgcompat
+from . import pgcompat, vectors
 
 #: The schema a new corpus receives. The migrations that follow this level run
 #: on both engines; those up to it only exist for older SQLite files.
@@ -150,7 +150,10 @@ def compact(connection):
             " WHERE relnamespace = current_schema()::regnamespace"
             " AND relkind = 'r' ORDER BY pg_total_relation_size(oid), relname").fetchall():
         try:
-            connection.execute('VACUUM (FULL, ANALYZE) "%s"' % table)
+            if table == 'paragraph_vector':
+                vectors.compact(connection)
+            else:
+                connection.execute('VACUUM (FULL, ANALYZE) "%s"' % table)
         except sqlite3.OperationalError as exc:
             if 'locked' not in str(exc):
                 raise
@@ -183,7 +186,8 @@ def create_corpus(db, tables):
                     raise sqlite3.OperationalError(
                         'permission denied: the account has no right %s on the schema "%s"' % (
                             right, connection.schema))
-            for table in (*tables, 'expression_fts', 'schema_migrations'):
+            for table in (*tables, 'expression_fts', 'paragraph_vector',
+                          'schema_migrations'):
                 raw.execute('DROP TABLE IF EXISTS "%s" CASCADE' % table)
         except psycopg.Error as exc:
             raise pgcompat.translated(exc) from None

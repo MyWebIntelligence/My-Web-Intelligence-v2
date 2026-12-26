@@ -43,7 +43,8 @@ VERDICT = 30.0
 
 #: Rebuilt on the target, not copied.
 _DERIVED = {'schema_migrations', 'expression_fts', 'expression_fts_config',
-            'expression_fts_data', 'expression_fts_docsize', 'expression_fts_idx'}
+            'expression_fts_data', 'expression_fts_docsize', 'expression_fts_idx',
+            'paragraph_vector'}
 
 
 @contextmanager
@@ -391,6 +392,9 @@ class _SqliteTarget:
         self.connection = model.DB.connection()
         return self.connection
 
+    def expect_vectors(self) -> None:
+        """Nothing: a file searches them one by one."""
+
     def suspend(self) -> None:
         """Set aside what slows the load down; `resume` puts it back."""
         self._later = self.connection.execute(
@@ -473,6 +477,10 @@ class _PostgresqlTarget:
     def _rows(self, sql: str) -> list:
         return self.connection.execute(sql).fetchall()
 
+    def expect_vectors(self) -> None:
+        from . import vectors
+        vectors.install(self.connection)
+
     def suspend(self) -> None:
         self._keys = self._rows(
             "SELECT conrelid::regclass::text, quote_ident(conname), pg_get_constraintdef(oid)"
@@ -554,9 +562,14 @@ class _PostgresqlTarget:
                 'ALTER TABLE %s ADD CONSTRAINT %s %s' % (table, name, statement))
         for table, in self._triggered:
             self.connection.execute('ALTER TABLE %s ENABLE TRIGGER USER' % table)
+        known = [*tables, 'expression_fts']
+        if self.connection.execute('SELECT 1 FROM paragraph_embedding LIMIT 1').fetchone():
+            from . import vectors
+            if vectors.prepare(self.connection):
+                vectors.index(self.connection)
+                known.append('paragraph_vector')
         # By name: alone, ANALYZE reads every corpus of the server and waits for each.
-        self.connection.execute('ANALYZE %s' % ', '.join(
-            '"%s"' % name for name in (*tables, 'expression_fts')))
+        self.connection.execute('ANALYZE %s' % ', '.join('"%s"' % name for name in known))
 
     def publish(self) -> None:
         model.DB.close()
@@ -636,6 +649,9 @@ def _last_number(source: Any, table: _Table) -> int:
 def _transfer(source: Any, target: Any, build: Any, notes: _Notes,
               settled: Callable[[Callable[[], None]], None], rows: dict[str, int]) -> None:
     connection = target.open()
+    if ('paragraph_embedding' in _tables(source) and source.execute(
+            'SELECT 1 FROM paragraph_embedding LIMIT 1').fetchone()):
+        target.expect_vectors()
     typed = connection if hasattr(connection, 'stream') else source
     with ExitStack() as after_commit, model.DB.atomic('IMMEDIATE'):
         target.check()
