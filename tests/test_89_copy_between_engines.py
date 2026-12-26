@@ -9,6 +9,7 @@ import csv
 import glob
 import json
 import os
+import re
 import sqlite3
 import signal
 import subprocess
@@ -130,6 +131,16 @@ def test_round_trip_gives_the_same_corpus(corpus, pg_corpus, tmp_path, capsys):
     assert content(back) == before
     assert sorted(os.listdir(tmp_path)) == [
         'back.db', 'data', 'mwi.mwipg', 'postgres_servers.json', 'source.db']
+
+
+def test_the_progress_goes_to_the_last_row(corpus, pg_corpus, capsys, monkeypatch):
+    from mwi import transfer
+    monkeypatch.setattr(transfer, 'PROGRESS', 0)
+    assert copy_to(pg_corpus) == 1
+    said = capsys.readouterr().out
+    total = 2 * sum(json.loads(said.rsplit('Report: ', 1)[1])['rows'].values())
+    steps = re.findall(r'^\[copy\] Copy progress: (\d+)/(\d+) rows$', said, re.MULTILINE)
+    assert steps == [(str(n), str(total)) for n in range(1, total + 1)]
 
 
 def _schema(path):

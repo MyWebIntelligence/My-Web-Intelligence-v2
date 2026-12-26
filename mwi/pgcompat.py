@@ -490,14 +490,17 @@ _ACTIONS = {
 class Connection:
     """The ``sqlite3.Connection`` of a corpus kept in PostgreSQL (autocommit)."""
 
-    def __init__(self, raw: psycopg.Connection, schema: str, slot: _Slot | None = None) -> None:
+    def __init__(
+        self, raw: psycopg.Connection, schema: str, key: tuple[Any, ...] | None = None
+    ) -> None:
         self.raw = raw
         self.schema = schema
         #: Any true value gives :class:`Row`, as ``sqlite3.Row`` does.
         self.row_factory: Any = None
         #: Accepted for compatibility: a text of PostgreSQL is always valid UTF-8.
         self.text_factory: Any = str
-        self._slot = slot
+        #: What the connection is kept for once closed (None: it is not kept).
+        self._key = key
         self._closed = False
 
     # -- execution
@@ -629,16 +632,6 @@ class Connection:
             _fail(exc)
         raise sqlite3.NotSupportedError(f"no equivalent on PostgreSQL: {statement.strip()}")
 
-    def identity(self) -> int | None:
-        """What tells this schema from another one that took its name; None when absent."""
-        try:
-            row = self.raw.execute(
-                "SELECT oid::bigint FROM pg_namespace WHERE nspname = %s", (self.schema,)
-            ).fetchone()
-        except psycopg.Error as exc:
-            _fail(exc)
-        return row[0] if row else None
-
     # -- end
 
     def _check_open(self) -> None:
@@ -650,9 +643,8 @@ class Connection:
         if self._closed:  # Given back already: it may serve another caller.
             return
         self._closed = True
-        if self._slot is not None:
-            slot, self._slot = self._slot, None
-            slot.give_back(self.raw)
+        if self._key is not None:
+            _give_back(self._key, self.raw)
         else:
             self.raw.close()
 
@@ -669,7 +661,7 @@ PROBE_SECONDS = 5.0
 
 
 def _answers(raw: psycopg.Connection) -> bool:
-    """Make an idle connection as new; False when its server is gone, or frozen.
+    """Make a connection as new; False when its server is gone, or frozen.
 
     The system of a frozen server still acknowledges what it is sent: only the time tells.
     """
@@ -693,56 +685,55 @@ def _answers(raw: psycopg.Connection) -> bool:
         return False
 
 
-class _Slot:
-    """The idle connections of one (server, schema, mode)."""
+#: Idle connections one process keeps, whatever the number of corpora. Those in use are not
+#: counted, nor those of the other processes: a server accepts 100 in all by default.
+KEPT = 24
+#: An idle connection older than this is not reused. It is closed when another one comes
+#: back: a process that opens nothing more keeps its last ones until it ends.
+IDLE_SECONDS = 300.0
 
-    #: Kept open per corpus and mode; more are opened when needed, then closed.
-    KEPT = 8
-    #: An idle connection older than this is closed instead of reused, in seconds.
-    IDLE = 300.0
+#: (when it was given back, its server, schema and mode, the connection), oldest first.
+_idle: list[tuple[float, tuple[Any, ...], psycopg.Connection]] = []
+_idle_guard = threading.Lock()
 
-    def __init__(self) -> None:
-        self._idle: list[tuple[float, psycopg.Connection]] = []
-        self._guard = threading.Lock()
 
-    def take(self) -> psycopg.Connection | None:
-        """An idle connection that still answers, or None."""
-        while True:
-            with self._guard:
-                if not self._idle:
-                    return None
-                since, raw = self._idle.pop()
-            if time.monotonic() - since < self.IDLE and not raw.closed:
-                if _answers(raw):
-                    return raw
-            raw.close()
-
-    def give_back(self, raw: psycopg.Connection) -> None:
-        if raw.info.transaction_status == TransactionStatus.IDLE:
-            with self._guard:
-                if len(self._idle) < self.KEPT:
-                    self._idle.append((time.monotonic(), raw))
-                    return
+def _take(key: tuple[Any, ...]) -> psycopg.Connection | None:
+    """The last idle connection of ``key`` that still answers, or None."""
+    while True:
+        with _idle_guard:
+            at = next((i for i in range(len(_idle) - 1, -1, -1) if _idle[i][1] == key), None)
+            if at is None:
+                return None
+            since, _, raw = _idle.pop(at)
+        if time.monotonic() - since < IDLE_SECONDS and not raw.closed and _answers(raw):
+            return raw
         raw.close()
 
-    def empty(self) -> None:
-        with self._guard:
-            idle, self._idle = self._idle, []
-        for _, raw in idle:
-            raw.close()
 
-
-_slots: dict[tuple[Any, ...], _Slot] = {}
-_slots_guard = threading.Lock()
+def _give_back(key: tuple[Any, ...], raw: psycopg.Connection) -> None:
+    """Keep ``raw``, and close those that are too old or too many."""
+    if raw.info.transaction_status != TransactionStatus.IDLE:
+        raw.close()
+        return
+    now = time.monotonic()
+    with _idle_guard:
+        _idle.append((now, key, raw))
+        extra = max(0, len(_idle) - KEPT)
+        while extra < len(_idle) and now - _idle[extra][0] >= IDLE_SECONDS:
+            extra += 1
+        dropped = _idle[:extra]
+        del _idle[:extra]
+    for _, _, old in dropped:
+        old.close()
 
 
 def close_idle() -> None:
     """Close every idle connection (end of the program, server changed)."""
-    with _slots_guard:
-        slots = list(_slots.values())
-        _slots.clear()
-    for slot in slots:
-        slot.empty()
+    with _idle_guard:
+        dropped = _idle[:]
+        _idle.clear()
+    for _, _, raw in dropped:
+        raw.close()
 
 
 def connect(
@@ -761,15 +752,11 @@ def connect(
     """
     if not valid_schema(schema):
         raise DescriptorError(f"not a schema name for a corpus: {schema!r}")
-    slot = None
-    if keep:
-        key = (tuple(sorted(server.items())), schema, readonly, timeout)
-        with _slots_guard:
-            slot = _slots.setdefault(key, _Slot())
-        raw = slot.take()
-        if raw is not None:
-            return Connection(raw, schema, slot)
-    return Connection(open_server(server, schema, readonly=readonly, timeout=timeout), schema, slot)
+    key = (tuple(sorted(server.items())), schema, readonly, timeout) if keep else None
+    raw = None if key is None else _take(key)
+    if raw is None:
+        raw = open_server(server, schema, readonly=readonly, timeout=timeout)
+    return Connection(raw, schema, key)
 
 
 #: A machine that vanishes closes nothing: the connection gives up after about 30 seconds.
@@ -813,6 +800,16 @@ def open_server(
         raise translated(exc) from None
     except UnicodeError:
         raise DescriptorError("the entry of the PostgreSQL server is unreadable") from None
+    if not _answers(raw):  # A pooler lets in, whatever the state of the server behind it.
+        raw.close()
+        raise translated(psycopg.OperationalError("it accepts the connection and says nothing"))
+    encoding = raw.info.parameter_status("server_encoding")
+    if raw.info.server_version < MINIMUM_VERSION or encoding != "UTF8":
+        said = f"PostgreSQL {raw.info.server_version // 10000}, {encoding}"
+        raw.close()
+        raise DescriptorError(
+            f"a corpus needs PostgreSQL {MINIMUM_VERSION // 10000} or later, in UTF8: {said}"
+        )
     _adapt(raw.adapters)
     raw.add_notice_handler(_said)
     return raw

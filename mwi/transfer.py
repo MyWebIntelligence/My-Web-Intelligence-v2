@@ -34,7 +34,7 @@ import peewee
 
 from . import core, model
 
-PROGRESS = 50_000  # rows between two progress lines
+PROGRESS = 5.0  # seconds between two progress lines
 
 #: Seconds left to the server for its COMMIT, which writes the whole copy on a slow
 #: disk; then to say what became of it.
@@ -295,13 +295,23 @@ def _fitted(table: _Table, source: Any, notes: Any = None) -> Generator[list, No
             yield fitted
 
 
-def _told(name: str, rows: Iterator[list]) -> Iterator[list]:
-    """The rows, with a line of progress from time to time."""
-    count = 0
-    for count, row in enumerate(rows, 1):
-        yield row
-        if count % PROGRESS == 0:
-            print('[copy] %s: %d rows' % (name, count), flush=True)
+class _Progress:
+    """A line from time to time: every row counts twice, loaded then compared."""
+
+    def __init__(self, total: int) -> None:
+        self.total, self.done = 2 * total, 0
+        self._next = time.monotonic() + PROGRESS
+
+    def step(self) -> None:
+        self.done += 1
+        if time.monotonic() >= self._next:
+            self._next = time.monotonic() + PROGRESS
+            print('[copy] Copy progress: %d/%d rows' % (self.done, self.total), flush=True)
+
+    def of(self, rows: Iterator[list]) -> Iterator[list]:
+        for row in rows:
+            yield row
+            self.step()
 
 
 def _same(expected: Any, found: Any) -> bool:
@@ -314,14 +324,15 @@ def _renumbered(expected: Any, found: Any) -> bool:
             and fit(expected, 'DOUBLE PRECISION')[0] == float(found))
 
 
-def _compare(table: _Table, source: Any, target: Any, notes: _Notes) -> int:
+def _compare(table: _Table, source: Any, target: Any, notes: _Notes,
+             progress: _Progress) -> int:
     """Read the target back; the number of rows, or `Refused` at the first difference."""
     left_out = notes.left_out.get(table.name, set())
     emptied = notes.emptied.get(table.name, {})
     count = 0
     with _read(target, table.select()) as copied, closing(_fitted(table, source)) as rows:
         found = iter(copied)
-        for expected in rows:
+        for expected in progress.of(rows):
             key = table.key_of(expected)
             if key in left_out:
                 continue
@@ -640,10 +651,12 @@ def _transfer(source: Any, target: Any, build: Any, notes: _Notes,
                     raise Refused('%s, not of this program, cannot be read: %s' % (
                         '%s.%s' % (name, column) if column else name, exc)) from exc
                 notes.ignore(name, column, count)
+        progress = _Progress(sum(
+            source.execute('SELECT COUNT(*) FROM "%s"' % name).fetchone()[0] for name in tables))
         target.suspend()
         for table in tables.values():
             with closing(_fitted(table, source, notes)) as fitted:
-                target.load(table, _told(table.name, fitted))
+                target.load(table, progress.of(fitted))
             last = _last_number(source, table)
             if last:
                 target.keep_numbers(table.name, last)
@@ -651,7 +664,7 @@ def _transfer(source: Any, target: Any, build: Any, notes: _Notes,
         target.resume(tables, notes)
         print('[copy] comparing with the source', flush=True)
         for table in tables.values():
-            rows[table.name] = _compare(table, source, connection, notes)
+            rows[table.name] = _compare(table, source, connection, notes, progress)
         hurry = after_commit.enter_context(target.last_step())
         notes.seal()
         settled(hurry)

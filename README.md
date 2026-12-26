@@ -1800,7 +1800,8 @@ worth copying here.
 | `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
 | `test_70` | Text treatments: `land consolidate --ids` (exact selection, refusals, relevance and its stale flag), `--merge` closed, extraction failures counted (an error answer of Mercury included), a page marked before any text extracted and a protected page with a text never rewritten under the three strategies, the mapping of `land normalize` written after the operation, renames towards the trash refused, the Wayback lookup off with `crawl_fallback_archive_org`, texts and excerpt positions kept through the three verbs |
 | `test_88` | PostgreSQL adapter: values, errors, locks, SQL translation, corpus creation, full text; nothing without `MWI_TEST_PG_DSN` |
-| `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports |
+| `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports, progress to the last row |
+| `test_90` | Four commands at once in one PostgreSQL corpus: domains and words created once, collection of four lands together |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
@@ -2318,7 +2319,8 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
 - **Writing at the same time**: a command that reads, decides and writes takes a
   lock on its corpus, as on SQLite; a write waits up to 5 seconds, then prints
   the same `database is locked`. Reading never waits. Two corpora of a server do
-  not wait for each other.
+  not wait for each other. Several commands may treat different lands of one
+  corpus together: between two writes, none waits for the others.
 - **Text**: PostgreSQL holds valid UTF-8 without the NUL character. A page that
   carries one is stored with `U+FFFD` in its place, and a line says so.
 - **Search**: words in the Latin alphabet are cut and folded as in SQLite; Greek

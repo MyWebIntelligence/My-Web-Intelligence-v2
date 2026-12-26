@@ -5,13 +5,16 @@ Needs a server the tests may write on, named by MWI_TEST_PG_DSN.
 import datetime
 import json
 import logging
+import socket
 import sqlite3
+import struct
 import threading
+import time
 import traceback
 
 import pytest
 
-from mwi import controller, pgcompat
+from mwi import controller, pgcompat, postgresql
 
 PAGES = [
     ("Le Rond-Point des Gilets jaunes", "Une colère", "L’école de la République, 3.14 et www.lemonde.fr"),
@@ -286,6 +289,44 @@ class TestTransactions:
         assert land.execute("SELECT title FROM expression").fetchone()[0] == "un"
 
 
+class TestCompacting:
+    """The server keeps a deleted row as long as an older transaction could read it."""
+
+    @pytest.fixture()
+    def emptied(self, corpus):
+        """A corpus of 4 MB that nothing needs any more, but an older transaction."""
+        corpus.execute("CREATE TABLE heavy AS SELECT n, repeat(md5(n::text), 30) AS text"
+                       " FROM generate_series(1, 4000) AS n")
+        older = pgcompat.open_descriptor(corpus.path, readonly=True)
+        older.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        older.execute("SELECT 1").fetchone()  # A state to read, and no table held.
+        corpus.execute("DELETE FROM heavy")
+        yield corpus, older
+        older.close()
+
+    def test_it_waits_for_the_older_transactions(self, emptied, monkeypatch, capsys):
+        corpus, older = emptied
+        monkeypatch.setattr(postgresql.time, "sleep", lambda _: older.execute("ROLLBACK"))
+        before, after = postgresql.compact(corpus)
+        assert before - after > 3_000_000
+        assert "another command" not in capsys.readouterr().out
+
+    def test_it_says_when_one_of_them_lasts(self, emptied, monkeypatch, capsys):
+        corpus, _ = emptied
+        monkeypatch.setattr(postgresql, "OLDER_WORK", 0.3)
+        before, after = postgresql.compact(corpus)
+        assert before - after < 3_000_000
+        assert "another command has been at work" in capsys.readouterr().out
+
+    def test_a_table_in_use_is_left_and_named(self, emptied, monkeypatch, capsys):
+        corpus, older = emptied
+        monkeypatch.setattr(postgresql, "OLDER_WORK", 0.3)
+        corpus.execute("PRAGMA busy_timeout = 100")
+        older.execute("SELECT count(*) FROM land").fetchone()
+        postgresql.compact(corpus)
+        assert "in use by another command: land\n" in capsys.readouterr().out
+
+
 class TestOpening:
     def test_read_only(self, corpus):
         reader = pgcompat.open_descriptor(corpus.path, readonly=True)
@@ -311,6 +352,31 @@ class TestOpening:
         first.execute("BEGIN")
         first.close()
         assert first.raw.closed
+
+    def test_what_is_kept_is_bounded_for_all_the_corpora_together(self, corpus, monkeypatch):
+        """The bound is that of the process, not of each corpus, mode or server."""
+        pgcompat.close_idle()
+        monkeypatch.setattr(pgcompat, "KEPT", 3)
+        opened = [pgcompat.open_descriptor(corpus.path, readonly=n % 2 == 0, keep=True)
+                  for n in range(5)]
+        for connection in opened:
+            connection.close()
+        assert [c.raw.closed for c in opened] == [True, True, False, False, False]
+        again = pgcompat.open_descriptor(corpus.path, readonly=True, keep=True)
+        assert again.raw is opened[4].raw
+        again.close()
+
+    def test_a_connection_unused_for_long_is_closed_by_the_next(self, corpus, monkeypatch):
+        pgcompat.close_idle()
+        old = pgcompat.open_descriptor(corpus.path, readonly=True, keep=True)
+        young = pgcompat.open_descriptor(corpus.path, keep=True)
+        now = time.monotonic()
+        monkeypatch.setattr(pgcompat.time, "monotonic", lambda: now - pgcompat.IDLE_SECONDS)
+        old.close()
+        monkeypatch.setattr(pgcompat.time, "monotonic", lambda: now)
+        assert not old.raw.closed
+        young.close()
+        assert (old.raw.closed, young.raw.closed) == (True, False)
 
     def test_a_large_result_is_read_while_other_statements_run(self, corpus):
         rows = corpus.stream("SELECT n FROM generate_series(1, ?) AS n", (500,), size=100)
@@ -392,3 +458,57 @@ def test_the_number_of_the_last_write_moves_with_any_of_them(pg_corpus, test_env
     connection.execute('SELECT * FROM domain').fetchall()
     assert last() == seen[-1]
     connection.close()
+
+
+def test_a_server_that_would_change_the_texts_is_refused(pg_corpus):
+    server = pgcompat.read_server(pgcompat.read_descriptor(pg_corpus)[0])
+    with pgcompat.open_server(server) as raw:
+        raw.execute("CREATE DATABASE mwi_try_ascii ENCODING 'SQL_ASCII' LOCALE 'C' TEMPLATE template0")
+        try:
+            with pytest.raises(pgcompat.DescriptorError, match="in UTF8: PostgreSQL .*SQL_ASCII"):
+                pgcompat.open_server({**server, "dbname": "mwi_try_ascii"})
+        finally:
+            raw.execute("DROP DATABASE mwi_try_ascii WITH (FORCE)")
+
+
+def test_a_server_that_lets_in_then_says_nothing_is_not_waited_for(monkeypatch):
+    """A pooler whose own server is frozen does it: no limit kept by the server would end."""
+    monkeypatch.setattr(pgcompat, "PROBE_SECONDS", 1.0)
+    listener, kept = socket.create_server(("127.0.0.1", 0)), []
+
+    def message(kind, body):
+        return kind + struct.pack("!i", len(body) + 4) + body
+
+    def serve():
+        while True:
+            try:
+                link, _ = listener.accept()
+            except OSError:
+                return
+            kept.append(link)
+            link.recv(4096)
+            said = message(b"R", struct.pack("!i", 0))
+            for name, value in ((b"server_version", b"18.0"), (b"server_encoding", b"UTF8"),
+                                (b"client_encoding", b"UTF8")):
+                said += message(b"S", name + b"\0" + value + b"\0")
+            link.sendall(said + message(b"Z", b"I"))
+
+    threading.Thread(target=serve, daemon=True).start()
+    server = {"host": "127.0.0.1", "port": listener.getsockname()[1], "dbname": "x",
+              "user": "x", "sslmode": "disable"}
+    refused = []
+
+    def ask():
+        try:
+            pgcompat.connect(server, "mwi_x").execute("SELECT 1").fetchone()
+        except sqlite3.Error as error:
+            refused.append(error)
+
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(10)
+    listener.close()
+    for link in kept:
+        link.close()
+    assert len(refused) == 1
+    assert pgcompat.is_unavailable(refused[0]), refused

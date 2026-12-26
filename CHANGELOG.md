@@ -14,7 +14,17 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   See *PostgreSQL corpora* in the README.
 - **`db copy --to=PATH` moves a corpus between SQLite and PostgreSQL**, either way.
   The copy is compared with the source before it is kept, and what the target
-  cannot hold is listed with its original value.
+  cannot hold is listed with its original value. `Copy progress: 5/12 rows` tells
+  where it stands, each row counted twice: loaded, then compared.
+- **Several commands work in one PostgreSQL corpus at the same time**, each on
+  its own land. The domains and the words they share are created once.
+- `--vacuum` on a PostgreSQL corpus waits up to a minute for the transactions
+  already open, which would keep the room of the deleted rows, and says when it
+  could not give everything back.
+- A server older than PostgreSQL 17, or whose database is not in UTF8, is
+  refused at the opening of the corpus, with its reason.
+- A server that accepts the connection and then says nothing is given up after a
+  few seconds, instead of holding the command.
 - `make test-postgresql`, and the same tests in the CI. New dependency:
   `psycopg[binary]`, loaded only when such a corpus is opened.
 

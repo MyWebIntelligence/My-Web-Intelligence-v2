@@ -10,6 +10,7 @@ Imported only when a descriptor is opened: a SQLite corpus never loads psycopg.
 """
 import pathlib
 import sqlite3
+import time
 
 import psycopg
 from peewee import PostgresqlDatabase, __exception_wrapper__
@@ -20,6 +21,9 @@ from . import pgcompat
 #: on both engines; those up to it only exist for older SQLite files.
 SCHEMA_FILE = (pathlib.Path(__file__).resolve().parent.parent
                / 'migrations' / 'postgresql' / '018_phase_c_schema.sql')
+
+#: Seconds a compaction waits for the transactions that began before it.
+OLDER_WORK = 60
 
 
 class PostgresqlCorpus(PostgresqlDatabase):
@@ -104,23 +108,56 @@ def load(connection, table, columns, rows):
         raise pgcompat.translated(exc) from None
 
 
+def _older_work_done(connection):
+    """Wait for the transactions already open in the database; False if one lasts.
+
+    The server keeps a deleted row as long as one of them could read it, even at
+    work in another corpus: rewriting the tables would give nothing back.
+    """
+    now = connection.execute('SELECT clock_timestamp()::text').fetchone()[0]
+    end = time.monotonic() + OLDER_WORK
+    while connection.execute(
+            'SELECT 1 FROM pg_stat_activity WHERE datname = current_database()'
+            ' AND pid <> pg_backend_pid() AND xact_start < ?::timestamptz'
+            ' AND (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL) LIMIT 1',
+            (now,)).fetchone():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def compact(connection):
     """Rewrite each table without its empty room; the size before and after.
 
     One table after the other, the smallest first: the server needs, for the
     time of a table, the room of its new copy, and each one gives some back.
     """
+    if not _older_work_done(connection):
+        print('Warning: another command has been at work in this database for over %d s.'
+              ' The room of the rows deleted since it began stays taken: compact again'
+              ' once it has ended' % OLDER_WORK, flush=True)
+
     def size():
         return connection.execute(
             "SELECT coalesce(sum(pg_total_relation_size(oid)), 0) FROM pg_class"
             " WHERE relnamespace = current_schema()::regnamespace"
             " AND relkind = 'r'").fetchone()[0]
     before = size()
+    busy = []
     for (table,) in connection.execute(
             "SELECT relname::text FROM pg_class"
             " WHERE relnamespace = current_schema()::regnamespace"
             " AND relkind = 'r' ORDER BY pg_total_relation_size(oid), relname").fetchall():
-        connection.execute('VACUUM (FULL, ANALYZE) "%s"' % table)
+        try:
+            connection.execute('VACUUM (FULL, ANALYZE) "%s"' % table)
+        except sqlite3.OperationalError as exc:
+            if 'locked' not in str(exc):
+                raise
+            busy.append(table)
+    if busy:
+        print('Warning: not compacted, in use by another command: %s' % ', '.join(busy),
+              flush=True)
     return before, size()
 
 
