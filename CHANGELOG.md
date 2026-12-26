@@ -5,6 +5,31 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added — corpora kept in PostgreSQL
+
+- **`--db` takes a PostgreSQL corpus**, named by a `.mwipg` file: one schema of a
+  server whose address and password stay in a private file
+  (`MWI_PG_SERVERS_FILE`). Every command does the same work on both engines, and
+  the test suite runs on both. SQLite stays the default and needs nothing new.
+  See *PostgreSQL corpora* in the README.
+- `make test-postgresql`, and the same tests in the CI. New dependency:
+  `psycopg[binary]`, loaded only when such a corpus is opened.
+
+### Fixed
+
+- **The prompt sent to the language model lists the terms of the land in a
+  fixed order**, that of the dictionary. The query had none: a new index could
+  have changed the prompt of a corpus.
+- `land list` counts as one a term that holds a comma.
+
+### Changed — exports
+
+- **Lines that had no fixed order have one.** The labels of a page in
+  `tags` and the pages of equal rank in a few files followed the plan SQLite
+  chose; they now follow their number. The rows and the values are the same.
+- Exports read the corpus as they write, on both engines, without holding it
+  in memory; those with the SEO Rank columns still read it whole first.
+
 ### BREAKING — `land normalize` without a review is refused
 
 - **A script that applies `land normalize` has to give the plan it reviewed.**
