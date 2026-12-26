@@ -779,12 +779,13 @@ _PATIENCE = {
 def guarded(server: Mapping[str, Any]) -> dict[str, Any]:
     """The entry of a server, with what its password may meet.
 
-    A server that proves nothing of itself never gets it in clear, encrypted link or not:
-    any machine that answers at the address could ask for it.
+    A server that proves nothing of itself never gets it in clear, nor its MD5 digest,
+    soon broken, encrypted link or not: any machine that answers at the address could ask
+    for it. SCRAM, the way of PostgreSQL since version 14, gives nothing of it away.
     """
     if server.get("sslmode") in ("verify-ca", "verify-full"):
         return dict(server)
-    return {**server, "require_auth": "!password"}
+    return {**server, "require_auth": "!password,!md5"}
 
 
 def open_server(
