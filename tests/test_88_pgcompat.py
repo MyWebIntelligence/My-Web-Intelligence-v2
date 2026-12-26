@@ -7,6 +7,7 @@ import json
 import logging
 import sqlite3
 import threading
+import traceback
 
 import pytest
 
@@ -214,6 +215,17 @@ class TestTransactions:
         with pytest.raises(sqlite3.IntegrityError):
             page(land, 1, "deux")
         assert not land.in_transaction
+
+    def test_a_refused_row_is_not_quoted(self, land):
+        """A trace ends in a log, read by more people than the corpus."""
+        add = "INSERT INTO domain (id, name, created_at) VALUES (%d, 'secret', %s)"
+        land.execute(add % (8, "'x'"))
+        for statement, words in (
+                (add % (9, "'x'"), "duplicate"), (add % (9, "NULL"), "null value")):
+            with pytest.raises(sqlite3.IntegrityError, match=words) as refused:
+                land.execute(statement)
+            assert "secret" not in "".join(traceback.format_exception(
+                refused.type, refused.value, refused.value.__traceback__))
 
     def test_one_writer_at_a_time_and_the_words_of_sqlite(self, corpus):
         other = pgcompat.open_descriptor(corpus.path, timeout=0.2)

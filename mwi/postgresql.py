@@ -101,7 +101,7 @@ def load(connection, table, columns, rows):
             for row in rows:
                 sent.write_row(row)
     except psycopg.Error as exc:
-        raise pgcompat.translated(exc) from exc
+        raise pgcompat.translated(exc) from None
 
 
 def compact(connection):
@@ -149,5 +149,5 @@ def create_corpus(db, tables):
             for table in (*tables, 'expression_fts', 'schema_migrations'):
                 raw.execute('DROP TABLE IF EXISTS "%s" CASCADE' % table)
         except psycopg.Error as exc:
-            raise pgcompat.translated(exc) from exc
+            raise pgcompat.translated(exc) from None
         connection.executescript(SCHEMA_FILE.read_text(encoding='utf-8'))

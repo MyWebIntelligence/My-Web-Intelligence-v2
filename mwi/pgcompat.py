@@ -318,19 +318,18 @@ def translated(exc: psycopg.Error) -> sqlite3.Error:
         return lost
     if state == "53100":
         return sqlite3.OperationalError(f"database or disk is full ({text})")
-    if isinstance(exc, psycopg.IntegrityError):  # Its whole text quotes the row.
-        return sqlite3.IntegrityError(exc.diag.message_primary or text)
+    if isinstance(exc, psycopg.IntegrityError | psycopg.DataError):
+        kind = sqlite3.DataError if isinstance(exc, psycopg.DataError) else sqlite3.IntegrityError
+        return kind(exc.diag.message_primary or text)  # The rest of the text quotes the row.
     if isinstance(exc, psycopg.ProgrammingError):
         return sqlite3.OperationalError(text)
-    if isinstance(exc, psycopg.DataError):
-        return sqlite3.DataError(text)
     if isinstance(exc, psycopg.OperationalError):
         return sqlite3.OperationalError(text)
     return sqlite3.DatabaseError(text)
 
 
 def _fail(exc: psycopg.Error) -> NoReturn:
-    raise translated(exc) from exc
+    raise translated(exc) from None  # Chained, a trace in a log would quote the row.
 
 
 def is_unavailable(exc: BaseException | None) -> bool:
