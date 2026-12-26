@@ -9,7 +9,9 @@ cannot, their types are those of SQLite.
 Imported only when a descriptor is opened: a SQLite corpus never loads psycopg.
 """
 import pathlib
+import sqlite3
 
+import psycopg
 from peewee import PostgresqlDatabase, __exception_wrapper__
 
 from . import pgcompat
@@ -86,6 +88,22 @@ def reserve_number(connection, table, number):
         (number, '"%s"' % table, number))
 
 
+def load(connection, table, columns, rows):
+    """Fill a table created in this transaction, by COPY.
+
+    FREEZE: the rows are written as every reader already sees them, and the
+    server never has to come back to them.
+    """
+    statement = 'COPY "%s" (%s) FROM STDIN (FREEZE)' % (
+        table, ', '.join('"%s"' % column for column in columns))
+    try:
+        with connection.raw.cursor() as cursor, cursor.copy(statement) as sent:
+            for row in rows:
+                sent.write_row(row)
+    except psycopg.Error as exc:
+        raise pgcompat.translated(exc) from exc
+
+
 def compact(connection):
     """Rewrite each table without its empty room; the size before and after.
 
@@ -116,7 +134,20 @@ def create_corpus(db, tables):
     connection = db.connection()
     raw = connection.raw
     with raw.transaction():
-        raw.execute('CREATE SCHEMA IF NOT EXISTS "%s"' % connection.schema)
-        for table in (*tables, 'expression_fts', 'schema_migrations'):
-            raw.execute('DROP TABLE IF EXISTS "%s" CASCADE' % table)
+        try:
+            # Asked first: "IF NOT EXISTS" wants the right to create even when it is there.
+            if not raw.execute(
+                    'SELECT to_regnamespace(%s)', ('"%s"' % connection.schema,)).fetchone()[0]:
+                raw.execute('CREATE SCHEMA "%s"' % connection.schema)
+            # Without them the server says that no schema was selected.
+            for right in ('USAGE', 'CREATE'):
+                if not raw.execute('SELECT has_schema_privilege(%s, %s)', (
+                        connection.schema, right)).fetchone()[0]:
+                    raise sqlite3.OperationalError(
+                        'permission denied: the account has no right %s on the schema "%s"' % (
+                            right, connection.schema))
+            for table in (*tables, 'expression_fts', 'schema_migrations'):
+                raw.execute('DROP TABLE IF EXISTS "%s" CASCADE' % table)
+        except psycopg.Error as exc:
+            raise pgcompat.translated(exc) from exc
         connection.executescript(SCHEMA_FILE.read_text(encoding='utf-8'))

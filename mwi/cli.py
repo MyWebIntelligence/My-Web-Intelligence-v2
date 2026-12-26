@@ -17,6 +17,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
+from .transfer import copy as transfer_copy
 from . import link_bench, link_study, provider_check, settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
@@ -208,7 +209,8 @@ def command_input():
                         help='For land resolution|redomain|malformed|unshorten: write every row '
                              'of the report to PATH (CSV). For land linkcode: write '
                              'the codes there. For land linkbench: the outcome of '
-                             'each link.',
+                             'each link. For db copy: what the target could not hold '
+                             'as it was (default: <target>.rejects.csv).',
                         default=None)
     parser.add_argument('--sheet',
                         type=str,
@@ -496,6 +498,11 @@ def command_input():
                         help='For land remove|restore|purge|redomain|malformed, search delete: '
                              'name of the account acting (journal, citation).',
                         default=None)
+    parser.add_argument('--to',
+                        type=str,
+                        help='For db copy: the corpus to create, a new .db file (SQLite) or a '
+                             '.mwipg descriptor whose schema is empty (PostgreSQL).',
+                        default=None)
     parser.add_argument('--db',
                         type=str,
                         help='Override the SQLite database path. Accepts any filename '
@@ -653,6 +660,7 @@ def dispatch(args):
             'migrate': DbController.migrate,
             'fix_archive_domains': DbController.fix_archive_domains,
             'reindex': fulltext_reindex,
+            'copy': transfer_copy,
         },
         'domain': {
             'crawl': DomainController.crawl

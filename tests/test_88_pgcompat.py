@@ -10,7 +10,7 @@ import threading
 
 import pytest
 
-from mwi import pgcompat
+from mwi import controller, pgcompat
 
 PAGES = [
     ("Le Rond-Point des Gilets jaunes", "Une colère", "L’école de la République, 3.14 et www.lemonde.fr"),
@@ -260,6 +260,19 @@ class TestTransactions:
         assert not land.in_transaction
         assert land.execute("SELECT COUNT(*) FROM expression").fetchone()[0] == 0
 
+    def test_a_server_lost_halfway_leaves_nothing(self, land):
+        page(land, 1, "un")
+        lost = pgcompat.open_descriptor(land.path)
+        lost.execute("BEGIN IMMEDIATE")
+        lost.execute("UPDATE expression SET title = 'deux'")
+        land.execute("SELECT pg_terminate_backend(CAST(? AS INTEGER))", (lost.raw.info.backend_pid,))
+        for statement in ("UPDATE expression SET title = 'trois'", "COMMIT"):
+            with pytest.raises(sqlite3.OperationalError) as refused:
+                lost.execute(statement)
+            assert pgcompat.is_unavailable(refused.value)
+        lost.close()
+        assert land.execute("SELECT title FROM expression").fetchone()[0] == "un"
+
 
 class TestOpening:
     def test_read_only(self, corpus):
@@ -346,3 +359,24 @@ class TestOpening:
             "format": 1, "engine": "postgresql", "server": "x", "schema": schema}))
         with pytest.raises(pgcompat.DescriptorError):
             pgcompat.read_descriptor(path)
+
+
+def test_the_number_of_the_last_write_moves_with_any_of_them(pg_corpus, test_env):
+    model = test_env['model']
+    model.use_database(pg_corpus)
+    with model.DB.atomic('IMMEDIATE'):
+        controller.DbController.build_schema(controller._migration_module())
+    connection = pgcompat.open_descriptor(pg_corpus, readonly=False)
+
+    def last():
+        return connection.execute('SELECT last_value FROM mwi_writes').fetchone()[0]
+
+    seen = [last()]
+    for statement in ("INSERT INTO domain (name, created_at) VALUES ('a.org', 'x')",
+                      "UPDATE domain SET title = 't'", 'DELETE FROM domain'):
+        connection.execute(statement)
+        seen.append(last())
+    assert seen == sorted(set(seen))
+    connection.execute('SELECT * FROM domain').fetchall()
+    assert last() == seen[-1]
+    connection.close()

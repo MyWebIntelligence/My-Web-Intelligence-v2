@@ -370,28 +370,6 @@ class DbController:
             schema_migrations, in place of any earlier history, so that
             `db migrate` has nothing to replay.
         """
-        tables = [
-            model.Land,
-            model.Domain,
-            model.Expression,
-            model.ExpressionLink,
-            model.Word,
-            model.LandDictionary,
-            model.Media,
-            # Embedding feature tables
-            getattr(model, 'Paragraph', None),
-            getattr(model, 'ParagraphEmbedding', None),
-            getattr(model, 'ParagraphSimilarity', None),
-            # Client tagging
-            model.Tag,
-            model.TaggedContent,
-            # Multi-API search router (sprint-searchrouter)
-            getattr(model, 'SearchQuery', None),
-            getattr(model, 'SearchResultLog', None),
-            # Phase C (migration 018)
-            *model.SCHEMA_018_MODELS,
-        ]
-
         # Located before anything is dropped: a schema whose level cannot be
         # recorded would be refused by every later command.
         migrate_module = _migration_module()
@@ -432,22 +410,9 @@ class DbController:
                   % (path, rows(model.Land), rows(model.Expression),
                      rows(model.TaggedContent)))
         if core.confirm(prompt):
-            # Filter out None entries (older versions)
-            tables_clean = [t for t in tables if t is not None]
             # One transaction: stopped halfway, it leaves the corpus as it was.
             with model.DB.atomic('IMMEDIATE'):
-                if model.on_postgresql():
-                    from .postgresql import create_corpus
-                    create_corpus(model.DB, [t._meta.table_name for t in tables_clean])
-                else:
-                    # The full text table is no model: dropped by name, or the
-                    # index of the dropped pages would survive. Triggers go with
-                    # their tables.
-                    model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
-                    model.DB.drop_tables(tables_clean)
-                    model.DB.create_tables(tables_clean)
-                    model.ensure_schema_018(model.DB)
-                migrate_module.MigrationManager().stamp_all()
+                DbController.build_schema(migrate_module)
             print("Model created, setup complete")
             return 1
         # A09: this was the ONE dispatch target that fell through to None on a
@@ -456,6 +421,49 @@ class DbController:
         # not in an `else`, so the success path above is untouched.
         print('Aborted')
         return 0
+
+    @staticmethod
+    def build_schema(migrate_module) -> None:
+        """Drop, then create every table, index and trigger, at the level of this code.
+
+        For `db setup` and for the target of `db copy`, inside the transaction
+        of the caller. `migrate_module` records the level.
+        """
+        tables = [
+            model.Land,
+            model.Domain,
+            model.Expression,
+            model.ExpressionLink,
+            model.Word,
+            model.LandDictionary,
+            model.Media,
+            # Embedding feature tables
+            getattr(model, 'Paragraph', None),
+            getattr(model, 'ParagraphEmbedding', None),
+            getattr(model, 'ParagraphSimilarity', None),
+            # Client tagging
+            model.Tag,
+            model.TaggedContent,
+            # Multi-API search router (sprint-searchrouter)
+            getattr(model, 'SearchQuery', None),
+            getattr(model, 'SearchResultLog', None),
+            # Phase C (migration 018)
+            *model.SCHEMA_018_MODELS,
+        ]
+        # Filter out None entries (older versions)
+        tables_clean = [t for t in tables if t is not None]
+        if model.on_postgresql():
+            from .postgresql import create_corpus
+            create_corpus(model.DB, [t._meta.table_name for t in tables_clean])
+        else:
+            # The full text table is no model: dropped by name, or the
+            # index of the dropped pages would survive. Triggers go with
+            # their tables.
+            model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
+            model.DB.drop_tables(tables_clean)
+            model.DB.create_tables(tables_clean)
+            model.ensure_schema_018(model.DB)
+        migrate_module.MigrationManager().stamp_all()
 
     @staticmethod
     def schema_is_current() -> bool:

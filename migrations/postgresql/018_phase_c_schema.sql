@@ -363,6 +363,12 @@ CREATE OR REPLACE FUNCTION mwi_json_each(list TEXT) RETURNS TABLE (value BIGINT)
     SELECT item::bigint FROM json_array_elements_text(list::json) AS item
 $$;
 
+-- lower() of SQLite: the letters of ASCII alone, whatever the locale of the server.
+CREATE OR REPLACE FUNCTION mwi_lower(content TEXT) RETURNS TEXT
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT lower(content COLLATE "C")
+$$;
+
 -- Full text. The words are those of the FTS5 index of SQLite: folded to lower
 -- case without accents, cut at every character that is neither letter nor digit.
 -- `db reindex` runs this part again, down to the next line of this kind.
@@ -484,4 +490,34 @@ CREATE TRIGGER "tag_revision_au" AFTER UPDATE ON "tag"
 CREATE TRIGGER "tag_revision_ad" AFTER DELETE ON "tag"
     FOR EACH ROW EXECUTE FUNCTION mwi_tag_revision();
 
+-- The number of the last write of the corpus: it moves with any of them, so a
+-- reader knows whether what it kept, a copy or a sum, is still up to date. It
+-- moves before the commit, and does not come back if the write is undone. The
+-- history of the migrations has the trigger too: a migration is a write.
+-- A migration that adds a table gives it this trigger: nothing else tells that
+-- a write there made a copy old.
+
 CREATE TABLE "schema_migrations" ("version" TEXT COLLATE pg_c_utf8 PRIMARY KEY, "applied_at" TEXT NOT NULL);
+CREATE SEQUENCE IF NOT EXISTS "mwi_writes" CACHE 1;
+SELECT nextval('mwi_writes');
+CREATE OR REPLACE FUNCTION mwi_written() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM nextval(format('%I.mwi_writes', TG_TABLE_SCHEMA)::regclass);
+    RETURN NULL;
+END $$;
+DO $$
+DECLARE
+    corpus_table TEXT;
+BEGIN
+    -- By name: the schema may hold a table of someone else.
+    FOREACH corpus_table IN ARRAY ARRAY[
+        'land', 'domain', 'expression', 'expressionlink', 'word', 'landdictionary', 'media',
+        'paragraph', 'paragraph_embedding', 'paragraph_similarity', 'tag', 'taggedcontent',
+        'searchquery', 'searchresultlog', 'expressionstate', 'landstate', 'expressiontext',
+        'expressionquery', 'journal', 'removedexpression', 'removedlink', 'schema_migrations']
+    LOOP
+        EXECUTE format('CREATE TRIGGER "written" AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE'
+            ' ON %I FOR EACH STATEMENT EXECUTE FUNCTION mwi_written()', corpus_table);
+    END LOOP;
+END $$;
+

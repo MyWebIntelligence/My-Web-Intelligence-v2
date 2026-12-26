@@ -1822,6 +1822,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_69` | Crawl d'une requête de recherche : les options et leurs refus, la fermeture de ses résultats par les liens enregistrés (chaîne, cycle, plus court chemin, autre land, page commune), la contre-épreuve (le crawl d'une requête ne lit jamais une page propre à une autre), une page déjà lue rattachée sans nouvelle lecture, une exécution jusqu'à la profondeur visée, une page lue au dernier niveau reliée depuis son texte par un crawl plus profond, ses liens gardés quand elle y est relue, les lignes imprimées, `--limit`, `crawl_depth` et `crawled_at` (interruption, UTC), le crawl du corpus qui prolonge une requête crawlée ; une page protégée pendant sa collecte garde liens et médias, une page marquée avant sa première collecte est collectée ; liens vers des adresses retirées comptés |
 | `test_70` | Traitements du texte : `land consolidate --ids` (sélection exacte, refus, pertinence et son indicateur de péremption), `--merge` fermé, échecs d'extraction comptés (réponse d'erreur de Mercury comprise), une page marquée avant tout texte extraite et une page protégée avec texte jamais réécrite sous les trois stratégies, la correspondance de `land normalize` écrite après l'opération, les renommages vers la corbeille refusés, la recherche Wayback coupée par `crawl_fallback_archive_org`, textes et positions d'extraits gardés par les trois verbes |
 | `test_88` | Adaptateur PostgreSQL : valeurs, erreurs, verrous, traduction du SQL, création d'un corpus, plein texte ; rien sans `MWI_TEST_PG_DSN` |
+| `test_89` | `db copy` entre les moteurs : aller-retour de chaque table, valeurs refusées consignées, rien ne reste d'une copie qui échoue, mêmes exports |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -2257,7 +2258,29 @@ uv run python mywi.py land list --db data/gilets_jaunes.mwipg
   recherche trouve un peu plus. Une expression n'est plus trouvée après le
   16 383e mot d'une page. Une page de plus d'un million d'octets de mots distincts
   n'est trouvable que par son début, et une ligne dit combien.
-- **Sauvegarde** : `pg_dump --schema=gilets_jaunes` sur le serveur. La copie du seul
+- **Déplacer un corpus** : `db copy` crée un corpus neuf sur l'autre moteur, dans un
+  sens comme dans l'autre, et laisse le premier tel quel :
+
+  ```bash
+  uv run python mywi.py db copy --db data/gilets_jaunes.db --to data/gilets_jaunes.mwipg
+  uv run python mywi.py db copy --db data/gilets_jaunes.mwipg --to data/gilets_jaunes_2.db
+  ```
+
+  La cible ne doit pas exister (un schéma : ne porter aucune table). Elle est relue
+  et comparée à la source, valeur par valeur, avant d'être gardée. Une copie
+  interrompue ne laisse rien, sauf un programme tué net (`kill -9`, coupure de
+  courant) : il peut laisser un fichier caché `.partial` et un
+  `<cible>.rejects.csv`, à supprimer avant l'essai suivant. Si le serveur se tait à
+  la toute dernière étape, la copie dit que personne ne peut savoir si elle est là :
+  regarder la cible avant de recommencer. Ce que la cible ne rend pas tel quel va,
+  avec sa valeur d'origine, dans `<cible>.rejects.csv` (`--report` nomme un autre
+  fichier) : un texte qui porte un caractère NUL ou de l'UTF-8 invalide, une colonne
+  de nombres qui contient des mots, une date où SQLite lit un nombre (`2020.10`),
+  une ligne dont la page a disparu. Une table ou une colonne étrangère au programme
+  y est nommée avec son nombre de lignes ; ses valeurs restent dans la source. Les
+  vues, index et déclencheurs ajoutés à la main ne sont pas copiés. Deux gigaoctets ont pris
+  quatre minutes dans un sens et deux dans l'autre, sur un portable.
+- **Sauvegarde** : `pg_dump --schema=gilets_jaunes` sur le serveur, ou `db copy` vers un fichier. La copie du seul
   fichier `.mwipg` ne sauve rien. `scripts/sqlite_recover.sh` et les commandes
   `sqlite3` de cette page valent pour les fichiers SQLite.
 

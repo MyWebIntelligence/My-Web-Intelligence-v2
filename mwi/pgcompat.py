@@ -35,6 +35,7 @@ import json
 import logging
 import os
 import re
+import selectors
 import sqlite3
 import threading
 import time
@@ -255,7 +256,7 @@ _TOKEN = re.compile(
     r"""(?P<text>'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|::)"""
     r"""|(?P<mark>\?)|:(?P<name>[A-Za-z_]\w*)|(?P<percent>%)"""
     r"""|(?P<same>(?i:\bIS(?P<other>\s+NOT)?)\s+(?=\?|:[A-Za-z_]))"""
-    r"""|(?P<catalog>\bsqlite_master\b)|(?P<ids>\bjson_each(?=\s*\())"""
+    r"""|(?P<catalog>\bsqlite_master\b)|(?P<own>\b(?:json_each|lower)(?=\s*\())"""
     r"""|(?P<match>\bexpression_fts\s+MATCH\s+(?P<query>\?|:[A-Za-z_]\w*))""",
     re.DOTALL,
 )
@@ -295,7 +296,7 @@ def translate(statement: str, bound: bool) -> str:
             return "%%" if bound else "%"
         if match["catalog"]:
             return _CATALOG
-        return "mwi_json_each"
+        return f"mwi_{match['own']}"  # A function of the schema, with the rules of SQLite.
 
     return _TOKEN.sub(one, statement)
 
@@ -303,7 +304,7 @@ def translate(statement: str, bound: bool) -> str:
 # ── errors ───────────────────────────────────────────────────────────────────
 
 
-def _translated(exc: psycopg.Error) -> sqlite3.Error:
+def translated(exc: psycopg.Error) -> sqlite3.Error:
     """The ``sqlite3`` exception a caller expects for ``exc``."""
     state = exc.sqlstate or ""
     text = str(exc).strip()
@@ -311,16 +312,14 @@ def _translated(exc: psycopg.Error) -> sqlite3.Error:
         busy = sqlite3.OperationalError(f"database is locked ({text})")
         setattr(busy, "sqlite_errorname", "SQLITE_BUSY")  # noqa: B010 (absent before Python 3.11)
         return busy
-    if state.startswith(_LOST) or (
-        not state and isinstance(exc, psycopg.OperationalError)
-    ):
+    if state.startswith(_LOST) or (not state and isinstance(exc, psycopg.OperationalError)):
         lost = sqlite3.OperationalError(f"PostgreSQL server unavailable ({text})")
         lost.server_unavailable = True  # type: ignore[attr-defined]
         return lost
     if state == "53100":
         return sqlite3.OperationalError(f"database or disk is full ({text})")
-    if isinstance(exc, psycopg.IntegrityError):
-        return sqlite3.IntegrityError(text)
+    if isinstance(exc, psycopg.IntegrityError):  # Its whole text quotes the row.
+        return sqlite3.IntegrityError(exc.diag.message_primary or text)
     if isinstance(exc, psycopg.ProgrammingError):
         return sqlite3.OperationalError(text)
     if isinstance(exc, psycopg.DataError):
@@ -331,7 +330,7 @@ def _translated(exc: psycopg.Error) -> sqlite3.Error:
 
 
 def _fail(exc: psycopg.Error) -> NoReturn:
-    raise _translated(exc) from exc
+    raise translated(exc) from exc
 
 
 def is_unavailable(exc: BaseException | None) -> bool:
@@ -353,7 +352,11 @@ class Cursor:
 
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
-        self._raw = connection.raw.cursor()
+        connection._check_open()
+        try:
+            self._raw = connection.raw.cursor()
+        except psycopg.Error as exc:  # The server closed the connection.
+            _fail(exc)
         self._names: tuple[str, ...] = ()
         #: Rows computed here (PRAGMA) instead of read from the server.
         self._given: list[tuple[Any, ...]] | None = None
@@ -645,6 +648,8 @@ class Connection:
             raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
 
     def close(self) -> None:
+        if self._closed:  # Given back already: it may serve another caller.
+            return
         self._closed = True
         if self._slot is not None:
             slot, self._slot = self._slot, None
@@ -658,6 +663,35 @@ def _quoted(name: str) -> str:
 
 
 # ── opening, with connections kept open ──────────────────────────────────────
+
+
+#: The wait for a server that keeps the connection open and says nothing, in seconds.
+PROBE_SECONDS = 5.0
+
+
+def _answers(raw: psycopg.Connection) -> bool:
+    """Make an idle connection as new; False when its server is gone, or frozen.
+
+    The system of a frozen server still acknowledges what it is sent: only the time tells.
+    """
+    end = time.monotonic() + PROBE_SECONDS
+    link = raw.pgconn
+    try:
+        link.send_query(b"CLOSE ALL; RESET ALL")
+        with selectors.DefaultSelector() as wait:
+            wait.register(link.socket, selectors.EVENT_READ)
+            while True:
+                while link.is_busy():
+                    if not wait.select(max(0.0, end - time.monotonic())):
+                        return False
+                    link.consume_input()
+                result = link.get_result()
+                if result is None:
+                    return True
+                if result.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    return False
+    except (psycopg.Error, OSError):
+        return False
 
 
 class _Slot:
@@ -680,11 +714,8 @@ class _Slot:
                     return None
                 since, raw = self._idle.pop()
             if time.monotonic() - since < self.IDLE and not raw.closed:
-                try:
-                    raw.execute("RESET ALL")  # Also proves that the server answers.
+                if _answers(raw):
                     return raw
-                except psycopg.Error:
-                    pass  # The server restarted: a new connection is opened.
             raw.close()
 
     def give_back(self, raw: psycopg.Connection) -> None:
@@ -742,6 +773,16 @@ def connect(
     return Connection(open_server(server, schema, readonly=readonly, timeout=timeout), schema, slot)
 
 
+#: A machine that vanishes closes nothing: the connection gives up after about 30 seconds.
+_PATIENCE = {
+    "connect_timeout": 5,
+    "keepalives_idle": 10,
+    "keepalives_interval": 5,
+    "keepalives_count": 4,
+    "tcp_user_timeout": 30000,
+}
+
+
 def open_server(
     server: Mapping[str, Any],
     schema: str | None = None,
@@ -762,7 +803,7 @@ def open_server(
     }
     try:
         raw = psycopg.connect(
-            **{"connect_timeout": 10, "application_name": "mwi", **server},
+            **{**_PATIENCE, "application_name": "mwi", **server},
             options=" ".join(f"-c {name}={value}" for name, value in settings.items()),
             client_encoding="UTF8",
             autocommit=True,
@@ -770,7 +811,7 @@ def open_server(
         )
     except psycopg.Error as exc:
         # Not chained: the frames of the driver hold the password.
-        raise _translated(exc) from None
+        raise translated(exc) from None
     except UnicodeError:
         raise DescriptorError("the entry of the PostgreSQL server is unreadable") from None
     _adapt(raw.adapters)

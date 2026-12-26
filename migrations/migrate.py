@@ -170,8 +170,11 @@ class MigrationManager:
         """
         applied_at = datetime.now().isoformat()
         with model.DB.atomic():
-            model.DB.execute_sql(f'DROP TABLE IF EXISTS {self.migration_table}')
-            self._ensure_migration_table()
+            if model.on_postgresql():  # Just made by the setup, with its trigger.
+                model.DB.execute_sql(f'DELETE FROM {self.migration_table}')
+            else:
+                model.DB.execute_sql(f'DROP TABLE IF EXISTS {self.migration_table}')
+                self._ensure_migration_table()
             for version in available_versions():
                 model.DB.execute_sql(
                     f'INSERT INTO {self.migration_table} (version, applied_at) VALUES (?, ?)',

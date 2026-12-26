@@ -1800,6 +1800,7 @@ worth copying here.
 | `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
 | `test_70` | Text treatments: `land consolidate --ids` (exact selection, refusals, relevance and its stale flag), `--merge` closed, extraction failures counted (an error answer of Mercury included), a page marked before any text extracted and a protected page with a text never rewritten under the three strategies, the mapping of `land normalize` written after the operation, renames towards the trash refused, the Wayback lookup off with `crawl_fallback_archive_org`, texts and excerpt positions kept through the three verbs |
 | `test_88` | PostgreSQL adapter: values, errors, locks, SQL translation, corpus creation, full text; nothing without `MWI_TEST_PG_DSN` |
+| `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
@@ -2324,7 +2325,29 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   and Cyrillic lose more accents here, so a search finds a little more. A phrase
   is not found past the 16,383rd word of a page. A page of more than a million
   bytes of distinct words is findable by its start only, and a line says how much.
-- **Backup**: `pg_dump --schema=yellow_vests` on the server. The copy of the
+- **Moving a corpus**: `db copy` makes a new corpus on the other engine, in either
+  direction, and leaves the first one as it is:
+
+  ```bash
+  uv run python mywi.py db copy --db data/yellow_vests.db --to data/yellow_vests.mwipg
+  uv run python mywi.py db copy --db data/yellow_vests.mwipg --to data/yellow_vests_2.db
+  ```
+
+  The target must not exist yet (a schema: hold no table). It is read back and
+  compared with the source, value by value, before it is kept. A copy that is
+  interrupted leaves nothing, but for a process killed outright (`kill -9`, power
+  cut): it may leave a hidden `.partial` file and a `<target>.rejects.csv`, to
+  delete before the next try. If the server goes silent at the very last step, the
+  copy says that nobody can tell whether it is there: look at the target before
+  you try again. What the target does not give back as it was goes, with its
+  original value, to `<target>.rejects.csv` (`--report` names another file): a text
+  with a NUL character or invalid UTF-8, a number column that holds words, a date
+  column where SQLite reads a number (`2020.10`), a row whose page is gone. A table
+  or a column that is not of this program is named there with its number of rows;
+  its values stay in the source. Views, indexes and triggers you added are not
+  copied. Two gigabytes took four minutes one way and
+  two the other on a laptop.
+- **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file. The copy of the
   `.mwipg` file alone saves nothing. `scripts/sqlite_recover.sh` and the
   `sqlite3` commands of this page are for SQLite files.
 
