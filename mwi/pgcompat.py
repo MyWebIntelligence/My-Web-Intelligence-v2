@@ -533,12 +533,19 @@ class Connection:
         if not isinstance(parameters, Mapping):
             parameters = tuple(parameters) if parameters else None
         try:
-            with self.raw.cursor(name=name, withhold=True) as cursor:
+            cursor = self.raw.cursor(name=name, withhold=True)
+            try:
                 cursor.itersize = size
                 cursor.execute(translate(statement, parameters is not None), parameters)
                 names = tuple(column.name for column in cursor.description or ())
                 for values in cursor:
                     yield Row(names, values) if self.row_factory else values
+                    self._check_open()
+            finally:
+                # A reading left halfway may end after its connection was given back, which
+                # closed the cursor: a word more would land in the work of the next caller.
+                if not self._closed:
+                    cursor.close()
         except psycopg.Error as exc:
             _fail(exc)
 

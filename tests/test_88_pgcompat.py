@@ -385,6 +385,23 @@ class TestOpening:
             total += corpus.execute("SELECT ? * 2", (n,)).fetchone()[0]
         assert total == 500 * 501
 
+    def test_a_reading_left_halfway_never_touches_the_next_caller(self, corpus):
+        pgcompat.close_idle()
+        left = pgcompat.open_descriptor(corpus.path, keep=True)
+        dropped, resumed = (
+            left.stream("SELECT n FROM generate_series(1, 1000) AS n", size=10) for _ in "ab")
+        next(dropped), next(resumed)
+        left.close()
+        caller = pgcompat.open_descriptor(corpus.path, keep=True)
+        assert caller.raw is left.raw
+        caller.execute("BEGIN")
+        dropped.close()
+        with pytest.raises(sqlite3.ProgrammingError):
+            list(resumed)
+        assert not caller.in_error
+        caller.execute("COMMIT")
+        caller.close()
+
     def test_a_server_that_does_not_answer(self, tmp_path):
         servers = tmp_path / "s.json"
         servers.write_text(json.dumps({"servers": {"x": {
