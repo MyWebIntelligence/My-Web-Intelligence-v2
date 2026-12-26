@@ -521,6 +521,7 @@ class TestMigration015:
             "SELECT COUNT(*) FROM paragraph_embedding").fetchone()[0] == 1
         db.close()
 
+    @pytest.mark.sqlite_only
     def test_already_migrated_database_is_left_byte_identical(self, fresh_db,
                                                               capsys):
         m = fresh_db["model"]

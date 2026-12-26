@@ -17,6 +17,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from PIL import Image
 
+from tests.second_connection import ON_POSTGRESQL
+
 from mwi import core, trash
 from mwi.media_analyzer import MediaAnalyzer
 
@@ -323,9 +325,9 @@ class TestDeleteQuery:
         ask = core.Namespace(name='l', ids=ids, expect=seal, by=None, by_name=None)
         assert trash.remove(ask, NOW) == 1
         assert self.run(env, queries[1].id) == 1
-        # SQLite gives the freed number to the next query.
+        # SQLite gives the freed number to the next query, PostgreSQL never.
         again = m.SearchQuery.create(land=land, query='new', strategy='s')
-        assert again.id == queries[1].id
+        assert ON_POSTGRESQL or again.id == queries[1].id
         entry = m.RemovedExpression.get().id
         assert trash.restore(core.Namespace(name='l', ids=str(entry), by=None,
                                             by_name=None), NOW) == 1

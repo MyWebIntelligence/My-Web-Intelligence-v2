@@ -189,7 +189,7 @@ class TestConsolidateAtomicity:
             m.ExpressionLink.target == b.id).count() == 1
 
     def test_integrity_error_inside_atomic_does_not_poison_it(self, fresh_db):
-        """Probe: peewee 4.1 lets an atomic() survive a caught IntegrityError.
+        """Probe: an atomic() survives a refused row caught in a savepoint.
 
         The A03 design depends on it (duplicate edges are swallowed inside the
         transaction). If a peewee upgrade ever changes this, this test fails
@@ -200,7 +200,8 @@ class TestConsolidateAtomicity:
 
         with m.DB.atomic():
             try:
-                m.ExpressionLink.create(source=a, target=b)
+                with m.DB.atomic():
+                    m.ExpressionLink.create(source=a, target=b)
             except IntegrityError:
                 pass
             a.relevance = 42

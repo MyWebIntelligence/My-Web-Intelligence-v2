@@ -19,6 +19,8 @@ import sqlite3
 
 import pytest
 
+from tests.second_connection import write
+
 from mwi import normalize_pipeline
 
 
@@ -363,16 +365,12 @@ def _correct_after_the_check(monkeypatch, module, m, page_id):
 
     def checked(expression_id):
         kept = check(expression_id)
-        other = sqlite3.connect(m.DB.database, timeout=0)
         try:
-            other.execute("UPDATE expression SET readable = 'corrige'"
-                          " WHERE id = ?", (page_id,))
-            other.commit()
+            write(m.DB.database, "UPDATE expression SET readable = 'corrige'"
+                                 " WHERE id = ?", (page_id,), timeout=0.05)
             outcome.append("corrected")
         except sqlite3.OperationalError as exc:
-            outcome.append(str(exc))
-        finally:
-            other.close()
+            outcome.append(str(exc).split(" (")[0])
         return kept
 
     monkeypatch.setattr(module, "_keeps_its_text", checked)

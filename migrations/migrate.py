@@ -1,3 +1,4 @@
+import contextlib
 import os
 import importlib.util
 import pathlib
@@ -22,7 +23,13 @@ def _holds_bytes(path):
 
 
 def _open_read_only(path):
-    """A connection to a file that holds bytes, as `schema_status` describes."""
+    """A connection to a file that holds bytes, as `schema_status` describes.
+
+    The connection of a PostgreSQL corpus answers the same questions.
+    """
+    if path.endswith('.mwipg'):
+        from mwi import pgcompat
+        return pgcompat.open_descriptor(path, readonly=True)
     if _holds_bytes(path + '-journal') or _holds_bytes(path + '-wal'):
         access = '?mode=ro'
     else:
@@ -103,8 +110,11 @@ def schema_status():
     4. a -wal file that holds frames: opened with `mode=ro`, the one read
        that sees them. They are left in the -wal file.
 
-    Raises `sqlite3.Error` when the file cannot be read; the connection is
-    closed first. The path is percent-encoded for the URI by `as_uri()`.
+    A corpus kept in PostgreSQL is read through a read-only connection of its
+    own; nothing is created there either.
+
+    Raises `sqlite3.Error` when the file, or the server, cannot be read; the
+    connection is closed first. The path is percent-encoded for the URI by `as_uri()`.
     """
     path = model.DB.database
     tables = set()
@@ -180,10 +190,12 @@ class MigrationManager:
         spec.loader.exec_module(migration_module)
         
         print(f"Applying migration {version}...")
-        migration_module.upgrade()
-        
-        model.DB.execute_sql(
-            f'INSERT INTO {self.migration_table} (version, applied_at) VALUES (?, ?)',
-            (version, datetime.now().isoformat())
-        )
+        # PostgreSQL holds the migration and its line in one transaction: a
+        # failure leaves no half. The older files, for SQLite, open their own.
+        with model.DB.atomic() if model.on_postgresql() else contextlib.nullcontext():
+            migration_module.upgrade()
+            model.DB.execute_sql(
+                f'INSERT INTO {self.migration_table} (version, applied_at) VALUES (?, ?)',
+                (version, datetime.now().isoformat())
+            )
         print(f"Migration {version} applied successfully.")

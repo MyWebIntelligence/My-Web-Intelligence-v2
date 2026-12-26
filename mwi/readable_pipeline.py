@@ -278,7 +278,7 @@ class MercuryReadablePipeline:
         # `id` closes the ordering so two runs on the same data agree.
         query = query.order_by(
             model.Expression.fetched_at.asc(nulls='first'),
-            model.Expression.depth.asc(),
+            model.Expression.depth.asc(nulls='first'),
             model.Expression.id.asc()
         )
 
@@ -1244,16 +1244,18 @@ class MercuryReadablePipeline:
                     ctx = info.block_text
                 kind, kind_rule = body_links.classify(info)
                 try:
-                    model.ExpressionLink.create(
-                        source=expression,
-                        target=target_expression,
-                        context=ctx,
-                        dom=info.dom if info else None,
-                        dom_html=info.dom_html if info else None,
-                        kind=kind,
-                        kind_rule=kind_rule,
-                        origin=body_links.ORIGIN_MD
-                    )
+                    # A savepoint, so that the page itself is still saved.
+                    with model.DB.atomic():
+                        model.ExpressionLink.create(
+                            source=expression,
+                            target=target_expression,
+                            context=ctx,
+                            dom=info.dom if info else None,
+                            dom_html=info.dom_html if info else None,
+                            kind=kind,
+                            kind_rule=kind_rule,
+                            origin=body_links.ORIGIN_MD
+                        )
                 except IntegrityError:
                     pass  # arête déjà présente (clé composite source/target)
 

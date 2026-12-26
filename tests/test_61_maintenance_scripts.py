@@ -112,6 +112,7 @@ class TestPruneMalformedLinks:
         assert '2 malformed orphan node(s) matched' in out, out
         assert re.search(r'\b3 tagged content\(s\)', out), out
 
+    @pytest.mark.sqlite_only
     def test_db_option_targets_the_given_file(self, fresh_db, script, tmp_path, monkeypatch):
         """Same land name in both files: only the one named by --db is pruned."""
         model, controller, core = fresh_db['model'], fresh_db['controller'], fresh_db['core']

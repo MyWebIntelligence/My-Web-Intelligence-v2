@@ -268,6 +268,18 @@ class DbController:
                   ' run "db setup" on it first.' % path)
             return 0
         manager = migrate_module.MigrationManager()
+        if model.on_postgresql():
+            # Such a corpus is born at level 018: no older migration to run, no
+            # column to repair, and its keys are always held.
+            older = sorted(version for version in migrate_module.available_versions()
+                           if version < '019' and version not in manager.get_applied_migrations())
+            if older:
+                print('[migrate] Error: %s: %d migration(s) up to level 018 are not recorded.'
+                      ' They are for SQLite files: this corpus was not made by "db setup",'
+                      ' or its history was changed.' % (path, len(older)))
+                return 0
+            manager.run_pending_migrations()
+            return 1
         manager.run_pending_migrations()
 
         # Filet de sécurité ad hoc: s'assurer que les nouvelles colonnes LLM existent
@@ -392,7 +404,10 @@ class DbController:
         path = os.path.abspath(model.DB.database)
         try:
             foreign = migrate_module.is_foreign(path)
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            if model.on_postgresql():
+                print('[setup] Error: %s' % exc)
+                return 0
             # Locked, or left with a journal to roll back: asked again as any
             # program would, with the wait and the right to write.
             foreign = migrate_module.is_foreign(path, sqlite3.connect)
@@ -421,13 +436,17 @@ class DbController:
             tables_clean = [t for t in tables if t is not None]
             # One transaction: stopped halfway, it leaves the corpus as it was.
             with model.DB.atomic('IMMEDIATE'):
-                # The full text table is no model: dropped by name, or the
-                # index of the dropped pages would survive. Triggers go with
-                # their tables.
-                model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
-                model.DB.drop_tables(tables_clean)
-                model.DB.create_tables(tables_clean)
-                model.ensure_schema_018(model.DB)
+                if model.on_postgresql():
+                    from .postgresql import create_corpus
+                    create_corpus(model.DB, [t._meta.table_name for t in tables_clean])
+                else:
+                    # The full text table is no model: dropped by name, or the
+                    # index of the dropped pages would survive. Triggers go with
+                    # their tables.
+                    model.DB.execute_sql('DROP TABLE IF EXISTS expression_fts')
+                    model.DB.drop_tables(tables_clean)
+                    model.DB.create_tables(tables_clean)
+                    model.ensure_schema_018(model.DB)
                 migrate_module.MigrationManager().stamp_all()
             print("Model created, setup complete")
             return 1
@@ -1430,14 +1449,10 @@ class LandController:
             model.Land.created_at,
             model.Land.description,
             model.Land.fullhtml,
-            fn.GROUP_CONCAT(model.Word.term.distinct()).alias('words'),
             fn.COUNT(model.Expression.id.distinct()).alias('num_all')
         ) \
-            .join(model.LandDictionary, JOIN.LEFT_OUTER) \
-            .join(model.Word, JOIN.LEFT_OUTER) \
-            .switch(model.Land) \
             .join(model.Expression, JOIN.LEFT_OUTER) \
-            .group_by(model.Land.name) \
+            .group_by(model.Land.id) \
             .order_by(model.Land.name)
 
         name = core.get_arg_option('name', args, set_type=str, default=None)
@@ -1446,10 +1461,13 @@ class LandController:
 
         if lands.count() > 0:
             for land in lands:
-                if land.words is not None:
-                    words = [w for w in land.words.split(',')]
-                else:
-                    words = []
+                # Each term once, in the order the dictionary received them.
+                words = list(dict.fromkeys(
+                    word.term for word in model.Word
+                    .select(model.Word.term)
+                    .join(model.LandDictionary)
+                    .where(model.LandDictionary.land == land)
+                    .order_by(model.Word.id)))
 
                 select = model.Expression \
                     .select(fn.COUNT(model.Expression.id).alias('num')) \
@@ -1465,7 +1483,7 @@ class LandController:
                     .where((model.Expression.land == land)
                            & (model.Expression.fetched_at.is_null(False))) \
                     .group_by(model.Expression.http_status) \
-                    .order_by(model.Expression.http_status)
+                    .order_by(model.Expression.http_status.asc(nulls='first'))
                 http_statuses = ["%s: %s" % (s.http_status, s.num) for s in select]
 
                 # Cascade fetch method distribution (sprint-403 Sprint 4)
@@ -2289,7 +2307,7 @@ class LandController:
             print("%d uncrawled orphan(s) pruned" % count)
         if do_vacuum:
             print("Running VACUUM (this may take a while on large databases)...")
-            model.DB.execute_sql("VACUUM")
+            model.vacuum()
             print("VACUUM done")
         return 1
 

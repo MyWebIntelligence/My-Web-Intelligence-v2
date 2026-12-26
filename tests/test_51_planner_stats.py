@@ -27,6 +27,7 @@ class TestPlannerStatistics:
         """The starting point: db setup leaves the planner with nothing."""
         assert self._has_stats(populated_land["model"]) is False
 
+    @pytest.mark.sqlite_only
     def test_command_leaves_planner_statistics_behind(self, populated_land):
         cli = populated_land["controller"] and __import__(
             "mwi.cli", fromlist=["cli"])
@@ -37,6 +38,7 @@ class TestPlannerStatistics:
 
         assert self._has_stats(model) is True
 
+    @pytest.mark.sqlite_only
     def test_statistics_failure_never_fails_the_command(self, populated_land,
                                                         monkeypatch, capsys):
         """A PRAGMA is an optimisation. A crawl that worked stays a success."""
@@ -66,6 +68,7 @@ class TestDurabilityPragmas:
         assert model.SQLITE_PRAGMAS["synchronous"] == 1
         assert model.SQLITE_PRAGMAS["journal_mode"] == "wal"
 
+    @pytest.mark.sqlite_only
     def test_fixture_connection_runs_the_engine_pragmas(self, fresh_db):
         """The test database used to open under its own copy of the pragmas
         (synchronous OFF), so the suite never ran the engine's durability

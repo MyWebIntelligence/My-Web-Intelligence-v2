@@ -528,20 +528,19 @@ def command_input():
     if hasattr(args, "lang") and isinstance(args.lang, str):
         args.lang = [code.strip() for code in args.lang.split(",")
                      if code.strip()]
-    # Optional: switch the SQLite file before any model operation
+    # Optional: switch the database before any model operation
     if getattr(args, 'db', None):
         _switch_database(args.db)
     return dispatch(args)
 
 
 def _switch_database(db_path: str) -> None:
-    """Re-bind the global Peewee database to the given SQLite file.
+    """Re-bind the global Peewee database to the given file.
 
-    Called from command_input when the user passes --db PATH. Uses the very
-    same pragma set as the default initialization — model.SQLITE_PRAGMAS —
-    rather than a second copy of it, which is how the two could diverge.
+    Called from command_input when the user passes --db PATH: a SQLite file,
+    or the descriptor of a PostgreSQL corpus (`model.use_database`).
 
-    A file that holds the tables of another program is refused, for every
+    One that holds the tables of another program is refused, for every
     command: `db setup` would build the engine's own among them.
     """
     from . import model
@@ -550,9 +549,7 @@ def _switch_database(db_path: str) -> None:
         raise SystemExit(f'--db: file not found: {abs_path}')
     if _is_foreign_database(abs_path):
         raise SystemExit(f'--db: not a MyWebIntelligence database: {abs_path}')
-    if not model.DB.is_closed():
-        model.DB.close()
-    model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
+    model.use_database(abs_path)
     print(f'Using database: {abs_path}')
 
 
@@ -600,8 +597,8 @@ def _refresh_planner_statistics() -> None:
     locked)"; the next command refreshes the statistics.
     """
     from . import model
-    if model.DB.is_closed():
-        return
+    if model.DB.is_closed() or model.on_postgresql():
+        return  # PostgreSQL keeps its statistics itself (autovacuum).
     try:
         delay = model.DB.execute_sql('PRAGMA busy_timeout').fetchone()[0]
         model.DB.execute_sql('PRAGMA busy_timeout = 0')

@@ -178,6 +178,23 @@ class TestLandList:
         # La description devrait aussi apparaître
         assert desc in output or "description" in output.lower()
 
+    def test_terms_follow_the_dictionary(self, fresh_db, capsys):
+        """The order of the terms goes into the prompt of the language model."""
+        from mwi import llm_openrouter
+        controller, core, model = (fresh_db[k] for k in ("controller", "core", "model"))
+        name = rand_name("test")
+        controller.LandController.create(core.Namespace(name=name, desc="d", lang=["fr"]))
+        land = model.Land.get(model.Land.name == name)
+        words = [model.Word.create(term=term, lemma=term) for term in ("zinc", "ail, frais", "bois")]
+        for word in reversed(words):
+            model.LandDictionary.create(land=land, word=word)
+
+        capsys.readouterr()
+        controller.LandController.list(core.Namespace(name=name))
+
+        assert "3 terms in land dictionary ['zinc', 'ail, frais', 'bois']" in capsys.readouterr().out
+        assert llm_openrouter._get_land_terms(land) == ["zinc", "ail, frais", "bois"]
+
 
 class TestLandAddTerm:
     """Tests for adding terms to lands."""

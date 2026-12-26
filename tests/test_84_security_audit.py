@@ -198,11 +198,12 @@ class TestOutputFiles:
         model = fresh_db["model"]
         model.Land.create(name="l", description="d")
         base = model.DB.database
+        before = Path(base).read_bytes()[:15]
         ret = cli.dispatch(core.Namespace(
             object="land", verb=verb, name="l", dry_run="TRUE", limit=1, **{option: base}))
         assert ret == 0
         assert "already exists" in capsys.readouterr().out
-        assert Path(base).read_bytes()[:15] == b"SQLite format 3"
+        assert Path(base).read_bytes()[:15] == before
         assert model.Land.select().count() == 1
 
     def test_a_link_to_nowhere_is_not_followed(self, fresh_db, tmp_path):

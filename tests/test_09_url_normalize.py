@@ -1068,6 +1068,7 @@ class TestRootPathAndPercentEncoding:
             'https://linkedin.com/p?trk=abc'
 
 
+@pytest.mark.sqlite_only
 class TestDbOverrideDoesNotMoveExports:
     """R03 (c) - CONTRACT: `--db PATH` rebinds the database, NOT the data dir.
 

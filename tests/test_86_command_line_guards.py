@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import peewee
 import pytest
 
+from tests.second_connection import ON_POSTGRESQL, write
+
 from mwi import normalize_pipeline
 from tests.test_38_normalize_pipeline import _land_with_variants, dedup_rules  # noqa: F401
 from tests.test_45_exit_code import REPO_ROOT, _run_mywi
@@ -18,7 +20,7 @@ from tests.test_56_write_lock import _write_lock, short_timeout_db  # noqa: F401
 
 
 def _db_path(env):
-    return os.path.join(str(env["data_dir"]), "mwi.db")
+    return env["model"].DB.database
 
 
 class TestNameOfANewLand:
@@ -377,11 +379,11 @@ class TestSetupIsOneTransaction:
         setup = lambda: controller.DbController.setup(fresh_db["core"].Namespace())  # noqa: E731
         path = _db_path(fresh_db)
         model.Land.create(name="kept", description="d", lang="fr")
-        _write(path, "CREATE TABLE notes (a)", timeout=5)
+        write(path, "CREATE TABLE notes (a TEXT)")
 
         def schema():
-            with sqlite3.connect(path) as con:
-                return con.execute("SELECT name, sql FROM sqlite_master ORDER BY 1").fetchall()
+            return model.DB.execute_sql(
+                "SELECT name, sql FROM sqlite_master ORDER BY 1").fetchall()
         before = schema()
 
         def stop(*args, **kwargs):
@@ -389,6 +391,8 @@ class TestSetupIsOneTransaction:
         with monkeypatch.context() as patch:
             owner = {"create_tables": model.DB, "ensure_schema_018": model,
                      "stamp_all": migrate.MigrationManager}[step]
+            if ON_POSTGRESQL and step != "stamp_all":
+                pytest.skip("the tables of PostgreSQL are made in one step")
             patch.setattr(owner, step, stop)
             with pytest.raises(KeyboardInterrupt):
                 setup()
@@ -400,17 +404,6 @@ class TestSetupIsOneTransaction:
         proc = _run_mywi(["db", "setup"], path, stdin="Y\n")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert model.Land.select().count() == 0
-
-
-def _write(path, sql, timeout=0):
-    """One write of another program."""
-    con = sqlite3.connect(path, timeout=timeout)
-    try:
-        con.execute("PRAGMA foreign_keys = ON")
-        con.execute(sql)
-        con.commit()
-    finally:
-        con.close()
 
 
 VARIANTS = ["https://a.eu/p", "http://www.a.eu/p", "http://www.a.eu/q"]
@@ -669,7 +662,7 @@ class TestNormalizeIsReviewed:
         self.terminal(monkeypatch, fresh_db, True)
 
         def confirm(message):
-            _write(_db_path(fresh_db), change)
+            write(_db_path(fresh_db), change)
             return True
         monkeypatch.setattr(fresh_db["core"], "confirm", confirm)
         capsys.readouterr()
@@ -692,9 +685,10 @@ class TestNormalizeIsReviewed:
         def then_another_writes(*args, **kwargs):
             done = real(*args, **kwargs)
             try:
-                _write(_db_path(fresh_db), "UPDATE land SET description = 'written'")
+                write(_db_path(fresh_db), "UPDATE land SET description = 'written'",
+                      timeout=0.05)
             except sqlite3.OperationalError as exc:
-                refused.append(str(exc))
+                refused.append(str(exc).split(" (")[0])
             return done
         monkeypatch.setattr(normalize_pipeline, step, then_another_writes)
 
@@ -781,6 +775,7 @@ class TestNormalizeIsReviewed:
     @pytest.mark.parametrize("sql", [
         "UPDATE land SET description = ?", "INSERT INTO filler (a) VALUES (?)"],
         ids=["the statement is undone", "the transaction is undone"])
+    @pytest.mark.sqlite_only
     def test_a_full_disk_undoes_the_run(self, fresh_db, land, reviewed, monkeypatch,
                                         tmp_path, sql):
         """SQLite undoes the statement or the whole transaction: in the second case
@@ -800,6 +795,7 @@ class TestNormalizeIsReviewed:
         assert self.nothing_left(tmp_path)
 
     @pytest.mark.parametrize("failure", ["a full disk", "no memory left"])
+    @pytest.mark.sqlite_only
     def test_sqlite_gives_up_while_two_links_become_one(
             self, fresh_db, land, reviewed, monkeypatch, tmp_path, capsys, failure):
         """What a link holds is copied before it is deleted, and a copy that fails is

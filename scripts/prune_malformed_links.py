@@ -70,9 +70,7 @@ def switch_database(db_path):
     abs_path = os.path.abspath(db_path)
     if not os.path.exists(abs_path):
         raise SystemExit(f'--db: file not found: {abs_path}')
-    if not model.DB.is_closed():
-        model.DB.close()
-    model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
+    model.use_database(abs_path)
     print(f'Using database: {abs_path}')
 
 
@@ -143,7 +141,7 @@ def main():
 
     if args.vacuum:
         print("VACUUM… (this can take a while on a multi-GB DB)")
-        model.DB.execute_sql("VACUUM;")
+        model.vacuum()
         print("VACUUM done.")
 
     remaining = model.Expression.select().where(build_predicate(land)).count()

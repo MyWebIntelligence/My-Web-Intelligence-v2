@@ -28,6 +28,8 @@ def reindex(args: core.Namespace) -> int:
         int: 1 when the rebuilt index passes its check (the count of pages
         is printed), 0 when the check fails (the reason is printed).
     """
+    if model.on_postgresql():
+        return _reindex_postgresql()
     model.ensure_schema_018()
     with model.DB.atomic():
         model.DB.execute_sql(
@@ -41,5 +43,24 @@ def reindex(args: core.Namespace) -> int:
         return 0
     pages = model.DB.execute_sql(
         "SELECT COUNT(*) FROM expression_fts_docsize").fetchone()[0]
+    print(f"Full text index rebuilt and checked: {pages} pages")
+    return 1
+
+
+def _reindex_postgresql() -> int:
+    """The same rebuild, for the words the triggers keep in `expression_fts`."""
+    from .postgresql import restore_text_index
+    with model.DB.atomic('IMMEDIATE'):
+        restore_text_index(model.DB.connection())
+        model.DB.execute_sql("DELETE FROM expression_fts")
+        model.DB.execute_sql(
+            "INSERT INTO expression_fts (rowid, document)"
+            " SELECT id, mwi_document(title, description, readable) FROM expression")
+    pages, indexed = model.DB.execute_sql(
+        "SELECT (SELECT COUNT(*) FROM expression),"
+        " (SELECT COUNT(*) FROM expression_fts)").fetchone()
+    if pages != indexed:
+        print(f"Full text index check failed: {indexed} of {pages} pages")
+        return 0
     print(f"Full text index rebuilt and checked: {pages} pages")
     return 1

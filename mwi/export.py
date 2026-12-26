@@ -56,6 +56,20 @@ def _link_profiles() -> dict:
     return getattr(settings, 'link_profiles', None) or DEFAULT_LINK_PROFILES
 
 
+# The names of the tags of a page, each once, in the order it received them.
+TAG_NAMES = (
+    "(SELECT GROUP_CONCAT(given.name) FROM"
+    " (SELECT t.name FROM taggedcontent tc JOIN tag t ON t.id = tc.tag_id"
+    " WHERE tc.expression_id = e.id GROUP BY t.name ORDER BY MIN(tc.id)) AS given)")
+
+# A mean of integers is a DECIMAL in PostgreSQL, which rounds another way.
+MEAN_RELEVANCE = 'ROUND(AVG(CAST(e.relevance AS DOUBLE PRECISION)), 2)'
+
+# The lower relevance of two pages, NULL when one of them has none.
+LOWER_RELEVANCE = ('CASE WHEN e1.relevance <= e2.relevance THEN e1.relevance'
+                   ' WHEN e2.relevance < e1.relevance THEN e2.relevance END')
+
+
 class LinkProfileError(ValueError):
     """The link profile of an export does not exist or names an unknown kind."""
 
@@ -258,7 +272,7 @@ class Export:
                 'FROM expressionlink AS link',
                 'FROM (SELECT * FROM expressionlink AS link '
                 'WHERE {}) AS link'.format(clause))
-        return model.DB.execute_sql(sql.format(cols), (self.land.get_id(), self._scope_value()))
+        return model.stream_rows(sql.format(cols), (self.land.get_id(), self._scope_value()))
 
     def write_pagecsv(self, filename) -> int:
         """Write page data to CSV file with SEO rank metadata.
@@ -287,17 +301,14 @@ class Export:
             'domain_name': 'd.name',
             'domain_description': 'd.description',
             'domain_keywords': 'd.keywords',
-            'tags': 'GROUP_CONCAT(DISTINCT t.name)'
+            'tags': TAG_NAMES
         }
         sql = """
             SELECT
                 {}
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
-            LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
-            LEFT JOIN tag t ON t.id = tc.tag_id
             WHERE e.land_id = ? AND %s
-            GROUP BY e.id
             -- O05: total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
@@ -347,17 +358,14 @@ class Export:
             'domain_name': 'd.name',
             'domain_description': 'd.description',
             'domain_keywords': 'd.keywords',
-            'tags': 'GROUP_CONCAT(DISTINCT t.name)'
+            'tags': TAG_NAMES
         }
         sql = """
             SELECT
                 {}
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
-            LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
-            LEFT JOIN tag t ON t.id = tc.tag_id
             WHERE e.land_id = ? AND %s
-            GROUP BY e.id
             -- O05: total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
@@ -394,7 +402,7 @@ class Export:
             'description': 'd.description',
             'keywords': 'd.keywords',
             'expressions': 'COUNT(*)',
-            'average_relevance': 'ROUND(AVG(e.relevance), 2)'
+            'average_relevance': MEAN_RELEVANCE
         }
         sql = """
             SELECT
@@ -436,7 +444,7 @@ class Export:
             'description': 'd.description',
             'keywords': 'd.keywords',
             'nbexpressions': 'COUNT(e.id)',
-            'average_relevance': 'ROUND(AVG(e.relevance), 2)',
+            'average_relevance': MEAN_RELEVANCE,
             'first_expression_date': 'MIN(e.published_at)',
             'last_expression_date': 'MAX(e.published_at)',
         }
@@ -468,7 +476,7 @@ class Export:
             SELECT {}
             FROM expression AS e
             WHERE e.land_id = ? AND e.relevance >= ?
-            ORDER BY e.domain_id, e.url
+            ORDER BY e.domain_id, e.url, e.id
         """
         corpus_by_domain: Dict[Any, List[Dict[str, Any]]] = {}
         for domain_id, title, urlarticle, description, published_at in \
@@ -495,8 +503,8 @@ class Export:
             FROM expressionlink AS link
             JOIN expression AS e1 ON e1.id = link.source_id
             JOIN expression AS e2 ON e2.id = link.target_id
-            WHERE link.source_id IN idx
-              AND link.target_id IN idx
+            WHERE link.source_id IN (SELECT x FROM idx)
+              AND link.target_id IN (SELECT x FROM idx)
               AND e1.domain_id != e2.domain_id
             GROUP BY e1.domain_id, e2.domain_id
             ORDER BY value DESC, e1.domain_id, e2.domain_id
@@ -539,16 +547,13 @@ class Export:
             'domain_name': 'd.name',
             'domain_description': 'd.description',
             'domain_keywords': 'd.keywords',
-            'tags': 'GROUP_CONCAT(DISTINCT t.name)',
+            'tags': TAG_NAMES,
         }
         page_sql = """
             SELECT {}
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
-            LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
-            LEFT JOIN tag t ON t.id = tc.tag_id
             WHERE e.land_id = ? AND relevance >= ?
-            GROUP BY e.id
             ORDER BY e.id
         """
         # Reuse the existing SEO Rank parser (export.py): records is a list of
@@ -571,7 +576,7 @@ class Export:
             )
             SELECT {}
             FROM expressionlink AS link
-            WHERE link.source_id IN idx AND link.target_id IN idx
+            WHERE link.source_id IN (SELECT x FROM idx) AND link.target_id IN (SELECT x FROM idx)
               AND link.source_id != link.target_id
             ORDER BY link.source_id, link.target_id
         """
@@ -757,7 +762,7 @@ class Export:
             FROM expressionlink AS link
             JOIN expression AS e1 ON e1.id = link.source_id
             JOIN expression AS e2 ON e2.id = link.target_id
-            WHERE link.source_id IN idx AND link.target_id IN idx
+            WHERE link.source_id IN (SELECT x FROM idx) AND link.target_id IN (SELECT x FROM idx)
               AND link.source_id != link.target_id
             ORDER BY link.source_id, link.target_id
         """
@@ -786,7 +791,7 @@ class Export:
             'description': 'd.description',
             'http_status': 'd.http_status',
             'nbexpressions': 'COUNT(e.id)',
-            'average_relevance': 'ROUND(AVG(e.relevance), 2)',
+            'average_relevance': MEAN_RELEVANCE,
             'first_expression_date': 'MIN(e.published_at)',
             'last_expression_date': 'MAX(e.published_at)'
         }
@@ -836,10 +841,10 @@ class Export:
             JOIN expression AS e2 ON e2.id = link.target_id
             JOIN domain AS d1 ON d1.id = e1.domain_id
             JOIN domain AS d2 ON d2.id = e2.domain_id
-            WHERE link.source_id IN idx
-              AND link.target_id IN idx
+            WHERE link.source_id IN (SELECT x FROM idx)
+              AND link.target_id IN (SELECT x FROM idx)
               AND e1.domain_id != e2.domain_id
-            GROUP BY e1.domain_id, e2.domain_id
+            GROUP BY e1.domain_id, e2.domain_id, d1.id, d2.id
             -- O05: DESC on the count alone leaves every tie to the plan.
             ORDER BY link_count DESC, e1.domain_id, e2.domain_id
         """
@@ -861,9 +866,9 @@ class Export:
         idx: link_context.UrlIndex = ({}, {}, {})
         url_of: Dict[int, str] = {}
         domain_of: Dict[int, Any] = {}
-        cur = model.DB.execute_sql(
+        cur = model.stream_rows(
             "SELECT id, url, domain_id FROM expression "
-            "WHERE land_id = ? AND relevance >= ?",
+            "WHERE land_id = ? AND relevance >= ? ORDER BY id",
             (self.land.get_id(), self.relevance))
         for eid, url, domain_id in cur:
             url_of[eid] = url
@@ -909,13 +914,13 @@ class Export:
         outside_rows = placed_rows = 0
         # Nothing in this loop touches the connection, so draining the cursor
         # lazily is safe on the single shared connection.
-        cur = model.DB.execute_sql(
+        cur = model.stream_rows(
             "WITH idx(x) AS (SELECT id FROM expression "
             "WHERE land_id = ? AND relevance >= ?) "
             "SELECT link.source_id, link.target_id, link.kind, t.url "
             "FROM expressionlink AS link "
             "JOIN expression AS t ON t.id = link.target_id "
-            "WHERE link.source_id IN idx",
+            "WHERE link.source_id IN (SELECT x FROM idx)",
             (self.land.get_id(), self.relevance))
         for sid, stored, kind, turl in cur:
             if stored in in_net:
@@ -990,7 +995,7 @@ class Export:
             if pair[0] != pair[1]:
                 counts[pair] = counts.get(pair, 0) + 1
         names: Dict[Any, str] = {}
-        cur = model.DB.execute_sql(
+        cur = model.stream_rows(
             "SELECT DISTINCT d.id, d.name FROM expression AS e "
             "JOIN domain AS d ON d.id = e.domain_id "
             "WHERE e.land_id = ? AND e.relevance >= ?",
@@ -1078,11 +1083,11 @@ class Export:
         # still appear, with an empty name, rather than drop out of the graph.
         idx: link_context.UrlIndex = ({}, {}, {})
         url_of, domain_of, domain_name = {}, {}, {}
-        cur = model.DB.execute_sql(
+        cur = model.stream_rows(
             "SELECT e.id, e.url, e.domain_id, d.name "
             "FROM expression AS e "
             "LEFT JOIN domain AS d ON d.id = e.domain_id "
-            "WHERE e.land_id = ? AND e.relevance >= ?", (land_id, minrel))
+            "WHERE e.land_id = ? AND e.relevance >= ? ORDER BY e.id", (land_id, minrel))
         for eid, url, domain_id, dname in cur:
             url_of[eid] = url
             domain_of[eid] = domain_id
@@ -1102,11 +1107,12 @@ class Export:
             # Iterated, not fetchall()'d. `add_to_url_index` is not called
             # here and nothing in this loop touches the connection, so
             # draining lazily is safe on the single shared connection.
-            cur = model.DB.execute_sql(
+            cur = model.stream_rows(
                 "WITH idx(x) AS (SELECT id FROM expression "
                 "WHERE land_id = ? AND relevance >= ?) "
                 "SELECT source_id, target_id, kind FROM expressionlink "
-                "WHERE source_id IN idx AND target_id IN idx", (land_id, minrel))
+                "WHERE source_id IN (SELECT x FROM idx) "
+                "AND target_id IN (SELECT x FROM idx)", (land_id, minrel))
             for s, t, k in cur:
                 mywi_page_edges.add((s, t))
                 kind_of[(s, t)] = k or 'body'
@@ -1117,7 +1123,7 @@ class Export:
         #    statement (single shared DB connection); only int pairs are
         #    kept, readable texts are transient row-by-row.
         readable_edges = set()
-        cur = model.DB.execute_sql(
+        cur = model.stream_rows(
             "SELECT id, url, readable FROM expression "
             "WHERE land_id = ? AND relevance >= ? "
             "AND readable IS NOT NULL AND readable != ''", (land_id, minrel))
@@ -1176,7 +1182,7 @@ class Export:
             # `ORDER BY id` on the filtered scan — this shape follows the
             # primary key and adds no TEMP B-TREE (checked with EXPLAIN
             # QUERY PLAN).
-            src_cursor = model.DB.execute_sql(
+            src_cursor = model.stream_rows(
                 "SELECT id, url, domain_id, html FROM expression "
                 "WHERE id IN (SELECT id FROM expression "
                 "             WHERE land_id = ? AND relevance >= ?) "
@@ -1308,7 +1314,7 @@ class Export:
         select_map = dict(column_map)
         select_map['_seorank'] = 'e.seorank'
         cursor = self.get_sql_cursor(sql, select_map)
-        rows = cursor.fetchall()
+        rows = list(cursor)
 
         records = []
         seorank_keys: Set[str] = set()
@@ -1474,9 +1480,9 @@ class Export:
             JOIN expression AS e1 ON e1.id = link.source_id
             JOIN expression AS e2 ON e2.id = link.target_id
             WHERE
-                source_id IN idx
-                AND target_id IN idx
-                AND source_domain_id != target_domain_id
+                source_id IN (SELECT x FROM idx)
+                AND target_id IN (SELECT x FROM idx)
+                AND e1.domain_id != e2.domain_id
             -- O05: `link.` prefix, not `expressionlink.` — the alias survives
             -- the sub-select substitution of get_sql_cursor (link profiles).
             ORDER BY link.source_id, link.target_id
@@ -1550,13 +1556,13 @@ class Export:
             JOIN expression AS e1 ON e1.id = p1.expression_id
             JOIN expression AS e2 ON e2.id = p2.expression_id
             WHERE e1.land_id = ?
-              AND MIN(e1.relevance, e2.relevance) >= ?
+              AND %s >= ?
               AND e2.land_id = e1.land_id
               AND s.method IN (%s)
             -- O05: the score ties constantly, and since D-2 the SAME pair can
             -- carry two methods. Order on the full key.
             ORDER BY s.score DESC, p1.id, p2.id, s.method
-        """ % self._pseudolink_method_clause()
+        """ % (LOWER_RELEVANCE, self._pseudolink_method_clause())
         cursor = self.get_sql_cursor(sql, col_map)
         return self.write_csv(filename, col_map.keys(), cursor)
 
@@ -1598,15 +1604,12 @@ class Export:
             JOIN expression AS e1 ON e1.id = p1.expression_id
             JOIN expression AS e2 ON e2.id = p2.expression_id
             WHERE e1.land_id = ?
-              AND MIN(e1.relevance, e2.relevance) >= ?
+              AND %s >= ?
               AND e2.land_id = e1.land_id
               AND s.method IN ('nli', 'cosine', 'cosine_lsh')
-            GROUP BY
-              CASE WHEN e1.id <= e2.id THEN e1.id ELSE e2.id END,
-              CASE WHEN e1.id <= e2.id THEN e2.id ELSE e1.id END
-            HAVING PairCount > 0
+            GROUP BY Source_ExpressionID, Target_ExpressionID, Source_DomainID, Target_DomainID
             ORDER BY PairCount DESC, Source_ExpressionID, Target_ExpressionID
-        """
+        """ % LOWER_RELEVANCE
         cursor = self.get_sql_cursor(sql, col_map)
         return self.write_csv(filename, col_map.keys(), cursor)
 
@@ -1654,16 +1657,13 @@ class Export:
             JOIN domain AS d1 ON d1.id = e1.domain_id
             JOIN domain AS d2 ON d2.id = e2.domain_id
             WHERE e1.land_id = ?
-              AND MIN(e1.relevance, e2.relevance) >= ?
+              AND %s >= ?
               AND e2.land_id = e1.land_id
               AND e1.domain_id != e2.domain_id
               AND s.method IN ('nli', 'cosine', 'cosine_lsh')
-            GROUP BY
-              CASE WHEN e1.domain_id <= e2.domain_id THEN e1.domain_id ELSE e2.domain_id END,
-              CASE WHEN e1.domain_id <= e2.domain_id THEN e2.domain_id ELSE e1.domain_id END
-            HAVING PairCount > 0
+            GROUP BY Source_DomainID, Target_DomainID, Source_Domain, Target_Domain
             ORDER BY PairCount DESC, Source_DomainID, Target_DomainID
-        """
+        """ % LOWER_RELEVANCE
         cursor = self.get_sql_cursor(sql, col_map)
         return self.write_csv(filename, col_map.keys(), cursor)
 
@@ -1699,7 +1699,7 @@ class Export:
             'description': 'd.description',
             'keywords': 'd.keywords',
             'expressions': 'COUNT(*)',
-            'average_relevance': 'ROUND(AVG(e.relevance), 2)'
+            'average_relevance': MEAN_RELEVANCE
         }
         sql = """
             SELECT
@@ -1723,9 +1723,7 @@ class Export:
             count += 1
 
         edge_map = {
-            'source_id': 'link.source_id',
             'source_domain_id': 'e1.domain_id',
-            'target_id': 'link.target_id',
             'target_domain_id': 'e2.domain_id',
             'weight': 'COUNT(*)'
         }
@@ -1742,9 +1740,9 @@ class Export:
             JOIN expression AS e1 ON e1.id = link.source_id
             JOIN expression AS e2 ON e2.id = link.target_id
             WHERE
-                source_id IN idx
-                AND target_id IN idx
-                AND source_domain_id != target_domain_id
+                source_id IN (SELECT x FROM idx)
+                AND target_id IN (SELECT x FROM idx)
+                AND e1.domain_id != e2.domain_id
             GROUP BY source_domain_id, target_domain_id
             -- O05: total ordering of the emitted edges.
             ORDER BY source_domain_id, target_domain_id
@@ -1905,13 +1903,12 @@ class Export:
             WHERE t.land_id = ?
                 AND e.relevance >= ?
             GROUP BY tc.expression_id, path
-            -- O05: `path` closes the key. t.parent_id / t.sorting are bare
-            -- columns under a GROUP BY, so two sibling tags at the same
+            -- O05: `path` closes the key: two sibling tags at the same
             -- sorting rank tie and the header column order drifts.
-            ORDER BY tc.expression_id, t.parent_id, t.sorting, path
+            ORDER BY tc.expression_id, MIN(t.parent_id) NULLS FIRST, MIN(t.sorting), path
             """
 
-            cursor = model.DB.execute_sql(sql, (self.land.get_id(), self.relevance))
+            cursor = model.stream_rows(sql, (self.land.get_id(), self.relevance))
 
             tags = []
             rows = []
@@ -1961,10 +1958,10 @@ class Export:
             WHERE t.land_id = ?
                 AND e.relevance >= ?
             -- O05: two snippets of the same tag tie on (parent, sorting).
-            ORDER BY t.parent_id, t.sorting, tc.expression_id, tc.id
+            ORDER BY t.parent_id NULLS FIRST, t.sorting, tc.expression_id, tc.id
             """
 
-            cursor = model.DB.execute_sql(sql, (self.land.get_id(), self.relevance))
+            cursor = model.stream_rows(sql, (self.land.get_id(), self.relevance))
 
             with open(filename, 'w', newline='\n', encoding="utf-8") as file:
                 writer = csv.writer(file, quoting=csv.QUOTE_ALL)
@@ -2024,7 +2021,7 @@ class Export:
             JOIN expression AS e ON e.id = tc.expression_id
             LEFT JOIN domain AS d ON d.id = e.domain_id
             WHERE t.land_id = ? AND %s
-            ORDER BY t.parent_id, t.sorting, tc.expression_id, tc.id
+            ORDER BY t.parent_id NULLS FIRST, t.sorting, tc.expression_id, tc.id
         """ % ('' if self.ids is None else 'LEFT', self._scope('tc.id', 'e.relevance'))
         return self.write_csv(filename, col_map.keys(), self.get_sql_cursor(sql, col_map))
 
@@ -2051,7 +2048,7 @@ class Export:
                 JOIN tag AS t ON p.id = t.parent_id
             )
             SELECT COUNT(*),
-                   COALESCE(SUM(tp.id IS NOT NULL AND e.relevance >= ?), 0)
+                   COUNT(*) FILTER (WHERE tp.id IS NOT NULL AND e.relevance >= ?)
             FROM taggedcontent AS tc
             JOIN tag AS t ON t.id = tc.tag_id
             LEFT JOIN tagPath AS tp ON tp.id = t.id
@@ -2093,10 +2090,7 @@ class Export:
                 {}
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
-            LEFT JOIN taggedcontent tc ON tc.expression_id = e.id
-            LEFT JOIN tag t ON t.id = tc.tag_id
             WHERE e.land_id = ? AND relevance >= ?
-            GROUP BY e.id
             -- O05: the zip is written in batches of 1000, so this order also
             -- decides WHICH expression lands in corpus_00001 vs _00002.
             ORDER BY e.id
@@ -2230,8 +2224,10 @@ class Export:
         # O05: order the manifest and the zip entries. Both filters stay in
         # the sub-select — test_08 counts exactly the expressions that have
         # stored HTML and pass minrel.
-        rows = (model.Expression
-                .select(model.Expression, model.Domain.name.alias('domain_name'))
+        page = model.Expression
+        rows = (page
+                .select(page.id, page.url, page.http_status, page.fetch_method,
+                        page.fetched_at, page.relevance, page.html)
                 .join(model.Domain)
                 .where((model.Expression.land == self.land)
                        & (model.Expression.html.is_null(False))
@@ -2246,15 +2242,14 @@ class Export:
                 'id', 'url', 'http_status', 'fetch_method',
                 'fetched_at', 'relevance', 'size_bytes',
             ])
-            for expr in rows:
-                html = expr.html or ''
-                zf.writestr(f"{expr.id}.html", html)
+            for (ident, url, status, method, fetched_at, relevance,
+                 html) in model.stream_rows(*rows.sql()):
+                zf.writestr(f"{ident}.html", html)
+                fetched = page.fetched_at.python_value(fetched_at)
                 writer.writerow([
-                    expr.id, expr.url, expr.http_status,
-                    expr.fetch_method,
-                    expr.fetched_at.isoformat() if expr.fetched_at else '',
-                    expr.relevance,
-                    len(html.encode('utf-8')),
+                    ident, url, status, method,
+                    fetched.isoformat() if fetched else '',
+                    relevance, len(html.encode('utf-8')),
                 ])
                 n += 1
             zf.writestr('manifest.csv', manifest.getvalue())

@@ -151,6 +151,7 @@ class TestEmbeddingCheck:
 class TestDatabasePragmas:
     """Tests for database configuration and pragmas."""
 
+    @pytest.mark.sqlite_only
     def test_database_has_wal_mode(self, fresh_db):
         """Vérifie que la base de données utilise le mode WAL."""
         model = fresh_db["model"]

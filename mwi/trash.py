@@ -102,7 +102,9 @@ def decode(data: bytes) -> Any:
     """Reverse `encode`."""
     def untag(item: Row) -> Any:
         if '$text' in item:
-            return RawText(base64.b64decode(item['$text']))
+            raw = base64.b64decode(item['$text'])
+            # PostgreSQL holds valid UTF-8 only: same rule as the copy of a base.
+            return raw.decode('utf-8', 'replace') if model.on_postgresql() else RawText(raw)
         return base64.b64decode(item['$blob']) if '$blob' in item else item
     return json.loads(data, object_hook=untag)
 
@@ -190,7 +192,7 @@ def raw_text(con: sqlite3.Connection) -> Iterator[None]:
         con.text_factory = previous
 
 
-def rows(con: sqlite3.Connection, table: str, where: str = '1',
+def rows(con: sqlite3.Connection, table: str, where: str = 'TRUE',
          params: Iterable = ()) -> list:
     cursor = con.execute('SELECT * FROM "%s" WHERE %s' % (table, where),
                          tuple(params))
@@ -209,13 +211,13 @@ def check_keys(con: sqlite3.Connection) -> None:
     """Refuse a file whose keys to pages differ from what the archive covers."""
     if con.execute('PRAGMA foreign_keys').fetchone() != (1,):
         raise Refused('foreign keys are not enforced on this connection')
+    tables = [name for (name,) in con.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()]
     found = {
-        '%s.%s' % (table, column): action.upper()
-        for table, column, action in con.execute(
-            "SELECT m.name, f.\"from\", f.on_delete FROM sqlite_master m"
-            " JOIN pragma_foreign_key_list(m.name) f"
-            " WHERE m.type = 'table'"
-            " AND lower(f.\"table\") IN ('expression', 'paragraph')")
+        '%s.%s' % (table, key[3]): key[6].upper()
+        for table in tables
+        for key in con.execute('PRAGMA foreign_key_list("%s")' % table).fetchall()
+        if key[2].lower() in ('expression', 'paragraph')
     }
     missing = sorted(k for k, action in REQUIRED.items()
                      if found.get(k) != action)
@@ -258,17 +260,28 @@ def resolve(con: sqlite3.Connection, land_id: int, url: Any,
     return found[0] if found else None
 
 
-def insert(con: sqlite3.Connection, table: str, row: Row) -> int:
-    """Write a row by column names, under a new number when its own is taken."""
+def insert(con: sqlite3.Connection, table: str, row: Row) -> int | None:
+    """Write a row by column names, under a new number when its own is taken.
+
+    Returns its number, None when the table has none.
+    """
     row = dict(row)
-    if 'id' in row and con.execute('SELECT 1 FROM "%s" WHERE id = ?' % table,
-                                   (row['id'],)).fetchone():
+    numbered = 'id' in row
+    if numbered and con.execute('SELECT 1 FROM "%s" WHERE id = ?' % table,
+                                (row['id'],)).fetchone():
         del row['id']
     names = ','.join('"%s"' % name for name in row)
     slots = ','.join(slot(value) for value in row.values())
-    made = con.execute('INSERT INTO "%s"(%s) VALUES(%s)' % (table, names, slots),
-                       tuple(row.values())).lastrowid
-    assert made is not None  # an INSERT always sets it
+    statement = 'INSERT INTO "%s"(%s) VALUES(%s)' % (table, names, slots)
+    if not numbered:
+        con.execute(statement, tuple(row.values()))
+        return None
+    if not model.on_postgresql():
+        return con.execute(statement, tuple(row.values())).lastrowid
+    made = con.execute(statement + ' RETURNING id', tuple(row.values())).fetchone()[0]
+    if 'id' in row:
+        from .postgresql import reserve_number
+        reserve_number(con, table, made)
     return made
 
 
@@ -774,7 +787,7 @@ def _empty(con: sqlite3.Connection, args: core.Namespace,
             if str(getattr(args, 'expect', None)) != str(len(entries)):
                 raise Refused('the trash holds %d archives, %s expected'
                               % (len(entries), getattr(args, 'expect', None)))
-            if vacuum:
+            if vacuum and not model.on_postgresql():
                 _check_room(con)
 
             def take(step: list) -> None:
@@ -813,11 +826,15 @@ def _compact(con: sqlite3.Connection) -> tuple[int, int]:
 
     The temporary file goes beside the base, where the room was checked: the
     default place (`/tmp`) is small in a container. Nothing else can write
-    meanwhile.
+    meanwhile. PostgreSQL does it table by table.
     """
+    if model.on_postgresql():
+        from .postgresql import compact
+        print('Compacting: each table in turn can be neither read nor written', flush=True)
+        return compact(con)
+    print('Compacting: the base takes no writing until the end', flush=True)
     path = _file(con)
     before = os.path.getsize(path)
-    print('Compacting: the base takes no writing until the end', flush=True)
     # The index keeps the words of the removed pages until its parts merge.
     if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'expression_fts'").fetchone():
         with transaction(con):

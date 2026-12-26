@@ -60,6 +60,7 @@ def _get_land_terms(land: model.Land) -> List[str]:
         model.Word.select(model.Word.term)
         .join(model.LandDictionary)
         .where(model.LandDictionary.land == land)
+        .order_by(model.Word.id)
     )
     return [r.term for r in rows]
 

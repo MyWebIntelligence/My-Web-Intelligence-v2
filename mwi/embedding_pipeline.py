@@ -11,6 +11,7 @@ import re
 from typing import Any, List, Tuple, Dict, DefaultDict
 
 import requests
+from peewee import IntegrityError
 
 import settings
 from . import model
@@ -855,8 +856,7 @@ def _flush_similarity_inserts(rows: List[Dict]):
         rows: List of dictionaries containing similarity pair data.
 
     Note:
-        Attempts batch insert, falls back to individual inserts on error.
-        Silently ignores duplicate errors.
+        A pair already there is left as it is (`insert_pairs`).
     """
     if not rows:
         return
@@ -866,15 +866,30 @@ def _flush_similarity_inserts(rows: List[Dict]):
     for r in rows:
         groups.setdefault(tuple(sorted(r.keys())), []).append(r)
     with model.DB.atomic():
-        for chunk in groups.values():
-            try:
-                model.ParagraphSimilarity.insert_many(chunk).execute()
-                continue
-            except Exception:
-                pass
-            # Fallback: insert one by one ignoring duplicates
-            for r in chunk:
+        for group in groups.values():
+            insert_pairs(group)
+
+
+#: Pairs per INSERT: six columns each, under the 32 766 values SQLite binds.
+_PAIRS_PER_INSERT = 5000
+
+
+def insert_pairs(rows: List[Dict]) -> None:
+    """Insert similarity pairs of one shape; a pair already there is left.
+
+    A page deleted since the paragraphs were read refuses the batch (foreign
+    key): its own pairs are then left out, one savepoint each, and the others
+    are kept. Any other error goes up: a batch must not vanish unsaid.
+    """
+    for start in range(0, len(rows), _PAIRS_PER_INSERT):
+        batch = rows[start:start + _PAIRS_PER_INSERT]
+        try:
+            with model.DB.atomic():
+                model.ParagraphSimilarity.insert_many(batch).on_conflict_ignore().execute()
+        except IntegrityError:
+            for row in batch:
                 try:
-                    model.ParagraphSimilarity.create(**r)
-                except Exception:
+                    with model.DB.atomic():
+                        model.ParagraphSimilarity.create(**row)
+                except IntegrityError:
                     pass

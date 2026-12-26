@@ -339,9 +339,11 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
                 changed[field] = getattr(doomed, field)
         if changed:
             link_model = model.ExpressionLink
-            link_model.update(**changed).where(
-                (link_model.source == survivor.source_id)
-                & (link_model.target == survivor.target_id)).execute()
+            # A savepoint: the merge goes on after a failure caught here.
+            with model.DB.atomic():
+                link_model.update(**changed).where(
+                    (link_model.source == survivor.source_id)
+                    & (link_model.target == survivor.target_id)).execute()
     except Exception as exc:
         if not model.DB.connection().in_transaction or (
                 model.is_file_error(exc) and not model.is_lock_error(exc)):
@@ -354,28 +356,30 @@ def _absorb_link(survivor, doomed, lock_sink=None) -> None:
 # The rows that go with the pages of `gone`, one line each, by page. A row that
 # ties two of these pages is given once, so that a sum counts rows.
 _LOSSES = {
-    'media_lost': 'SELECT expression_id AS page FROM media WHERE expression_id IN gone',
+    'media_lost': 'SELECT expression_id AS page FROM media'
+                  ' WHERE expression_id IN (SELECT id FROM gone)',
     'paragraphs_lost': 'SELECT expression_id AS page FROM paragraph'
-                       ' WHERE expression_id IN gone',
+                       ' WHERE expression_id IN (SELECT id FROM gone)',
     'embeddings_lost': 'SELECT p.expression_id AS page FROM paragraph p'
                        ' JOIN paragraph_embedding e ON e.paragraph_id = p.id'
-                       ' WHERE p.expression_id IN gone',
+                       ' WHERE p.expression_id IN (SELECT id FROM gone)',
     'similarities_lost': 'SELECT s.expression_id AS page FROM paragraph s'
                          ' JOIN paragraph_similarity x ON x.source_paragraph_id = s.id'
-                         ' WHERE s.expression_id IN gone'
+                         ' WHERE s.expression_id IN (SELECT id FROM gone)'
                          ' UNION ALL SELECT t.expression_id FROM paragraph t'
                          ' JOIN paragraph_similarity x ON x.target_paragraph_id = t.id'
                          ' JOIN paragraph s ON s.id = x.source_paragraph_id'
-                         ' WHERE t.expression_id IN gone'
-                         ' AND s.expression_id NOT IN gone',
+                         ' WHERE t.expression_id IN (SELECT id FROM gone)'
+                         ' AND s.expression_id NOT IN (SELECT id FROM gone)',
     'tagged_lost': 'SELECT expression_id AS page FROM taggedcontent'
-                   ' WHERE expression_id IN gone',
+                   ' WHERE expression_id IN (SELECT id FROM gone)',
     # Not lost by cascade: a merge moves them first, or drops them when the
     # canonical page has them already.
     'links_touched': 'SELECT source_id AS page FROM expressionlink'
-                     ' WHERE source_id IN gone'
+                     ' WHERE source_id IN (SELECT id FROM gone)'
                      ' UNION ALL SELECT target_id FROM expressionlink'
-                     ' WHERE target_id IN gone AND source_id NOT IN gone',
+                     ' WHERE target_id IN (SELECT id FROM gone)'
+                     ' AND source_id NOT IN (SELECT id FROM gone)',
 }
 
 
@@ -474,8 +478,10 @@ def _merge_one(duplicate: model.Expression,
         " found_at) SELECT ?, searchquery_id, depth, found_at"
         " FROM expressionquery WHERE expression_id = ? AND true"
         " ON CONFLICT (expression_id, searchquery_id) DO UPDATE SET"
-        " depth = min(depth, excluded.depth),"
-        " found_at = min(found_at, excluded.found_at)",
+        " depth = CASE WHEN excluded.depth < expressionquery.depth"
+        " THEN excluded.depth ELSE expressionquery.depth END,"
+        " found_at = CASE WHEN excluded.found_at < expressionquery.found_at"
+        " THEN excluded.found_at ELSE expressionquery.found_at END",
         (canonical.id, duplicate.id))
 
     duplicate.delete_instance()  # CASCADE on Media/Paragraph

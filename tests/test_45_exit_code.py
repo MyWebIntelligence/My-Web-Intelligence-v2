@@ -315,8 +315,7 @@ class TestDbSetupRefusal:
                                fresh_db["core"])
         path = m.DB.database
         monkeypatch.chdir(os.path.dirname(path))
-        m.DB.close()
-        m.DB.init(os.path.basename(path), pragmas=m.SQLITE_PRAGMAS)
+        m.use_database(os.path.basename(path))
         prompts = []
         monkeypatch.setattr(controller.core, "confirm",
                             lambda msg: prompts.append(msg) or False,
@@ -324,8 +323,7 @@ class TestDbSetupRefusal:
         try:
             ret = controller.DbController.setup(core.Namespace())
         finally:
-            m.DB.close()
-            m.DB.init(path, pragmas=m.SQLITE_PRAGMAS)
+            m.use_database(path)
 
         assert ret == 0
         assert len(prompts) == 1
@@ -343,7 +341,7 @@ class TestRealProcessExitCodes:
         controller, core = fresh_db["controller"], fresh_db["core"]
         controller.LandController.create(
             core.Namespace(name="a09_success_land", desc="d", lang=["fr"]))
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'list', '--name=a09_success_land'], db_path)
 
@@ -352,7 +350,7 @@ class TestRealProcessExitCodes:
         assert 'Traceback' not in proc.stderr
 
     def test_business_failure_exits_one(self, fresh_db):
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'list', '--name=a09_absent'], db_path)
 
@@ -365,7 +363,7 @@ class TestRealProcessExitCodes:
                                fresh_db["core"])
         controller.LandController.create(
             core.Namespace(name="a09_twice", desc="d", lang=["fr"]))
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'create', '--name=a09_twice', '--desc=e'],
                          db_path)
@@ -382,7 +380,7 @@ class TestRealProcessExitCodes:
                                fresh_db["core"])
         controller.LandController.create(
             core.Namespace(name="a09_cancel", desc="d", lang=["fr"]))
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'delete', '--name=a09_cancel'], db_path,
                          stdin='n\n')
@@ -398,7 +396,7 @@ class TestRealProcessExitCodes:
                                fresh_db["core"])
         controller.LandController.create(
             core.Namespace(name="a09_no_input", desc="d", lang=["fr"]))
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'delete', '--name=a09_no_input'], db_path,
                          stdin='')
@@ -414,7 +412,7 @@ class TestRealProcessExitCodes:
                                fresh_db["core"])
         controller.LandController.create(
             core.Namespace(name="a09_forced", desc="d", lang=["fr"]))
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'delete', '--name=a09_forced', '--force'],
                          db_path, stdin='')
@@ -435,7 +433,7 @@ class TestRealProcessExitCodes:
         m.DB.execute_sql(
             "DELETE FROM schema_migrations WHERE version ="
             " (SELECT MAX(version) FROM schema_migrations)")
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'list', '--name=a09_lagging'], db_path)
 
@@ -522,7 +520,7 @@ class TestRealProcessExitCodes:
         assert files() == before
 
     def test_argparse_usage_error_still_exits_two(self, fresh_db):
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(['land', 'list', '--not-an-option'], db_path)
 
@@ -544,7 +542,7 @@ class TestRealProcessExitCodes:
     def test_engine_usage_error_exits_two(self, fresh_db, argv, message):
         """The engine's own usage errors join argparse's code: one line on
         stderr, the engine's message, and no traceback."""
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         proc = _run_mywi(argv, db_path)
 
@@ -553,7 +551,7 @@ class TestRealProcessExitCodes:
 
     def test_near_miss_of_version_is_a_usage_error(self, fresh_db):
         """Only the exact token `--version` is answered ahead of argparse."""
-        db_path = os.path.join(str(fresh_db["data_dir"]), "mwi.db")
+        db_path = fresh_db["model"].DB.database
 
         # Behind a complete command, so that the usage error is about the
         # token and not about a missing object and verb.
