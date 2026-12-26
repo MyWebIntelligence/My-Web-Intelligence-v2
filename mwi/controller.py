@@ -12,6 +12,7 @@ from datetime import datetime
 
 from peewee import JOIN, IntegrityError, OperationalError, fn
 import aiohttp
+import requests
 
 import settings
 from . import core
@@ -2843,8 +2844,8 @@ class EmbeddingController:
                 provider, the other paragraphs wait for the next run.
 
         Returns:
-            int: 1 if generation completed successfully, 0 if land not found
-                or if 'maxtexts' is no count.
+            int: 1 if generation completed successfully, 0 if land not found,
+                if 'maxtexts' is no count, or if the provider does not answer.
 
         Notes:
             Uses the embedding provider specified in settings (fake, http,
@@ -2868,8 +2869,14 @@ class EmbeddingController:
                 return 0
             max_texts = int(max_texts)
         from .embedding_pipeline import generate_embeddings_for_paragraphs
-        created_p, created_e = generate_embeddings_for_paragraphs(
-            land, limit_expressions=limit or None, max_texts=max_texts)
+        try:
+            created_p, created_e = generate_embeddings_for_paragraphs(
+                land, limit_expressions=limit or None, max_texts=max_texts)
+        except requests.RequestException as e:
+            print(f'[embedding generate] the provider "{settings.embed_provider}" gave no '
+                  f'vectors: {redact_text(e)}')
+            print('The vectors already computed are kept: run the command again to go on.')
+            return 0
         print(f"Paragraphs created: {created_p}, embeddings created: {created_e}")
         return 1
 

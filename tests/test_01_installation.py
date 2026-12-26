@@ -385,6 +385,7 @@ class TestSettingsTemplateEnvironment:
     NUMERIC = (
         ("MWI_MERCURY_TIMEOUT", "mercury_timeout", 60),
         ("MWI_OPENROUTER_TIMEOUT", "openrouter_timeout", 15),
+        ("MWI_EMBED_TIMEOUT", "embed_timeout", 120),
         ("MWI_OPENROUTER_MIN_CHARS", "openrouter_readable_min_chars", 140),
         ("MWI_OPENROUTER_MAX_CHARS", "openrouter_readable_max_chars", 12000),
         ("MWI_OPENROUTER_MAX_WORDS", "openrouter_readable_max_words", 1000),

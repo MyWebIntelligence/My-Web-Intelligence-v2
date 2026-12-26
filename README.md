@@ -1897,7 +1897,7 @@ Typical flow
 ## Settings (Key Reference)
 - Embeddings (bi‑encoder):
   - `embed_provider`: 'fake' | 'http' | 'openai' | 'mistral' | 'gemini' | 'huggingface' | 'ollama'
-  - `embed_model_name`, `embed_batch_size`, `embed_min_paragraph_chars`, `embed_max_paragraph_chars`
+  - `embed_model_name`, `embed_batch_size`, `embed_timeout`, `embed_min_paragraph_chars`, `embed_max_paragraph_chars`
   - `embed_similarity_method`: 'cosine' | 'cosine_lsh'
   - `embed_similarity_threshold` (for cosine‑based methods)
 - ANN recall and NLI:
@@ -2469,6 +2469,7 @@ Key variables in `settings.py`:
 - `embed_api_url`: URL for generic HTTP provider (POST {"model": name, "input": [texts...]})
 - `embed_model_name`: model label stored alongside vectors
 - `embed_batch_size`: batch size when calling the provider
+- `embed_timeout`: seconds the provider has to answer one request (default 120), the loading of a local model included
 - `embed_min_paragraph_chars` / `embed_max_paragraph_chars`: paragraph length bounds
 - `embed_similarity_threshold` / `embed_similarity_method`: similarity gate and method
   

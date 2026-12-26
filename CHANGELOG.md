@@ -43,6 +43,10 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   fixed order**, that of the dictionary. The query had none: a new index could
   have changed the prompt of a corpus.
 - `land list` counts as one a term that holds a comma.
+- **`embedding generate` waits two minutes for its provider**, no longer the 10 seconds
+  of a page to crawl: a model served by Ollama takes longer to load, and each try
+  gave it up half-way. `embed_timeout` (`MWI_EMBED_TIMEOUT`) sets the delay. A provider
+  that does not answer ends the command with its reason, exit 1, without a Python trace.
 
 ### Changed — exports
 

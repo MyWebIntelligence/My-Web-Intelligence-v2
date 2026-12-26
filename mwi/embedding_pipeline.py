@@ -35,6 +35,12 @@ _Passage = Tuple[int, int, str, Sequence[float]]
 PROVIDERS = ('fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama')
 
 
+def _timeout() -> float:
+    """The seconds a provider has to answer: a model served on the machine may take
+    longer than a page to crawl, to load first, then to read a long passage."""
+    return getattr(settings, 'embed_timeout', 120)  # absent from an older settings.py
+
+
 def _clean_text(s: str) -> str:
     """Clean and normalize text by collapsing whitespace.
 
@@ -147,7 +153,7 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
         settings.embed_api_url,
         json=payload,
         headers=headers,
-        timeout=settings.default_timeout)
+        timeout=_timeout())
     resp.raise_for_status()
     data = resp.json()
     items = data.get("data") or []
@@ -173,7 +179,7 @@ def _openai_embed(texts: List[str]) -> List[List[float]]:
         "Content-Type": "application/json",
     }
     payload = {"model": settings.embed_model_name, "input": texts}
-    resp = requests.post(url, json=payload, headers=headers, timeout=settings.default_timeout)
+    resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json().get("data", [])
     return [item.get("embedding", []) for item in data]
@@ -198,7 +204,7 @@ def _mistral_embed(texts: List[str]) -> List[List[float]]:
         "Content-Type": "application/json",
     }
     payload = {"model": settings.embed_model_name, "input": texts}
-    resp = requests.post(url, json=payload, headers=headers, timeout=settings.default_timeout)
+    resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json().get("data", [])
     return [item.get("embedding", []) for item in data]
@@ -251,7 +257,7 @@ def _gemini_embed(texts: List[str]) -> List[List[float]]:
     payload: Dict[str, Any] = {"requests": reqs}
     headers = {_GEMINI_KEY_HEADER: settings.embed_gemini_api_key}
     with _GeminiSession() as session:
-        resp = session.post(url, json=payload, headers=headers, timeout=settings.default_timeout)
+        resp = session.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     embeddings = resp.json().get("embeddings", [])
     # each item: {"values": [..]}
@@ -281,7 +287,7 @@ def _huggingface_embed(texts: List[str]) -> List[List[float]]:
         "Content-Type": "application/json",
     }
     payload = {"inputs": texts}
-    resp = requests.post(url, json=payload, headers=headers, timeout=settings.default_timeout)
+    resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json()
     # HF returns list for single/ multi: we normalize to list-of-vectors
@@ -317,7 +323,7 @@ def _ollama_embed(texts: List[str]) -> List[List[float]]:
     out: List[List[float]] = []
     for t in texts:
         payload = {"model": settings.embed_model_name, "prompt": t}
-        resp = requests.post(url, json=payload, timeout=settings.default_timeout)
+        resp = requests.post(url, json=payload, timeout=_timeout())
         resp.raise_for_status()
         vec = resp.json().get("embedding", [])
         out.append(vec)

@@ -227,6 +227,63 @@ class TestVectorIsComputedOncePerText:
         assert created == 2
         assert embedded == 0
 
+    def test_a_silent_provider_ends_the_command_with_its_reason(
+            self, fresh_db, monkeypatch, capsys):
+        import requests
+        import settings
+        from argparse import Namespace
+        m, pipeline = fresh_db["model"], _fake_provider(monkeypatch)
+        controller = fresh_db["controller"]
+        monkeypatch.setattr(settings, "embed_batch_size", 1)
+        land, _ = _land_with_pages(fresh_db, "vec_silent", [SHARED, OTHER])
+        real, calls = pipeline._embed_texts, []
+
+        def silent_the_second_time(texts):
+            calls.append(texts)
+            if len(calls) == 2:
+                raise requests.exceptions.ReadTimeout("http://u:secret@host/ timed out")
+            return real(texts)
+
+        monkeypatch.setattr(pipeline, "_embed_texts", silent_the_second_time)
+        args = Namespace(name="vec_silent", limit=None, maxtexts=None)
+
+        assert controller.EmbeddingController.generate(args) == 0
+        out = capsys.readouterr().out
+        assert "timed out" in out and "run the command again" in out
+        assert "secret" not in out
+        assert m.ParagraphEmbedding.select().count() == 1
+
+        assert controller.EmbeddingController.generate(args) == 1
+        assert m.ParagraphEmbedding.select().count() == 2
+        assert len(calls) == 3
+
+    @pytest.mark.parametrize("configured, expected", [(None, 120), (45, 45)])
+    @pytest.mark.parametrize("provider", [
+        "http", "openai", "mistral", "gemini", "huggingface", "ollama"])
+    def test_the_provider_has_its_own_delay(self, monkeypatch, provider,
+                                            configured, expected):
+        """Not the delay of a page being crawled: a model takes longer to load."""
+        import requests
+        import settings
+        from mwi import embedding_pipeline as pipeline
+        monkeypatch.setattr(settings, "embed_provider", provider)
+        monkeypatch.setattr(settings, "embed_api_url", "http://host/", raising=False)
+        monkeypatch.setattr(settings, "default_timeout", 10)
+        monkeypatch.delattr(settings, "embed_timeout", raising=False)
+        if configured is not None:
+            monkeypatch.setattr(settings, "embed_timeout", configured, raising=False)
+        given = []
+
+        def send(self, request, **kwargs):
+            given.append(kwargs["timeout"])
+            raise requests.exceptions.ConnectionError("stop here")
+
+        monkeypatch.setattr(requests.Session, "send", send)
+
+        with pytest.raises(requests.exceptions.ConnectionError):
+            pipeline._embed_texts(["text"])
+        assert given == [expected]
+
 
 class TestVerbatimMethod:
     """D-2: identical text is a pair, but under its own method."""
