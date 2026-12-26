@@ -9,7 +9,7 @@
 # bloque : `make lint`.
 #
 # Ce que ce workflow bloque (décision D-7 du 2026-09-18, étendue le 2026-09-19) :
-#   - la suite de tests (Python 3.10, 3.11 et 3.12) ;
+#   - la suite de tests (Python 3.10, 3.11 et 3.12), et la même sur PostgreSQL ;
 #   - `make lint` (`flake8 --select=E9,F63,F7,F82` : syntaxe invalide, nom non
 #     défini, comparaison impossible) et `make lint-all` (flake8 complet), sous 3.12 ;
 #   - `make typecheck` (mypy), sous 3.10, le plancher qu'il vérifie.
@@ -169,21 +169,63 @@ jobs:
           -m "not (serpapi or seorank or openrouter or mercury or playwright or integration)"
           --cov=mwi --cov-report=term-missing --cov-report=xml
 
+  # --- Les mêmes tests, sur un corpus PostgreSQL -----------------------------
+  # `MWI_TEST_ENGINE=postgresql` : chaque test ouvre un schéma neuf du service
+  # au lieu d'un fichier SQLite. L'image est celle que le README nomme : la
+  # changer se fait dans les deux.
+  tests-postgresql:
+    name: Tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST --locale=C.UTF-8
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Installer uv (+ cache)
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+          version: "0.11.23"
+          python-version: "3.11"
+
+      - name: Synchroniser l'environnement (base + dev, gelé sur uv.lock)
+        run: uv sync --locked
+
+      - name: Générer la configuration locale
+        run: cp settings-example.py settings.py
+
+      - name: Pré-télécharger les données NLTK (tokenisation déterministe)
+        run: uv run python -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)"
+
+      - name: Tests
+        env:
+          MWI_TEST_PG_DSN: host=127.0.0.1 user=postgres password=ci dbname=postgres
+        run: make test-postgresql
+
   # --- Agrégateur : cible unique pour la "branch protection" ----------------
   # Avec une matrice, exiger ce seul job en "required status check" suffit ;
   # il échoue si lint, types OU n'importe quel job de la matrice échoue.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [lint, types, tests]
+    needs: [lint, types, tests, tests-postgresql]
     runs-on: ubuntu-latest
     steps:
       - name: Vérifier que les jobs requis sont verts
         run: |
           if [ "${{ needs.lint.result }}" != "success" ] \
              || [ "${{ needs.types.result }}" != "success" ] \
-             || [ "${{ needs.tests.result }}" != "success" ]; then
-            echo "Un job requis a échoué (lint=${{ needs.lint.result }}, types=${{ needs.types.result }}, tests=${{ needs.tests.result }})."
+             || [ "${{ needs.tests.result }}" != "success" ] \
+             || [ "${{ needs.tests-postgresql.result }}" != "success" ]; then
+            echo "Un job requis a échoué (lint=${{ needs.lint.result }}, types=${{ needs.types.result }}, tests=${{ needs.tests.result }}, postgresql=${{ needs.tests-postgresql.result }})."
             exit 1
           fi
           echo "Tous les jobs requis sont verts."
