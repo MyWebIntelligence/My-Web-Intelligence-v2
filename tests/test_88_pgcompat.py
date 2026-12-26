@@ -402,6 +402,31 @@ class TestOpening:
         caller.execute("COMMIT")
         caller.close()
 
+    def test_a_server_that_proves_nothing_never_gets_the_password_in_clear(self):
+        """Any machine that answers at the address could ask for it."""
+        said = []
+
+        def ask(listener):
+            for _ in range(1):
+                link, _ = listener.accept()
+                with link:
+                    link.settimeout(3)
+                    link.recv(8)  # The client offers to encrypt.
+                    link.sendall(b"N")
+                    link.recv(1024)  # The account and the database.
+                    link.sendall(b"R" + (8).to_bytes(4, "big") + (3).to_bytes(4, "big"))
+                    said.append(link.recv(1024))
+
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            server = {"host": "127.0.0.1", "port": listener.getsockname()[1],
+                      "user": "u", "dbname": "d", "password": "hidden-word"}
+            asked = threading.Thread(target=ask, args=(listener,), daemon=True)
+            asked.start()
+            with pytest.raises(sqlite3.OperationalError):
+                pgcompat.open_server(server)
+            asked.join(10)
+        assert said == [b""] * 1
+
     def test_a_server_that_does_not_answer(self, tmp_path):
         servers = tmp_path / "s.json"
         servers.write_text(json.dumps({"servers": {"x": {

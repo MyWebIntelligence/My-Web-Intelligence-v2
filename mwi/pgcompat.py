@@ -776,6 +776,17 @@ _PATIENCE = {
 }
 
 
+def guarded(server: Mapping[str, Any]) -> dict[str, Any]:
+    """The entry of a server, with what its password may meet.
+
+    A server that proves nothing of itself never gets it in clear, encrypted link or not:
+    any machine that answers at the address could ask for it.
+    """
+    if server.get("sslmode") in ("verify-ca", "verify-full"):
+        return dict(server)
+    return {**server, "require_auth": "!password"}
+
+
 def open_server(
     server: Mapping[str, Any],
     schema: str | None = None,
@@ -796,7 +807,7 @@ def open_server(
     }
     try:
         raw = psycopg.connect(
-            **{**_PATIENCE, "application_name": "mwi", **server},
+            **{**_PATIENCE, "application_name": "mwi", **guarded(server)},
             options=" ".join(f"-c {name}={value}" for name, value in settings.items()),
             client_encoding="UTF8",
             autocommit=True,
