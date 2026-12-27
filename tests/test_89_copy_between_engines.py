@@ -394,12 +394,16 @@ def test_a_signal_the_caller_ignores_stays_ignored(corpus, pg_corpus):
     assert found.returncode == 0, found.stdout + found.stderr
 
 
-@pytest.mark.parametrize('end', ['there', 'undone', 'unknown', 'taken'])
+@pytest.mark.parametrize('end', ['there', 'undone', 'unknown', 'files', 'closed', 'threads', 'taken'])
 def test_the_answer_of_the_last_step_is_lost(corpus, pg_corpus, monkeypatch, capsys, end):
     """The server may have kept the copy, or not: it is asked, never guessed."""
     model = corpus['model']
     model.Expression.update(title='a\x00b').where(model.Expression.id == 1).execute()
     execute = pgcompat.Cursor.execute
+    no_error_of_the_corpus = {
+        'files': OSError(24, 'Too many open files'),
+        'closed': psycopg.OperationalError('the connection is closed'),
+        'threads': RuntimeError("can't start new thread")}
 
     def cut(self, statement, parameters=None):
         if statement != 'COMMIT':
@@ -417,6 +421,11 @@ def test_the_answer_of_the_last_step_is_lost(corpus, pg_corpus, monkeypatch, cap
                 raise sqlite3.OperationalError('no answer')
             patched.setattr(pgcompat, 'open_descriptor', silent)
             patched.setattr(transfer.time, 'sleep', lambda seconds: None)
+        if end in no_error_of_the_corpus:
+            def failed(*_args, **_options):
+                raise no_error_of_the_corpus[end]
+            patched.setattr(transfer, '_cut_after', failed)
+            patched.setattr(transfer, 'VERDICT', 0.1)
         raise pgcompat.translated(psycopg.OperationalError('the connection is closed'))
 
     with monkeypatch.context() as patched:
@@ -426,10 +435,10 @@ def test_the_answer_of_the_last_step_is_lost(corpus, pg_corpus, monkeypatch, cap
     connection = opened(pg_corpus)
     kept = connection.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0]
     connection.close()
-    assert (done, bool(kept)) == {
-        'there': (1, True), 'undone': (0, False), 'unknown': (0, True), 'taken': (0, True)}[end]
-    assert os.path.exists(pg_corpus + '.rejects.csv') == (end in ('there', 'unknown'))
-    assert ('nobody can tell' in said) == (end == 'unknown')
+    untold = end == 'unknown' or end in no_error_of_the_corpus
+    assert (done, bool(kept)) == (int(end == 'there'), end != 'undone')
+    assert os.path.exists(pg_corpus + '.rejects.csv') == (end == 'there' or untold)
+    assert ('nobody can tell' in said) == untold
     assert ('Report: ' in said) == (end == 'there')
     assert model.DB.database == corpus['path']
 

@@ -587,12 +587,14 @@ class _PostgresqlTarget:
         """Is the copy there, after a COMMIT without an answer? None: nobody can tell.
 
         The server is asked about this very transaction. Tables in the schema
-        prove nothing: another copy may have filled it since.
+        prove nothing: another copy may have filled it since. No error leaves
+        here: it would pass for that of the copy, and take away the list of what
+        changed.
         """
         from . import pgcompat
         end = time.monotonic() + VERDICT
         while time.monotonic() < end:
-            with contextlib.suppress(sqlite3.Error), closing(
+            with contextlib.suppress(Exception), closing(
                     pgcompat.open_descriptor(self.path)) as connection, _cut_after(
                     connection, 5):
                 status = connection.execute(
