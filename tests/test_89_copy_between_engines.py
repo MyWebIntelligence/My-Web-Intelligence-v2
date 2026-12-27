@@ -434,6 +434,51 @@ def test_the_answer_of_the_last_step_is_lost(corpus, pg_corpus, monkeypatch, cap
     assert model.DB.database == corpus['path']
 
 
+def test_a_connection_that_closes_badly_takes_nothing_back(
+        corpus, pg_corpus, monkeypatch, capsys):
+    """The copy is there from the COMMIT on: it is told so, with the list of what changed."""
+    model = corpus['model']
+    model.Expression.update(title='a\x00b').where(model.Expression.id == 1).execute()
+    publish, close = transfer._PostgresqlTarget.publish, pgcompat.Connection.close
+
+    def closes_badly(self):
+        close(self)
+        raise pgcompat.translated(psycopg.OperationalError('the connection is closed'))
+
+    def published(self):
+        with monkeypatch.context() as patched:
+            patched.setattr(pgcompat.Connection, 'close', closes_badly)
+            publish(self)
+
+    monkeypatch.setattr(transfer._PostgresqlTarget, 'publish', published)
+    assert copy_to(pg_corpus) == 1
+    told = report(capsys)
+    assert (told['changed'], told['rejects']) == (1, pg_corpus + '.rejects.csv')
+    assert os.path.exists(told['rejects'])
+    assert model.DB.database == corpus['path']
+
+
+def test_a_file_that_cannot_take_its_name_leaves_no_list(
+        corpus, pg_corpus, tmp_path, monkeypatch, capsys):
+    """The other way, the copy is there only once it has its name."""
+    assert copy_to(pg_corpus) == 1
+    connection = opened(pg_corpus)
+    connection.execute('CREATE TABLE "of_another" (id BIGINT)')
+    connection.close()
+    corpus['model'].use_database(pg_corpus)
+
+    def full(*_args):
+        raise OSError('no space left')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(transfer.os, 'link', full)
+        patched.setattr(transfer.os, 'rename', full)
+        assert copy_to(tmp_path / 'back.db') == 0
+    said = capsys.readouterr().out
+    assert 'not of this program' in said and 'no space left' in said
+    assert not [name for name in os.listdir(tmp_path) if name.startswith('back.db')]
+
+
 @pytest.mark.parametrize('hurried', [False, True])
 @pytest.mark.parametrize('answered', [False, True])
 def test_a_server_silent_at_the_last_step_does_not_hold_the_copy(

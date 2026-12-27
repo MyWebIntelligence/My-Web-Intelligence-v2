@@ -572,7 +572,10 @@ class _PostgresqlTarget:
         self.connection.execute('ANALYZE %s' % ', '.join('"%s"' % name for name in known))
 
     def publish(self) -> None:
-        model.DB.close()
+        """Nothing but an end: the COMMIT published the copy, a connection that
+        closes badly takes nothing back."""
+        with contextlib.suppress(sqlite3.Error, peewee.DatabaseError):
+            model.DB.close()
 
     def last_step(self) -> ContextManager[Callable[[], None]]:
         """Before the COMMIT: the number that tells later what became of it."""
@@ -750,6 +753,8 @@ def copy(args: core.Namespace) -> int:
                     ) from exc
                 if not landed:
                     raise
+            if on_server:
+                undoing.pop_all()  # The copy is there: the list stays with it.
             target.publish()
             undoing.pop_all()
     except (Refused, OSError, sqlite3.Error, peewee.DatabaseError, _Stopped) as exc:
