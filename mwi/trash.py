@@ -834,7 +834,10 @@ def _compact(con: sqlite3.Connection) -> tuple[int, int]:
         return compact(con)
     print('Compacting: the base takes no writing until the end', flush=True)
     path = _file(con)
-    before = os.path.getsize(path)
+    # Counted in pages: the last ones written may still be in the journal, not in the file.
+    pages, size = (con.execute('PRAGMA ' + name).fetchone()[0]
+                   for name in ('page_count', 'page_size'))
+    before = pages * size
     # The index keeps the words of the removed pages until its parts merge.
     if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'expression_fts'").fetchone():
         with transaction(con):
