@@ -121,6 +121,41 @@ def _fake_embed(texts: List[str]) -> List[List[float]]:
     return vecs
 
 
+def _in_order(items: List[Dict[str, Any]], asked: int) -> List[List[float]]:
+    """The vectors in the order of the texts, an empty one where none came.
+
+    An answer numbers its vectors, and may give them in another order or leave
+    one out. Without a number of its own for each, they come in their order.
+    """
+    vectors = [item.get("embedding") or [] for item in items]
+    places = [place for item in items
+              if isinstance(place := item.get("index"), int) and 0 <= place < asked]
+    if len(set(places)) < len(items):
+        return vectors
+    ordered: List[List[float]] = [[] for _ in range(asked)]
+    for place, vector in zip(places, vectors):
+        ordered[place] = vector
+    return ordered
+
+
+def _http_headers() -> Dict[str, str]:
+    """The headers of the settings: a mapping, or its JSON text.
+
+    Raises:
+        RuntimeError: If they cannot be read. Their value is not told: it
+            usually holds a key.
+    """
+    headers = settings.embed_http_headers or {}
+    if isinstance(headers, str):
+        try:
+            headers = json.loads(headers)
+        except ValueError:
+            headers = None
+    if not isinstance(headers, dict):
+        raise RuntimeError("embed_http_headers is neither a mapping nor the JSON text of one")
+    return dict(headers)
+
+
 def _http_embed(texts: List[str]) -> List[List[float]]:
     """Call a generic HTTP embedding API.
 
@@ -131,33 +166,25 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
         List of embedding vectors from the API.
 
     Raises:
-        RuntimeError: If embed_api_url is not configured.
+        RuntimeError: If embed_api_url is not configured, or
+            embed_http_headers cannot be read.
         requests.HTTPError: If the API request fails.
 
     Note:
-        Expects JSON response: {"data": [{"embedding": [...]}, ...]}.
+        Expects JSON response: {"data": [{"index": 0, "embedding": [...]}, ...]},
+        where "index" may be missing.
     """
     if not settings.embed_api_url:
         raise RuntimeError("embed_api_url is not configured")
     payload = {"model": settings.embed_model_name, "input": texts}
-    headers = {}
-    # allow custom headers mapping from settings
-    try:
-        if isinstance(settings.embed_http_headers, str):
-            headers = json.loads(settings.embed_http_headers)
-        elif isinstance(settings.embed_http_headers, dict):
-            headers = dict(settings.embed_http_headers)
-    except Exception:
-        headers = {}
     resp = requests.post(
         settings.embed_api_url,
         json=payload,
-        headers=headers,
+        headers=_http_headers(),
         timeout=_timeout())
     resp.raise_for_status()
     data = resp.json()
-    items = data.get("data") or []
-    return [it.get("embedding", []) for it in items]
+    return _in_order(data.get("data") or [], len(texts))
 
 
 def _openai_embed(texts: List[str]) -> List[List[float]]:
@@ -182,7 +209,7 @@ def _openai_embed(texts: List[str]) -> List[List[float]]:
     resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json().get("data", [])
-    return [item.get("embedding", []) for item in data]
+    return _in_order(data, len(texts))
 
 
 def _mistral_embed(texts: List[str]) -> List[List[float]]:
@@ -207,7 +234,7 @@ def _mistral_embed(texts: List[str]) -> List[List[float]]:
     resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json().get("data", [])
-    return [item.get("embedding", []) for item in data]
+    return _in_order(data, len(texts))
 
 
 _GEMINI_KEY_HEADER = "x-goog-api-key"
@@ -502,7 +529,8 @@ def _known_vectors(hashes: List[str]) -> Dict[str, Tuple[str, float]]:
                   on=(model.ParagraphEmbedding.paragraph == model.Paragraph.id))
             .where((model.Paragraph.text_hash.in_(list(set(hashes)))) &
                    (model.ParagraphEmbedding.model_name ==
-                    settings.embed_model_name)))
+                    settings.embed_model_name) &
+                   (model.ParagraphEmbedding.embedding != '[]')))
     for row in rows.iterator():
         known.setdefault(row.paragraph.text_hash,
                          (row.embedding, row.norm or 1.0))
@@ -526,6 +554,8 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
         Computes L2 norm and stores embeddings as JSON in database.
         A text already vectorised with the same model is NOT sent to the
         provider again; its stored vector is copied onto the new occurrence.
+        A paragraph deleted while the provider answered, or that another
+        command has just served, is left out: the others are kept.
     """
     known = _known_vectors(hashes)
     # One text per missing hash (a batch can carry the same text twice).
@@ -539,7 +569,10 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
     if todo:
         # zip() truncates when the provider returns fewer vectors than asked,
         # exactly as before: the surplus paragraphs simply stay unembedded.
+        # An empty vector is none: kept, it would never be asked for again.
         for h, vec in zip(list(todo), _embed_texts(list(todo.values()))):
+            if not vec:
+                continue
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             known[h] = (json.dumps(vec), norm)
 
@@ -551,12 +584,16 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
                 continue
             payload, norm = item
             if not model.ParagraphEmbedding.get_or_none(model.ParagraphEmbedding.paragraph == pid):
-                model.ParagraphEmbedding.create(
-                    paragraph=pid,
-                    embedding=payload,
-                    norm=norm,
-                    model_name=settings.embed_model_name,
-                )
+                try:
+                    with model.DB.atomic():
+                        model.ParagraphEmbedding.create(
+                            paragraph=pid,
+                            embedding=payload,
+                            norm=norm,
+                            model_name=settings.embed_model_name,
+                        )
+                except IntegrityError:
+                    continue
                 created += 1
     return created, len(todo)
 

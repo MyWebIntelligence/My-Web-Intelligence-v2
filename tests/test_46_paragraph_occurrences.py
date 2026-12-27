@@ -285,6 +285,120 @@ class TestVectorIsComputedOncePerText:
         assert given == [expected]
 
 
+class TestAnswerOfTheProvider:
+    """A vector goes to its own text, or nowhere: a wrong one is never seen again."""
+
+    #: As a paragraph keeps them.
+    ONE, TWO = SHARED.strip(), OTHER.strip()
+
+    @staticmethod
+    def _answers(monkeypatch, *answers, provider="http"):
+        """The provider gives these answers, one a call; return the texts it was sent."""
+        import requests
+        import settings
+        pipeline = _fake_provider(monkeypatch)
+        monkeypatch.setattr(settings, "embed_provider", provider)
+        monkeypatch.setattr(settings, "embed_api_url", "http://host/", raising=False)
+        monkeypatch.setattr(settings, "embed_http_headers", {}, raising=False)
+        sent, left = [], list(answers)
+
+        def post(url, json, **kwargs):
+            sent.append(json["input"])
+            answer = requests.Response()
+            answer.status_code = 200
+            answer.json = lambda: {"data": left.pop(0)}
+            return answer
+
+        monkeypatch.setattr(requests, "post", post)
+        return pipeline, sent
+
+    @staticmethod
+    def _stored(m):
+        return {row.paragraph.text: row.embedding for row in m.ParagraphEmbedding.select()}
+
+    @pytest.mark.parametrize("provider", ["http", "openai", "mistral"])
+    def test_the_numbers_of_the_answer_give_the_order(self, monkeypatch, provider):
+        pipeline, _ = self._answers(monkeypatch, [
+            {"index": 2, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}],
+            provider=provider)
+        assert pipeline._embed_texts(["a", "b", "c"]) == [[1, 0], [], [0, 2]]
+
+    @pytest.mark.parametrize("numbers", [(None, None), (0, 0), (1, 2)])
+    def test_an_answer_not_numbered_from_zero_keeps_its_order(self, monkeypatch, numbers):
+        pipeline, _ = self._answers(monkeypatch, [
+            {"index": numbers[0], "embedding": [1, 0]},
+            {"index": numbers[1], "embedding": [0, 1]}])
+        assert pipeline._embed_texts(["a", "b"]) == [[1, 0], [0, 1]]
+
+    @pytest.mark.parametrize("nothing", [[], None])
+    def test_an_empty_vector_is_not_kept_and_is_asked_again(self, fresh_db, monkeypatch,
+                                                            nothing):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(
+            monkeypatch,
+            [{"index": 0, "embedding": nothing}, {"index": 1, "embedding": [0, 1]}],
+            [{"index": 0, "embedding": [1, 0]}])
+        land, _ = _land_with_pages(fresh_db, "vec_hole", [self.ONE, self.TWO])
+
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (2, 1)
+        assert self._stored(m) == {self.TWO: "[0, 1]"}
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 1)
+        assert self._stored(m) == {self.ONE: "[1, 0]", self.TWO: "[0, 1]"}
+        assert sent == [[self.ONE, self.TWO], [self.ONE]]
+
+    def test_an_empty_vector_kept_before_is_not_copied(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(monkeypatch, [], [{"index": 0, "embedding": [1, 0]}])
+        land_a, _ = _land_with_pages(fresh_db, "vec_old", [self.ONE])
+        assert pipeline.generate_embeddings_for_paragraphs(land_a) == (1, 0)
+        m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
+                                    model_name=pipeline.settings.embed_model_name)
+        land_b, _ = _land_with_pages(fresh_db, "vec_new", [self.ONE])
+
+        assert pipeline.generate_embeddings_for_paragraphs(land_b) == (1, 1)
+        assert sent == [[self.ONE], [self.ONE]]
+
+    def test_a_passage_deleted_meanwhile_loses_no_other(self, fresh_db, monkeypatch):
+        """The provider takes minutes: a page may go while it answers."""
+        m = fresh_db["model"]
+        pipeline = _fake_provider(monkeypatch)
+        land, _ = _land_with_pages(fresh_db, "vec_gone", [self.ONE, self.TWO])
+        real = pipeline._embed_texts
+
+        def deleted_meanwhile(texts):
+            m.Paragraph.delete().where(m.Paragraph.text == self.ONE).execute()
+            return real(texts)
+
+        monkeypatch.setattr(pipeline, "_embed_texts", deleted_meanwhile)
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (2, 1)
+        assert list(self._stored(m)) == [self.TWO]
+
+    @pytest.mark.parametrize("written", ['{"Authorization": "Bearer s3cret"', '["s3cret"]', 3])
+    def test_headers_that_cannot_be_read_stop_the_command(self, monkeypatch, written):
+        """Sent without them, the request is refused for another reason than the true one."""
+        pipeline, sent = self._answers(monkeypatch, [])
+        monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
+        with pytest.raises(RuntimeError, match="embed_http_headers") as told:
+            pipeline._embed_texts(["a"])
+        assert "s3cret" not in str(told.value)
+        assert sent == []
+
+    @pytest.mark.parametrize("written", [None, "", {}, '{"X-Key": "k"}', {"X-Key": "k"}])
+    def test_headers_that_can_be_read_are_sent(self, monkeypatch, written):
+        import requests
+        pipeline, _ = self._answers(monkeypatch, [{"embedding": [1]}])
+        given, post = [], requests.post
+
+        def noted(url, headers, **kwargs):
+            given.append(headers)
+            return post(url, **kwargs)
+
+        monkeypatch.setattr(requests, "post", noted)
+        monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
+        assert pipeline._embed_texts(["a"]) == [[1]]
+        assert given == [{"X-Key": "k"} if written else {}]
+
+
 class TestVerbatimMethod:
     """D-2: identical text is a pair, but under its own method."""
 
