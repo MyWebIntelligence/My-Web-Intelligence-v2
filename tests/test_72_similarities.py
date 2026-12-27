@@ -104,8 +104,8 @@ class TestBudget:
         _land(bench, "unknown", [_text("a")])
         assert _run(bench, "check") == 0
         assert "mistrall" in capsys.readouterr().out
-        with pytest.raises(ValueError, match="mistrall"):
-            _run(bench, "generate", name="unknown")
+        assert _run(bench, "generate", name="unknown") == 0
+        assert "mistrall" in capsys.readouterr().out
         assert bench["model"].ParagraphEmbedding.select().count() == 0
 
 

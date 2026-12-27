@@ -2845,7 +2845,8 @@ class EmbeddingController:
 
         Returns:
             int: 1 if generation completed successfully, 0 if land not found,
-                if 'maxtexts' is no count, or if the provider does not answer.
+                if 'maxtexts' is no count, if a setting of the provider cannot
+                be used, or if its answer does not come or cannot be used.
 
         Notes:
             Uses the embedding provider specified in settings (fake, http,
@@ -2868,13 +2869,16 @@ class EmbeddingController:
                 print('--maxtexts takes a number of texts, 1 at least')
                 return 0
             max_texts = int(max_texts)
-        from .embedding_pipeline import generate_embeddings_for_paragraphs
+        from .embedding_pipeline import Misconfigured, generate_embeddings_for_paragraphs
         try:
             created_p, created_e = generate_embeddings_for_paragraphs(
                 land, limit_expressions=limit or None, max_texts=max_texts)
+        except Misconfigured as e:
+            print(f'[embedding generate] stopped by a setting: {redact_text(e)}')
+            return 0
         except requests.RequestException as e:
-            print(f'[embedding generate] the provider "{settings.embed_provider}" gave no '
-                  f'vectors: {redact_text(e)}')
+            print(f'[embedding generate] stopped at the provider "{settings.embed_provider}": '
+                  f'{redact_text(e)}')
             print('The vectors already computed are kept: run the command again to go on.')
             return 0
         print(f"Paragraphs created: {created_p}, embeddings created: {created_e}")
