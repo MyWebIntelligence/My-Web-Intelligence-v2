@@ -47,15 +47,23 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   of a page to crawl: a model served by Ollama takes longer to load, and each try
   gave it up half-way. `embed_timeout` (`MWI_EMBED_TIMEOUT`) sets the delay. A provider
   that does not answer ends the command with its reason, exit 1, without a Python trace.
-- **A vector goes to its own passage.** `embedding generate` follows the numbers a
-  provider gives to its vectors (`index`), which may come in another order, and refuses
-  an answer that does not tell whose they are. An empty vector is no longer kept: the
-  next run asks for its passage again, as for those an older version had kept. A page
-  deleted while the provider answers no longer loses the vectors of its batch.
+- **A vector goes to its own passage.** `embedding generate` follows the numbers that
+  `http`, `openai` and `mistral` give to their vectors (`index`), which may come in
+  another order, and refuses an answer that does not tell whose they are. `gemini` and
+  `huggingface` number nothing: another number of vectors than of texts is refused. So
+  is, from any provider, an answer that has no list of vectors, as when it tells an
+  error, which passed for a success, or whose vectors are not lists of numbers. An
+  empty vector is no longer kept: the next run asks for its passage again, as for those
+  an older version had kept. A page deleted while the provider answers no longer loses
+  the vectors of its batch.
 - `embed_http_headers` that cannot be read stops the command, which used to send the
-  request without them.
+  request without them; one that cannot be sent no longer shows its value. It ends with
+  its reason, exit 1, without a Python trace; so do a missing `embed_api_url` and an
+  unknown provider.
 - `db copy` to a server keeps the copy, its report and its list of changed values when
-  the connection closes badly after the last step.
+  the connection closes badly after the last step. The list is also kept when an error
+  of the machine keeps the server from being asked what became of that step.
+- `--vacuum` says when the file keeps its size because another program reads the base.
 
 ### Changed — exports
 
