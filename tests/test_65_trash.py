@@ -10,6 +10,7 @@ address stays excluded from the land.
 import datetime
 import os
 import re
+import sqlite3
 
 import pytest
 
@@ -630,6 +631,47 @@ class TestEmptyTheTrash:
             return
         assert m.DB.execute_sql('PRAGMA freelist_count').fetchone()[0] == 0
         assert m.DB.execute_sql('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+    @pytest.mark.sqlite_only
+    @pytest.mark.parametrize("since", [None, "before", "after"])
+    def test_a_file_that_keeps_its_size_says_why(self, full, capsys, monkeypatch, since):
+        """A program that reads the state of before holds it, not one that came later."""
+        m, land, p = full
+        for entry in entries(m):
+            entry.payload = os.urandom(300_000)
+            entry.save()
+        m.DB.execute_sql('PRAGMA busy_timeout = 100')
+        other = sqlite3.connect(m.DB.database, isolation_level=None)
+
+        def read():
+            other.execute('BEGIN')
+            other.execute('SELECT COUNT(*) FROM land').fetchone()
+
+        class Watched:
+            """The connection; the other program comes just after the VACUUM."""
+
+            def __init__(self, con):
+                self.con = con
+
+            def __getattr__(self, name):
+                return getattr(self.con, name)
+
+            def execute(self, statement, *values):
+                done = self.con.execute(statement, *values)
+                if statement == 'VACUUM' and since == 'after':
+                    read()
+                return done
+
+        compact = trash._compact
+        monkeypatch.setattr(trash, '_compact', lambda con: compact(Watched(con)))
+        m.DB.execute_sql('PRAGMA wal_checkpoint(TRUNCATE)')  # The file has its whole size.
+        if since == 'before':
+            read()
+        assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
+        other.close()
+        said = capsys.readouterr().out
+        before, after = map(int, re.search(r'^Size: (\d+) -> (\d+)$', said, re.MULTILINE).groups())
+        assert ('keeps its size' in said) == (since == 'before') == (after >= before)
 
     @pytest.mark.sqlite_only
     def test_the_text_index_is_merged_before_the_file_is_rewritten(self, full):

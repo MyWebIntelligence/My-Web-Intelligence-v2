@@ -851,6 +851,10 @@ def _compact(con: sqlite3.Connection) -> tuple[int, int]:
             del os.environ['SQLITE_TMPDIR']
         else:
             os.environ['SQLITE_TMPDIR'] = place
-    # In WAL the file only shrinks once the journal is written back.
-    con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-    return before, os.path.getsize(path)
+    # In WAL the file only shrinks once the journal is written back, which waits for
+    # those who still read the former state.
+    busy = con.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]
+    after = os.path.getsize(path)
+    if busy and after > con.execute('PRAGMA page_count').fetchone()[0] * size:
+        print('The file keeps its size for now: another program reads the base')
+    return before, after

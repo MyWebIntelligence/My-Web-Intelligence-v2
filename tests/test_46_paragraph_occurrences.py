@@ -210,10 +210,8 @@ class TestVectorIsComputedOncePerText:
         pipeline.generate_embeddings_for_paragraphs(land_b)
 
         assert sum(len(b) for b in seen) == 1
-        assert {e.model_name for e in m.ParagraphEmbedding.select()} == {
-            settings.embed_model_name, "another-model"} or True
-        models = sorted(e.model_name for e in m.ParagraphEmbedding.select())
-        assert models[0] != models[1]
+        models = [e.model_name for e in m.ParagraphEmbedding.select()]
+        assert len(models) == 2 and len(set(models)) == 2
 
     def test_provider_returning_fewer_vectors_does_not_raise(self, fresh_db,
                                                              monkeypatch):
@@ -328,7 +326,8 @@ class TestAnswerOfTheProvider:
         assert pipeline._embed_texts(["a", "b"]) == [[1, 0], [0, 1]]
 
     @pytest.mark.parametrize("numbers", [
-        (0, 0), (1, 2), (-1, 0), (0, None), (False, True), ("0", "1"), (None,), (0, 1, 2)])
+        (0, 0), (1, 2), (-1, 0), (0, None), (False, True), ("0", "1"), (None,), (0, 1, 2),
+        ([0], [1]), ({}, {}), (None, None, None)])
     def test_an_answer_that_does_not_tell_whose_they_are_is_refused(
             self, fresh_db, monkeypatch, capsys, numbers):
         """Two texts are sent. A vector given to the wrong one looks like a good one."""
@@ -338,8 +337,114 @@ class TestAnswerOfTheProvider:
         _land_with_pages(fresh_db, "vec_whose", [SHARED, OTHER])
         args = Namespace(name="vec_whose", limit=None, maxtexts=None)
         assert fresh_db["controller"].EmbeddingController.generate(args) == 0
-        assert "%d vectors for 2 texts" % len(numbers) in capsys.readouterr().out
+        said = capsys.readouterr().out
+        assert "%d vectors for 2 texts" % len(numbers) in said
+        assert "gave no" not in said
         assert m.ParagraphEmbedding.select().count() == 0
+
+    @pytest.mark.parametrize("provider, answer", [
+        ("huggingface", [1.0, 0.0]),
+        ("huggingface", [[1.0, 0.0]]),
+        ("huggingface", [[[1.0, 0.0]], [[0.0, 1.0]]]),
+        ("huggingface", [[], [[0.0, 1.0]]]),
+        ("huggingface", {"error": "loading"}),
+        ("huggingface", [[1.0, None], [0.0, 1.0]]),
+        ("gemini", {"embeddings": [{"values": [1.0, 0.0]}]}),
+        ("gemini", {"embeddings": [None, None]}),
+        ("gemini", {"embeddings": None}),
+        ("gemini", {}),
+        ("http", [[1.0, 0.0], [0.0, 1.0]]),
+        ("http", {"data": []}),
+        ("http", {"data": [{"embedding": [None, 1.0]}, {"embedding": [1.0, 1.0]}]}),
+        ("openai", {"error": {"message": "overloaded"}}),
+        ("openai", {"data": None}),
+        ("openai", {"data": [{"embedding": [[1.0]]}, {"embedding": [[1.0]]}]}),
+        ("mistral", {"data": ["a", "b"]}),
+        ("huggingface", 3),
+        ("http", {"data": [{"embedding": [float("nan"), 1.0]}, {"embedding": [1.0, 1.0]}]}),
+        ("http", {"data": [{"embedding": [10 ** 400, 1.0]}, {"embedding": [1.0, 1.0]}]}),
+        ("ollama", {"error": "model not found"}),
+        ("ollama", 3),
+        ("ollama", [])])
+    def test_an_answer_that_cannot_be_used_ends_the_command(
+            self, fresh_db, monkeypatch, capsys, provider, answer):
+        """Two texts are sent. Neither a Python trace, nor a success without a vector."""
+        import requests
+        from argparse import Namespace
+        m = fresh_db["model"]
+        self._answers(monkeypatch, provider=provider)
+        given = requests.Response()
+        given.status_code = 200
+        given.json = lambda: answer
+        monkeypatch.setattr(requests, "post", lambda *a, **k: given)
+        monkeypatch.setattr(requests.Session, "post", lambda *a, **k: given)
+        _land_with_pages(fresh_db, "vec_count", [SHARED, OTHER])
+        args = Namespace(name="vec_count", limit=None, maxtexts=None)
+        assert fresh_db["controller"].EmbeddingController.generate(args) == 0
+        assert "stopped at the provider" in capsys.readouterr().out
+        assert m.ParagraphEmbedding.select().count() == 0
+
+    @pytest.mark.parametrize("answer, texts", [
+        ([1.0, 0.0], ["a"]), ([[1.0, 0.0]], ["a"]), ([[1.0, 0.0], [0.0, 1.0]], ["a", "b"])])
+    def test_the_shapes_of_huggingface_that_are_kept(self, monkeypatch, answer, texts):
+        import requests
+        pipeline, _ = self._answers(monkeypatch, provider="huggingface")
+        given = requests.Response()
+        given.status_code = 200
+        given.json = lambda: answer
+        monkeypatch.setattr(requests, "post", lambda *a, **k: given)
+        assert pipeline._embed_texts(texts) == [[1.0, 0.0], [0.0, 1.0]][:len(texts)]
+
+    @pytest.mark.parametrize("provider, answers, kept", [
+        ("gemini", [{"embeddings": [{"values": [1.0]}, {"values": None}]}], [[1.0], []]),
+        ("gemini", [{"embeddings": [{}, {"values": [1.0]}]}], [[], [1.0]]),
+        ("huggingface", [[[1.0], None]], [[1.0], []]),
+        ("ollama", [{"embedding": [1.0]}, {"embedding": None}], [[1.0], []])])
+    def test_a_vector_that_is_missing_takes_no_other_away(
+            self, monkeypatch, provider, answers, kept):
+        import requests
+        pipeline, _ = self._answers(monkeypatch, provider=provider)
+        left = list(answers)
+
+        def post(*_args, **_options):
+            given = requests.Response()
+            given.status_code = 200
+            answer = left.pop(0)
+            given.json = lambda: answer
+            return given
+
+        monkeypatch.setattr(requests, "post", post)
+        monkeypatch.setattr(requests.Session, "post", post)
+        assert pipeline._embed_texts(["a", "b"]) == kept
+
+    @pytest.mark.parametrize("provider, name", [
+        ("openai", "openai"), ("mistral", "mistral"), ("gemini", "gemini"), ("huggingface", "hf")])
+    def test_a_key_that_cannot_be_sent_is_not_shown(
+            self, fresh_db, monkeypatch, capsys, provider, name):
+        """Copied with its end of line: `requests` refuses it, and quotes it."""
+        from argparse import Namespace
+        _fake_provider(monkeypatch)
+        monkeypatch.setattr("settings.embed_provider", provider)
+        monkeypatch.setattr("settings.embed_%s_api_key" % name, "s3cret-abcdef-123\n")
+        _land_with_pages(fresh_db, "vec_key", [SHARED])
+        args = Namespace(name="vec_key", limit=None, maxtexts=None)
+        assert fresh_db["controller"].EmbeddingController.generate(args) == 0
+        said = capsys.readouterr().out
+        assert "header value" in said and "s3cret" not in said
+
+    @pytest.mark.parametrize("name, value", [
+        ("embed_http_headers", "{"), ("embed_api_url", ""), ("embed_provider", "opnai")])
+    def test_a_setting_that_cannot_be_used_ends_the_command_with_its_reason(
+            self, fresh_db, monkeypatch, capsys, name, value):
+        from argparse import Namespace
+        self._answers(monkeypatch)
+        monkeypatch.setattr("settings." + name, value)
+        _land_with_pages(fresh_db, "vec_setting", [SHARED])
+        args = Namespace(name="vec_setting", limit=None, maxtexts=None)
+        assert fresh_db["controller"].EmbeddingController.generate(args) == 0
+        said = capsys.readouterr().out
+        assert "stopped by a setting" in said
+        assert (value if name == "embed_provider" else name) in said
 
     @pytest.mark.parametrize("nothing", [[], None])
     def test_an_empty_vector_is_not_kept_and_is_asked_again(self, fresh_db, monkeypatch,
@@ -359,7 +464,8 @@ class TestAnswerOfTheProvider:
 
     def test_an_empty_vector_kept_before_is_not_copied(self, fresh_db, monkeypatch):
         m = fresh_db["model"]
-        pipeline, sent = self._answers(monkeypatch, [], [{"index": 0, "embedding": [1, 0]}])
+        pipeline, sent = self._answers(
+            monkeypatch, [{"index": 0, "embedding": []}], [{"index": 0, "embedding": [1, 0]}])
         land_a, _ = _land_with_pages(fresh_db, "vec_old", [self.ONE])
         assert pipeline.generate_embeddings_for_paragraphs(land_a) == (1, 0)
         m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
@@ -372,7 +478,8 @@ class TestAnswerOfTheProvider:
     def test_an_empty_vector_kept_before_gives_way_to_the_true_one(self, fresh_db, monkeypatch):
         m = fresh_db["model"]
         pipeline, sent = self._answers(
-            monkeypatch, [], [], [{"index": 0, "embedding": [1, 0]}])
+            monkeypatch, *[[{"index": 0, "embedding": []}]] * 2,
+            [{"index": 0, "embedding": [1, 0]}])
         land, _ = _land_with_pages(fresh_db, "vec_mended", [SHARED])
         assert pipeline.generate_embeddings_for_paragraphs(land) == (1, 0)
         m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
@@ -399,18 +506,25 @@ class TestAnswerOfTheProvider:
         assert pipeline.generate_embeddings_for_paragraphs(land) == (2, 1)
         assert list(self._stored(m)) == [self.TWO]
 
-    @pytest.mark.parametrize("written", ['{"Authorization": "Bearer s3cret"', '["s3cret"]', 3])
+    @pytest.mark.parametrize("written", [
+        '{"Authorization": "Bearer s3cret"', '["s3cret"]', 3,
+        {"Authorization": "Bearer s3cret\r"}, {"Authorization": " s3cret"},
+        {"Authorization": "Bearer s3cret\u2026"}, {"X-Key": ["s3cret"]}, {"X-Key": 3},
+        {"X-\u00e9": "s3cret"}])
     def test_headers_that_cannot_be_read_stop_the_command(self, monkeypatch, written):
         """Sent without them, the request is refused for another reason than the true one."""
         pipeline, sent = self._answers(monkeypatch, [])
         monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
-        with pytest.raises(RuntimeError, match="embed_http_headers") as told:
+        with pytest.raises(pipeline.Misconfigured, match="embed_http_headers") as told:
             pipeline._embed_texts(["a"])
         assert "s3cret" not in str(told.value)
         assert sent == []
 
-    @pytest.mark.parametrize("written", [None, "", {}, '{"X-Key": "k"}', {"X-Key": "k"}])
-    def test_headers_that_can_be_read_are_sent(self, monkeypatch, written):
+    @pytest.mark.parametrize("written, expected", [
+        (None, {}), ("", {}), ({}, {}),
+        ('{"X-Key": "k"}', {"X-Key": "k"}), ({"X-Key": "k"}, {"X-Key": "k"}),
+        ({"X-Key": "\u00e9"}, {"X-Key": "\u00e9"}), ('{"Accept": null}', {"Accept": None})])
+    def test_headers_that_can_be_read_are_sent(self, monkeypatch, written, expected):
         import requests
         pipeline, _ = self._answers(monkeypatch, [{"embedding": [1]}])
         given, post = [], requests.post
@@ -422,7 +536,7 @@ class TestAnswerOfTheProvider:
         monkeypatch.setattr(requests, "post", noted)
         monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
         assert pipeline._embed_texts(["a"]) == [[1]]
-        assert given == [{"X-Key": "k"} if written else {}]
+        assert given == [expected]
 
 
 class TestVerbatimMethod:

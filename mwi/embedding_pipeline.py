@@ -8,13 +8,14 @@ import heapq
 import json
 import math
 import re
+import sys
 from array import array
 from collections import defaultdict
 from typing import Any, DefaultDict, Dict, Iterator, List, Sequence, Tuple
 
 import numpy as np
 import requests
-from peewee import IntegrityError
+from peewee import SQL, IntegrityError, fn
 
 import settings
 from . import model
@@ -32,7 +33,14 @@ METHOD_VERBATIM = 'verbatim'
 #: A passage to compare: its number, its page, the number of its text, its vector.
 _Passage = Tuple[int, int, str, Sequence[float]]
 
+#: An empty vector as an older version kept it: the only text of a vector that is none.
+_NO_VECTOR = '[]'
+
 PROVIDERS = ('fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama')
+
+
+class Misconfigured(ValueError):
+    """A setting the provider cannot be asked with."""
 
 
 def _timeout() -> float:
@@ -121,21 +129,49 @@ def _fake_embed(texts: List[str]) -> List[List[float]]:
     return vecs
 
 
-def _in_order(items: List[Dict[str, Any]], asked: int) -> List[List[float]]:
-    """The vectors in the order of the texts, an empty one where none came.
-
-    An answer numbers its vectors, and may give them in another order or leave
-    one out. Without any number, their order stands if each text has its own.
+def _listed(answer: Any, name: str) -> List[Dict[str, Any]]:
+    """The objects an answer lists under this name.
 
     Raises:
-        requests.RequestException: If nothing tells whose a vector is: given to
-            the wrong text, it would look like a good one.
+        requests.RequestException: If it lists none so: some services tell an
+            error in an answer that looks like a success.
+    """
+    found = answer.get(name) if isinstance(answer, dict) else None
+    if not isinstance(found, list) or not all(isinstance(item, dict) for item in found):
+        raise requests.RequestException(f'the answer has no list of vectors ("{name}")')
+    return found
+
+
+def _one_each(vectors: List[Any], asked: int) -> List[Any]:
+    """These vectors, one for each text, in the order of the texts.
+
+    Raises:
+        requests.RequestException: If there are more or fewer: given to the
+            wrong text, a vector would look like a good one.
+    """
+    if len(vectors) != asked:
+        raise requests.RequestException(
+            f"{len(vectors)} vectors for {asked} texts, and nothing tells whose they are")
+    return vectors
+
+
+def _in_order(items: List[Dict[str, Any]], asked: int) -> List[List[float]]:
+    """The vectors of an answer that numbers them (`index`), in the order of the texts.
+
+    Always as many as the texts: the answer may come in another order, or leave
+    one out, whose vector is then empty. Their order stands only when none has
+    a number and each text has its own.
+
+    Raises:
+        requests.RequestException: If nothing tells whose a vector is.
     """
     places: List[Any] = [item.get("index") for item in items]
-    if len(items) == asked and set(places) == {None}:
+    if len(items) == asked and all(place is None for place in places):
         places = list(range(asked))
-    if len(set(places)) < len(items) or not all(
-            type(place) is int and 0 <= place < asked for place in places):
+    # The type first: a number may be anything, even what no set can hold.
+    if not items or not all(
+            type(place) is int and 0 <= place < asked for place in places) or (
+            len(set(places)) < len(items)):
         raise requests.RequestException(
             f"{len(items)} vectors for {asked} texts, and nothing tells whose they are")
     ordered: List[List[float]] = [[] for _ in range(asked)]
@@ -148,7 +184,7 @@ def _http_headers() -> Dict[str, str]:
     """The headers of the settings: a mapping, or its JSON text.
 
     Raises:
-        RuntimeError: If they cannot be read. Their value is not told: it
+        Misconfigured: If they cannot be read. Their value is not told: it
             usually holds a key.
     """
     headers = settings.embed_http_headers or {}
@@ -158,7 +194,19 @@ def _http_headers() -> Dict[str, str]:
         except ValueError:
             headers = None
     if not isinstance(headers, dict):
-        raise RuntimeError("embed_http_headers is neither a mapping nor the JSON text of one")
+        raise Misconfigured("embed_http_headers is neither a mapping nor the JSON text of one")
+    try:
+        for name, value in headers.items():
+            if value is None:  # The way to ask `requests` for none of its own.
+                continue
+            requests.utils.check_header_validity((name, value))
+            for part, letters in ((name, 'ascii'), (value, 'latin-1')):
+                if isinstance(part, str):
+                    part.encode(letters)
+    except (requests.RequestException, UnicodeError):  # Either would show the value.
+        raise Misconfigured("embed_http_headers holds a name or a value that cannot be sent:"
+                            " a space at its start, an end of line, a letter that no header"
+                            " takes, or no text") from None
     return dict(headers)
 
 
@@ -172,7 +220,7 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
         List of embedding vectors from the API.
 
     Raises:
-        RuntimeError: If embed_api_url is not configured, or
+        Misconfigured: If embed_api_url is not configured, or
             embed_http_headers cannot be read.
         requests.HTTPError: If the API request fails.
 
@@ -181,7 +229,7 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
         where "index" may be missing from all of them.
     """
     if not settings.embed_api_url:
-        raise RuntimeError("embed_api_url is not configured")
+        raise Misconfigured("embed_api_url is not configured")
     payload = {"model": settings.embed_model_name, "input": texts}
     resp = requests.post(
         settings.embed_api_url,
@@ -189,8 +237,7 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
         headers=_http_headers(),
         timeout=_timeout())
     resp.raise_for_status()
-    data = resp.json()
-    return _in_order(data.get("data") or [], len(texts))
+    return _in_order(_listed(resp.json(), "data"), len(texts))
 
 
 def _openai_embed(texts: List[str]) -> List[List[float]]:
@@ -214,8 +261,7 @@ def _openai_embed(texts: List[str]) -> List[List[float]]:
     payload = {"model": settings.embed_model_name, "input": texts}
     resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
-    data = resp.json().get("data", [])
-    return _in_order(data, len(texts))
+    return _in_order(_listed(resp.json(), "data"), len(texts))
 
 
 def _mistral_embed(texts: List[str]) -> List[List[float]]:
@@ -239,8 +285,7 @@ def _mistral_embed(texts: List[str]) -> List[List[float]]:
     payload = {"model": settings.embed_model_name, "input": texts}
     resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
-    data = resp.json().get("data", [])
-    return _in_order(data, len(texts))
+    return _in_order(_listed(resp.json(), "data"), len(texts))
 
 
 _GEMINI_KEY_HEADER = "x-goog-api-key"
@@ -267,7 +312,8 @@ def _gemini_embed(texts: List[str]) -> List[List[float]]:
         List of embedding vectors from Gemini.
 
     Raises:
-        requests.HTTPError: If the API request fails.
+        requests.RequestException: If the API request fails, or gives another
+            number of vectors than of texts.
 
     Note:
         Uses batchEmbedContents endpoint for multiple inputs.
@@ -292,9 +338,9 @@ def _gemini_embed(texts: List[str]) -> List[List[float]]:
     with _GeminiSession() as session:
         resp = session.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
-    embeddings = resp.json().get("embeddings", [])
+    embeddings = _listed(resp.json(), "embeddings")
     # each item: {"values": [..]}
-    return [item.get("values", []) for item in embeddings]
+    return _one_each([item.get("values") or [] for item in embeddings], len(texts))
 
 
 def _huggingface_embed(texts: List[str]) -> List[List[float]]:
@@ -307,10 +353,11 @@ def _huggingface_embed(texts: List[str]) -> List[List[float]]:
         List of embedding vectors from HuggingFace.
 
     Raises:
-        requests.HTTPError: If the API request fails.
+        requests.RequestException: If the API request fails, or gives anything
+            else than one vector for each text.
 
     Note:
-        Normalizes various response formats from HuggingFace API.
+        One text may have its vector alone, not in a list.
     """
     base = (settings.embed_hf_base_url or "https://api-inference.huggingface.co/models").rstrip("/")
     model_name = settings.embed_model_name
@@ -323,17 +370,13 @@ def _huggingface_embed(texts: List[str]) -> List[List[float]]:
     resp = requests.post(url, json=payload, headers=headers, timeout=_timeout())
     resp.raise_for_status()
     data = resp.json()
-    # HF returns list for single/ multi: we normalize to list-of-vectors
-    # Possible shapes: [vec] or [[vec], [vec], ...] or nested. Flatten one level when needed.
-    if isinstance(data, list) and data and isinstance(
-            data[0], list) and isinstance(data[0][0], (int, float)):
-        return data  # already list-of-vectors
-    if isinstance(data, list) and data and isinstance(
-            data[0], list) and isinstance(data[0][0], list):
-        return [v for v in data]  # assume list-of-vectors
     if isinstance(data, list) and data and isinstance(data[0], (int, float)):
-        return [data]
-    return []
+        data = [data]
+    # A model without pooling gives a vector for each token: none is that of the text.
+    # `_embed_texts` refuses them.
+    if not isinstance(data, list):
+        raise requests.RequestException("the answer has no list of vectors")
+    return _one_each([[] if vec is None else vec for vec in data], len(texts))
 
 
 def _ollama_embed(texts: List[str]) -> List[List[float]]:
@@ -358,12 +401,32 @@ def _ollama_embed(texts: List[str]) -> List[List[float]]:
         payload = {"model": settings.embed_model_name, "prompt": t}
         resp = requests.post(url, json=payload, timeout=_timeout())
         resp.raise_for_status()
-        vec = resp.json().get("embedding", [])
-        out.append(vec)
+        answer = resp.json()
+        if not isinstance(answer, dict) or "embedding" not in answer:
+            raise requests.RequestException('the answer has no vector ("embedding")')
+        out.append(answer["embedding"] or [])
     return out
 
 
 def _embed_texts(texts: List[str]) -> List[List[float]]:
+    """The vectors of the configured provider: as many as texts, in their order.
+
+    One may be empty, when the provider has none for this text.
+
+    Raises:
+        Misconfigured: If a setting cannot be used.
+        requests.RequestException: If no answer comes, or one that cannot be used.
+    """
+    vectors = _ask(texts)
+    # Neither NaN nor an infinity: such a vector is near nothing, and never asked again.
+    if not all(isinstance(vec, list) and all(
+            isinstance(v, (int, float)) and abs(v) <= sys.float_info.max for v in vec)
+            for vec in vectors):
+        raise requests.RequestException("a vector of the answer is not a list of numbers")
+    return vectors
+
+
+def _ask(texts: List[str]) -> List[List[float]]:
     """Route embedding requests to the configured provider.
 
     Args:
@@ -375,7 +438,7 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
     Note:
         Provider is determined by settings.embed_provider.
         Supported providers: fake, http, openai, mistral, gemini,
-        huggingface, ollama. An unknown name raises ValueError: a typo must
+        huggingface, ollama. An unknown name raises Misconfigured: a typo must
         not pass invented vectors off as those of a model.
     """
     provider = (settings.embed_provider or 'fake').lower()
@@ -393,8 +456,8 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
         return _huggingface_embed(texts)
     elif provider == 'ollama':
         return _ollama_embed(texts)
-    raise ValueError(f"Unknown embedding provider: {settings.embed_provider} "
-                     f"(one of {', '.join(PROVIDERS)})")
+    raise Misconfigured(f"Unknown embedding provider: {settings.embed_provider} "
+                        f"(one of {', '.join(PROVIDERS)})")
 
 
 def _number(text: str) -> str:
@@ -473,16 +536,17 @@ def generate_embeddings_for_paragraphs(
             searched = vectors.prepare(model.DB.connection())
 
     # Generate embeddings for paragraphs missing them
-    # Collect paragraphs without embedding for this land
+    # Collect paragraphs without embedding for this land. Asked passage by passage:
+    # a list of all that have one would make SQLite read every vector of the corpus.
+    kept = model.ParagraphEmbedding.select(SQL('1')).where(
+        (model.ParagraphEmbedding.paragraph == model.Paragraph.id) &
+        (model.ParagraphEmbedding.embedding != _NO_VECTOR))
     q = (model.Paragraph
          .select(model.Paragraph.id, model.Paragraph.text,
                  model.Paragraph.text_hash)
          .join(model.Expression)
          .where((model.Expression.land == land) &
-                (~model.Paragraph.id.in_(
-                    model.ParagraphEmbedding.select(model.ParagraphEmbedding.paragraph)
-                    .where(model.ParagraphEmbedding.embedding != '[]')
-                )))
+                ~fn.EXISTS(kept))
          .order_by(model.Paragraph.id)
          )
     sent = 0
@@ -537,7 +601,7 @@ def _known_vectors(hashes: List[str]) -> Dict[str, Tuple[str, float]]:
             .where((model.Paragraph.text_hash.in_(list(set(hashes)))) &
                    (model.ParagraphEmbedding.model_name ==
                     settings.embed_model_name) &
-                   (model.ParagraphEmbedding.embedding != '[]')))
+                   (model.ParagraphEmbedding.embedding != _NO_VECTOR)))
     for row in rows.iterator():
         known.setdefault(row.paragraph.text_hash,
                          (row.embedding, row.norm or 1.0))
@@ -574,8 +638,7 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
         todo = dict(list(todo.items())[:max_texts])
 
     if todo:
-        # zip() truncates when the provider returns fewer vectors than asked,
-        # exactly as before: the surplus paragraphs simply stay unembedded.
+        # As many vectors as texts: each provider sees to it, or refuses its answer.
         # An empty vector is none: kept, it would never be asked for again.
         for h, vec in zip(list(todo), _embed_texts(list(todo.values()))):
             if not vec:
@@ -591,7 +654,7 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
                 continue
             payload, norm = item
             held = model.ParagraphEmbedding.get_or_none(model.ParagraphEmbedding.paragraph == pid)
-            if held is None or held.embedding == '[]':
+            if held is None or held.embedding == _NO_VECTOR:
                 try:
                     with model.DB.atomic():
                         if held is not None:  # An empty vector, kept by an older version.
