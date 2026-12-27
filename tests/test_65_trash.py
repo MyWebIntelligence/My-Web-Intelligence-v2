@@ -8,9 +8,12 @@ waits for it. After the retention the archive is refused, then purged; the
 address stays excluded from the land.
 """
 import datetime
+import os
 import re
 
 import pytest
+
+from tests.second_connection import ON_POSTGRESQL
 
 from mwi import controller, core, trash, url_normalizer
 
@@ -161,6 +164,7 @@ class TestRemove:
                            now=NOW)
         assert ret == 0 and m.Expression.select().count() == 3
 
+    @pytest.mark.sqlite_only
     def test_a_base_without_cascades_is_refused(self, corpus):
         m, land, p = corpus
         con = m.DB.connection()
@@ -526,6 +530,7 @@ class TestRestore:
         assert ret == 1
         assert 'Restored: 1' in out and 'Refused: 1' in out
 
+    @pytest.mark.sqlite_only
     def test_undecodable_text_comes_back_byte_for_byte(self, corpus):
         m, land, p = corpus
         m.DB.execute_sql("UPDATE expression SET readable = CAST(X'C3' AS TEXT)"
@@ -614,14 +619,19 @@ class TestEmptyTheTrash:
 
     def test_the_file_shrinks_and_says_by_how_much(self, full, capsys):
         m, land, p = full
-        m.DB.execute_sql('UPDATE removedexpression SET payload = zeroblob(3000000)')
+        for entry in entries(m):    # Bytes no engine can shorten.
+            entry.payload = os.urandom(3_000_000)
+            entry.save()
         assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
         before, after = re.search(r'^Size: (\d+) -> (\d+)$', capsys.readouterr().out,
                                   re.MULTILINE).groups()
         assert int(before) > 6_000_000 > 2_000_000 > int(after)
+        if ON_POSTGRESQL:
+            return
         assert m.DB.execute_sql('PRAGMA freelist_count').fetchone()[0] == 0
         assert m.DB.execute_sql('PRAGMA integrity_check').fetchone()[0] == 'ok'
 
+    @pytest.mark.sqlite_only
     def test_the_text_index_is_merged_before_the_file_is_rewritten(self, full):
         # Removed pages stay in the index as deletions until its parts merge.
         m, land, p = full
@@ -633,11 +643,13 @@ class TestEmptyTheTrash:
     def test_a_base_without_text_index_is_compacted(self, full, capsys):
         m, land, p = full
         for trigger in ('ai', 'ad', 'au'):
-            m.DB.execute_sql('DROP TRIGGER IF EXISTS expression_fts_' + trigger)
+            m.DB.execute_sql('DROP TRIGGER IF EXISTS expression_fts_' + trigger
+                             + (' ON expression' if ON_POSTGRESQL else ''))
         m.DB.execute_sql('DROP TABLE expression_fts')
         assert trash.purge(self.whole(2, vacuum=True), now=NOW) == 1
         assert 'Size: ' in capsys.readouterr().out
 
+    @pytest.mark.sqlite_only
     def test_without_room_to_compact_nothing_is_purged(self, full, monkeypatch, capsys):
         m, land, p = full
         usage = trash.shutil.disk_usage('.')
@@ -648,6 +660,7 @@ class TestEmptyTheTrash:
         assert all(e.payload for e in entries(m))
 
 
+@pytest.mark.sqlite_only
 class TestWaitingLinksAreFoundByAddress:
     """A land had 1.2 million waiting links, read whole for each archive: the
     planner, without statistics on a young table, kept the index of the land."""

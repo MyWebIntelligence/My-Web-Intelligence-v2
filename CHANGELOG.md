@@ -5,6 +5,66 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added — corpora kept in PostgreSQL
+
+- **`--db` takes a PostgreSQL corpus**, named by a `.mwipg` file: one schema of a
+  server whose address and password stay in a private file
+  (`MWI_PG_SERVERS_FILE`). Every command does the same work on both engines, and
+  the test suite runs on both. SQLite stays the default and needs nothing new.
+  See *PostgreSQL corpora* in the README.
+- **`db copy --to=PATH` moves a corpus between SQLite and PostgreSQL**, either way.
+  The copy is compared with the source before it is kept, and what the target
+  cannot hold is listed with its original value. `Copy progress: 5/12 rows` tells
+  where it stands, each row counted twice: loaded, then compared.
+- **Several commands work in one PostgreSQL corpus at the same time**, each on
+  its own land. The domains and the words they share are created once.
+- `--vacuum` on a PostgreSQL corpus waits up to a minute for the transactions
+  already open, which would keep the room of the deleted rows, and says when it
+  could not give everything back.
+- A server older than PostgreSQL 17, or whose database is not in UTF8, is
+  refused at the opening of the corpus, with its reason.
+- A server that accepts the connection and then says nothing is given up after a
+  few seconds, instead of holding the command.
+- **The vectors of the passages are searchable by the server** when it has pgvector:
+  `paragraph_vector` follows `paragraph_embedding`, with an index from 10,000
+  vectors on. The vectors stay as text in both engines, and copies carry that.
+- **`embedding similarity --method=cosine` and `cosine_lsh` compare by blocks**, on
+  both engines: the same pairs and the same scores, 1,000 paragraphs of 1,536
+  dimensions in a tenth of a second instead of a minute and a half. Vectors that
+  cannot be read are counted aloud.
+- The number of a paragraph is the same whether its text holds a zero byte or the
+  `U+FFFD` a server keeps in its place: generating again after a copy adds none.
+- `make test-postgresql`, and the same tests in the CI. New dependency:
+  `psycopg[binary]`, loaded only when such a corpus is opened.
+
+### Fixed
+
+- **The prompt sent to the language model lists the terms of the land in a
+  fixed order**, that of the dictionary. The query had none: a new index could
+  have changed the prompt of a corpus.
+- `land list` counts as one a term that holds a comma.
+- **`embedding generate` waits two minutes for its provider**, no longer the 10 seconds
+  of a page to crawl: a model served by Ollama takes longer to load, and each try
+  gave it up half-way. `embed_timeout` (`MWI_EMBED_TIMEOUT`) sets the delay. A provider
+  that does not answer ends the command with its reason, exit 1, without a Python trace.
+- **A vector goes to its own passage.** `embedding generate` follows the numbers a
+  provider gives to its vectors (`index`), which may come in another order, and refuses
+  an answer that does not tell whose they are. An empty vector is no longer kept: the
+  next run asks for its passage again, as for those an older version had kept. A page
+  deleted while the provider answers no longer loses the vectors of its batch.
+- `embed_http_headers` that cannot be read stops the command, which used to send the
+  request without them.
+- `db copy` to a server keeps the copy, its report and its list of changed values when
+  the connection closes badly after the last step.
+
+### Changed — exports
+
+- **Lines that had no fixed order have one.** The labels of a page in
+  `tags` and the pages of equal rank in a few files followed the plan SQLite
+  chose; they now follow their number. The rows and the values are the same.
+- Exports read the corpus as they write, on both engines, without holding it
+  in memory; those with the SEO Rank columns still read it whole first.
+
 ### BREAKING — `land normalize` without a review is refused
 
 - **A script that applies `land normalize` has to give the plan it reviewed.**

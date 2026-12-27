@@ -227,6 +227,203 @@ class TestVectorIsComputedOncePerText:
         assert created == 2
         assert embedded == 0
 
+    def test_a_silent_provider_ends_the_command_with_its_reason(
+            self, fresh_db, monkeypatch, capsys):
+        import requests
+        import settings
+        from argparse import Namespace
+        m, pipeline = fresh_db["model"], _fake_provider(monkeypatch)
+        controller = fresh_db["controller"]
+        monkeypatch.setattr(settings, "embed_batch_size", 1)
+        land, _ = _land_with_pages(fresh_db, "vec_silent", [SHARED, OTHER])
+        real, calls = pipeline._embed_texts, []
+
+        def silent_the_second_time(texts):
+            calls.append(texts)
+            if len(calls) == 2:
+                raise requests.exceptions.ReadTimeout("http://u:secret@host/ timed out")
+            return real(texts)
+
+        monkeypatch.setattr(pipeline, "_embed_texts", silent_the_second_time)
+        args = Namespace(name="vec_silent", limit=None, maxtexts=None)
+
+        assert controller.EmbeddingController.generate(args) == 0
+        out = capsys.readouterr().out
+        assert "timed out" in out and "run the command again" in out
+        assert "secret" not in out
+        assert m.ParagraphEmbedding.select().count() == 1
+
+        assert controller.EmbeddingController.generate(args) == 1
+        assert m.ParagraphEmbedding.select().count() == 2
+        assert len(calls) == 3
+
+    @pytest.mark.parametrize("configured, expected", [(None, 120), (45, 45)])
+    @pytest.mark.parametrize("provider", [
+        "http", "openai", "mistral", "gemini", "huggingface", "ollama"])
+    def test_the_provider_has_its_own_delay(self, monkeypatch, provider,
+                                            configured, expected):
+        """Not the delay of a page being crawled: a model takes longer to load."""
+        import requests
+        import settings
+        from mwi import embedding_pipeline as pipeline
+        monkeypatch.setattr(settings, "embed_provider", provider)
+        monkeypatch.setattr(settings, "embed_api_url", "http://host/", raising=False)
+        monkeypatch.setattr(settings, "default_timeout", 10)
+        monkeypatch.delattr(settings, "embed_timeout", raising=False)
+        if configured is not None:
+            monkeypatch.setattr(settings, "embed_timeout", configured, raising=False)
+        given = []
+
+        def send(self, request, **kwargs):
+            given.append(kwargs["timeout"])
+            raise requests.exceptions.ConnectionError("stop here")
+
+        monkeypatch.setattr(requests.Session, "send", send)
+
+        with pytest.raises(requests.exceptions.ConnectionError):
+            pipeline._embed_texts(["text"])
+        assert given == [expected]
+
+
+class TestAnswerOfTheProvider:
+    """A vector goes to its own text, or nowhere: a wrong one is never seen again."""
+
+    #: As a paragraph keeps them.
+    ONE, TWO = SHARED.strip(), OTHER.strip()
+
+    @staticmethod
+    def _answers(monkeypatch, *answers, provider="http"):
+        """The provider gives these answers, one a call; return the texts it was sent."""
+        import requests
+        import settings
+        pipeline = _fake_provider(monkeypatch)
+        monkeypatch.setattr(settings, "embed_provider", provider)
+        monkeypatch.setattr(settings, "embed_api_url", "http://host/", raising=False)
+        monkeypatch.setattr(settings, "embed_http_headers", {}, raising=False)
+        sent, left = [], list(answers)
+
+        def post(url, json, **kwargs):
+            sent.append(json["input"])
+            answer = requests.Response()
+            answer.status_code = 200
+            answer.json = lambda: {"data": left.pop(0)}
+            return answer
+
+        monkeypatch.setattr(requests, "post", post)
+        return pipeline, sent
+
+    @staticmethod
+    def _stored(m):
+        return {row.paragraph.text: row.embedding for row in m.ParagraphEmbedding.select()}
+
+    @pytest.mark.parametrize("provider", ["http", "openai", "mistral"])
+    def test_the_numbers_of_the_answer_give_the_order(self, monkeypatch, provider):
+        pipeline, _ = self._answers(monkeypatch, [
+            {"index": 2, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}],
+            provider=provider)
+        assert pipeline._embed_texts(["a", "b", "c"]) == [[1, 0], [], [0, 2]]
+
+    def test_an_answer_without_numbers_keeps_its_order(self, monkeypatch):
+        pipeline, _ = self._answers(monkeypatch, [{"embedding": [1, 0]}, {"embedding": [0, 1]}])
+        assert pipeline._embed_texts(["a", "b"]) == [[1, 0], [0, 1]]
+
+    @pytest.mark.parametrize("numbers", [
+        (0, 0), (1, 2), (-1, 0), (0, None), (False, True), ("0", "1"), (None,), (0, 1, 2)])
+    def test_an_answer_that_does_not_tell_whose_they_are_is_refused(
+            self, fresh_db, monkeypatch, capsys, numbers):
+        """Two texts are sent. A vector given to the wrong one looks like a good one."""
+        from argparse import Namespace
+        m = fresh_db["model"]
+        self._answers(monkeypatch, [{"index": n, "embedding": [1, 0]} for n in numbers])
+        _land_with_pages(fresh_db, "vec_whose", [SHARED, OTHER])
+        args = Namespace(name="vec_whose", limit=None, maxtexts=None)
+        assert fresh_db["controller"].EmbeddingController.generate(args) == 0
+        assert "%d vectors for 2 texts" % len(numbers) in capsys.readouterr().out
+        assert m.ParagraphEmbedding.select().count() == 0
+
+    @pytest.mark.parametrize("nothing", [[], None])
+    def test_an_empty_vector_is_not_kept_and_is_asked_again(self, fresh_db, monkeypatch,
+                                                            nothing):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(
+            monkeypatch,
+            [{"index": 0, "embedding": nothing}, {"index": 1, "embedding": [0, 1]}],
+            [{"index": 0, "embedding": [1, 0]}])
+        land, _ = _land_with_pages(fresh_db, "vec_hole", [self.ONE, self.TWO])
+
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (2, 1)
+        assert self._stored(m) == {self.TWO: "[0, 1]"}
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 1)
+        assert self._stored(m) == {self.ONE: "[1, 0]", self.TWO: "[0, 1]"}
+        assert sent == [[self.ONE, self.TWO], [self.ONE]]
+
+    def test_an_empty_vector_kept_before_is_not_copied(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(monkeypatch, [], [{"index": 0, "embedding": [1, 0]}])
+        land_a, _ = _land_with_pages(fresh_db, "vec_old", [self.ONE])
+        assert pipeline.generate_embeddings_for_paragraphs(land_a) == (1, 0)
+        m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
+                                    model_name=pipeline.settings.embed_model_name)
+        land_b, _ = _land_with_pages(fresh_db, "vec_new", [self.ONE])
+
+        assert pipeline.generate_embeddings_for_paragraphs(land_b) == (1, 1)
+        assert sent == [[self.ONE], [self.ONE]]
+
+    def test_an_empty_vector_kept_before_gives_way_to_the_true_one(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(
+            monkeypatch, [], [], [{"index": 0, "embedding": [1, 0]}])
+        land, _ = _land_with_pages(fresh_db, "vec_mended", [SHARED])
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (1, 0)
+        m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
+                                    model_name=pipeline.settings.embed_model_name)
+
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 0)
+        assert self._stored(m) == {self.ONE: "[]"}
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 1)
+        assert self._stored(m) == {self.ONE: "[1, 0]"}
+        assert sent == [[self.ONE]] * 3
+
+    def test_a_passage_deleted_meanwhile_loses_no_other(self, fresh_db, monkeypatch):
+        """The provider takes minutes: a page may go while it answers."""
+        m = fresh_db["model"]
+        pipeline = _fake_provider(monkeypatch)
+        land, _ = _land_with_pages(fresh_db, "vec_gone", [self.ONE, self.TWO])
+        real = pipeline._embed_texts
+
+        def deleted_meanwhile(texts):
+            m.Paragraph.delete().where(m.Paragraph.text == self.ONE).execute()
+            return real(texts)
+
+        monkeypatch.setattr(pipeline, "_embed_texts", deleted_meanwhile)
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (2, 1)
+        assert list(self._stored(m)) == [self.TWO]
+
+    @pytest.mark.parametrize("written", ['{"Authorization": "Bearer s3cret"', '["s3cret"]', 3])
+    def test_headers_that_cannot_be_read_stop_the_command(self, monkeypatch, written):
+        """Sent without them, the request is refused for another reason than the true one."""
+        pipeline, sent = self._answers(monkeypatch, [])
+        monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
+        with pytest.raises(RuntimeError, match="embed_http_headers") as told:
+            pipeline._embed_texts(["a"])
+        assert "s3cret" not in str(told.value)
+        assert sent == []
+
+    @pytest.mark.parametrize("written", [None, "", {}, '{"X-Key": "k"}', {"X-Key": "k"}])
+    def test_headers_that_can_be_read_are_sent(self, monkeypatch, written):
+        import requests
+        pipeline, _ = self._answers(monkeypatch, [{"embedding": [1]}])
+        given, post = [], requests.post
+
+        def noted(url, headers, **kwargs):
+            given.append(headers)
+            return post(url, **kwargs)
+
+        monkeypatch.setattr(requests, "post", noted)
+        monkeypatch.setattr(pipeline.settings, "embed_http_headers", written)
+        assert pipeline._embed_texts(["a"]) == [[1]]
+        assert given == [{"X-Key": "k"} if written else {}]
+
 
 class TestVerbatimMethod:
     """D-2: identical text is a pair, but under its own method."""
@@ -521,6 +718,7 @@ class TestMigration015:
             "SELECT COUNT(*) FROM paragraph_embedding").fetchone()[0] == 1
         db.close()
 
+    @pytest.mark.sqlite_only
     def test_already_migrated_database_is_left_byte_identical(self, fresh_db,
                                                               capsys):
         m = fresh_db["model"]

@@ -17,6 +17,7 @@ from .controller import (
 )
 from .core import UsageError
 from .fulltext import reindex as fulltext_reindex
+from .transfer import copy as transfer_copy
 from . import link_bench, link_study, provider_check, settings_view, trash, upkeep
 from .serpapi_router import SearchRouter as SerpApiRouter
 
@@ -208,7 +209,8 @@ def command_input():
                         help='For land resolution|redomain|malformed|unshorten: write every row '
                              'of the report to PATH (CSV). For land linkcode: write '
                              'the codes there. For land linkbench: the outcome of '
-                             'each link.',
+                             'each link. For db copy: what the target could not hold '
+                             'as it was (default: <target>.rejects.csv).',
                         default=None)
     parser.add_argument('--sheet',
                         type=str,
@@ -496,6 +498,11 @@ def command_input():
                         help='For land remove|restore|purge|redomain|malformed, search delete: '
                              'name of the account acting (journal, citation).',
                         default=None)
+    parser.add_argument('--to',
+                        type=str,
+                        help='For db copy: the corpus to create, a new .db file (SQLite) or a '
+                             '.mwipg descriptor whose schema is empty (PostgreSQL).',
+                        default=None)
     parser.add_argument('--db',
                         type=str,
                         help='Override the SQLite database path. Accepts any filename '
@@ -528,20 +535,19 @@ def command_input():
     if hasattr(args, "lang") and isinstance(args.lang, str):
         args.lang = [code.strip() for code in args.lang.split(",")
                      if code.strip()]
-    # Optional: switch the SQLite file before any model operation
+    # Optional: switch the database before any model operation
     if getattr(args, 'db', None):
         _switch_database(args.db)
     return dispatch(args)
 
 
 def _switch_database(db_path: str) -> None:
-    """Re-bind the global Peewee database to the given SQLite file.
+    """Re-bind the global Peewee database to the given file.
 
-    Called from command_input when the user passes --db PATH. Uses the very
-    same pragma set as the default initialization — model.SQLITE_PRAGMAS —
-    rather than a second copy of it, which is how the two could diverge.
+    Called from command_input when the user passes --db PATH: a SQLite file,
+    or the descriptor of a PostgreSQL corpus (`model.use_database`).
 
-    A file that holds the tables of another program is refused, for every
+    One that holds the tables of another program is refused, for every
     command: `db setup` would build the engine's own among them.
     """
     from . import model
@@ -550,9 +556,7 @@ def _switch_database(db_path: str) -> None:
         raise SystemExit(f'--db: file not found: {abs_path}')
     if _is_foreign_database(abs_path):
         raise SystemExit(f'--db: not a MyWebIntelligence database: {abs_path}')
-    if not model.DB.is_closed():
-        model.DB.close()
-    model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
+    model.use_database(abs_path)
     print(f'Using database: {abs_path}')
 
 
@@ -600,8 +604,8 @@ def _refresh_planner_statistics() -> None:
     locked)"; the next command refreshes the statistics.
     """
     from . import model
-    if model.DB.is_closed():
-        return
+    if model.DB.is_closed() or model.on_postgresql():
+        return  # PostgreSQL keeps its statistics itself (autovacuum).
     try:
         delay = model.DB.execute_sql('PRAGMA busy_timeout').fetchone()[0]
         model.DB.execute_sql('PRAGMA busy_timeout = 0')
@@ -656,6 +660,7 @@ def dispatch(args):
             'migrate': DbController.migrate,
             'fix_archive_domains': DbController.fix_archive_domains,
             'reindex': fulltext_reindex,
+            'copy': transfer_copy,
         },
         'domain': {
             'crawl': DomainController.crawl

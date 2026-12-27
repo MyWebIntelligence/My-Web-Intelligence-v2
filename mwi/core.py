@@ -1119,7 +1119,8 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
     """
     # Oldest reading first: a domain read again often keeps its status, so
     # without an order every bounded run took the same ones.
-    domains_query = model.Domain.select().order_by(model.Domain.fetched_at, model.Domain.id)
+    domains_query = model.Domain.select().order_by(
+        model.Domain.fetched_at.asc(nulls='first'), model.Domain.id)
     if limit > 0:
         domains_query = domains_query.limit(limit)
     if http is not None:  # If http is specified, we are likely recrawling specific statuses
@@ -1707,9 +1708,12 @@ def propagate_query_provenance(query: model.SearchQuery, max_depth: int) -> int:
             " JOIN expression t ON t.id = l.target_id"
             " WHERE q.searchquery_id = ? AND q.depth = ? AND t.land_id = ?"
             " ON CONFLICT (expression_id, searchquery_id) DO UPDATE SET"
-            " depth = min(depth, excluded.depth),"
-            " found_at = min(found_at, excluded.found_at)"
-            " WHERE excluded.depth < depth OR excluded.found_at < found_at",
+            " depth = CASE WHEN excluded.depth < expressionquery.depth"
+            " THEN excluded.depth ELSE expressionquery.depth END,"
+            " found_at = CASE WHEN excluded.found_at < expressionquery.found_at"
+            " THEN excluded.found_at ELSE expressionquery.found_at END"
+            " WHERE excluded.depth < expressionquery.depth"
+            " OR excluded.found_at < expressionquery.found_at",
             (level + 1, found_at, query.id, level, query.land_id))
         changed += max(cursor.rowcount, 0)
     return changed
@@ -1992,7 +1996,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
                             .select(model.Expression.depth)
                             .where(*_base_filter())
                             .distinct()
-                            .order_by(model.Expression.depth))
+                            .order_by(model.Expression.depth.asc(nulls='first')))
             depths_to_process = [d.depth for d in depths_query]
 
         # O04: ONE session (and one connector) per crawl_land call, not one
@@ -2717,7 +2721,10 @@ async def consolidate_land(
                     model.relevance_computed(expr.id, expr.readable)
                     for row in rows:
                         try:
-                            model.ExpressionLink.create(**row)
+                            # A savepoint: on PostgreSQL a refused row
+                            # would undo the whole transaction, unsaid.
+                            with model.DB.atomic():
+                                model.ExpressionLink.create(**row)
                         except IntegrityError:
                             pass
 
@@ -3587,15 +3594,18 @@ def link_expression(land: model.Land, source_expression: model.Expression, url: 
         if target_expression.id == source_expression.id:
             return False  # self-citation (permalink/variant) -> no self-loop
         try:
-            model.ExpressionLink.create(
-                source_id=source_expression.id,
-                target_id=target_expression.id,
-                context=context,
-                dom=dom,
-                dom_html=dom_html,
-                kind=kind,
-                kind_rule=kind_rule,
-                origin=origin)
+            # A savepoint: the page is being saved in a transaction, which a
+            # refused link would undo entirely on PostgreSQL.
+            with model.DB.atomic():
+                model.ExpressionLink.create(
+                    source_id=source_expression.id,
+                    target_id=target_expression.id,
+                    context=context,
+                    dom=dom,
+                    dom_html=dom_html,
+                    kind=kind,
+                    kind_rule=kind_rule,
+                    origin=origin)
             return True
         except IntegrityError:
             pass

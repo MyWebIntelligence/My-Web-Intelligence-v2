@@ -32,6 +32,8 @@ from pathlib import Path
 import peewee
 import pytest
 
+from tests.second_connection import ON_POSTGRESQL
+
 ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_TABLES = {
@@ -196,6 +198,7 @@ def _recorded_versions(model):
         "SELECT version FROM schema_migrations").fetchall()}
 
 
+@pytest.mark.sqlite_only
 class TestMigration017:
     """`media.content_tags` and `media.nsfw_score` are in the model and the
     media analysis writes them, but no migration created them."""
@@ -352,6 +355,7 @@ def _indexed_twice(indexes):
             if len(names) > 1}
 
 
+@pytest.mark.sqlite_only
 class TestMigration013:
     """The model declares the five composites that migration 013 creates:
     on a database built by `db setup`, each column sequence was indexed
@@ -502,6 +506,7 @@ def _fail_on(monkeypatch, db, fragment, exc):
     monkeypatch.setattr(db, "execute_sql", execute_sql)
 
 
+@pytest.mark.sqlite_only
 class TestMigrateColumnNet:
     """After the pending migrations, `db migrate` checks nine columns and
     adds the missing ones. The net stays: it repairs a database whose
@@ -656,6 +661,7 @@ class TestSetupRecordsVersions:
         assert ret == 1
         assert _applying_lines(out) == []
 
+    @pytest.mark.sqlite_only
     def test_migrate_replays_everything_on_an_empty_history(self, fresh_db,
                                                             capsys):
         """Guard, green before and after: what the `db migrate` tests of
@@ -678,6 +684,7 @@ class TestSetupRecordsVersions:
         assert len(_applying_lines(out)) >= 17
         assert sorted(_recorded_versions(m)) == _numbered_migrations()
 
+    @pytest.mark.sqlite_only
     def test_setup_indexes_what_the_migrations_index(self, fresh_db):
         """`db setup` records every migration as applied, so an index that
         only a migration creates is missing from every new database. Column
@@ -701,6 +708,7 @@ class TestSetupRecordsVersions:
                 missing[table] = sorted(only_migrated)
         assert missing == {}
 
+    @pytest.mark.sqlite_only
     def test_the_embedding_model_index_keeps_its_migration_name(self,
                                                                 fresh_db):
         """Declared by the model under the name migration 003 gives it: a
@@ -932,6 +940,7 @@ class TestLevelCheck:
         assert out.splitlines() == [
             "[schema] Error: unable to locate migration manager module"]
 
+    @pytest.mark.sqlite_only
     def test_a_read_error_is_one_line_and_a_refusal(self, fresh_db,
                                                     monkeypatch, capsys):
         """An error of the read is neither a traceback nor a reason to run
@@ -992,7 +1001,8 @@ class TestLevelCheck:
 
     @pytest.mark.parametrize('verb,marker', [
         ('setup', "Model created, setup complete"),
-        ('migrate', "Applying migration %s..." % MIGRATION_017),
+        pytest.param('migrate', "Applying migration %s..." % MIGRATION_017,
+                     marks=pytest.mark.sqlite_only),
     ])
     def test_setup_and_migrate_are_exempt(self, fresh_db, capsys, verb,
                                           marker):
@@ -1038,6 +1048,7 @@ def _file_state(path):
     return len(data), hashlib.sha256(data).hexdigest(), mode
 
 
+@pytest.mark.sqlite_only
 class TestRefusalLeavesTheFileAlone:
     """Opening the engine connection is a write: it creates an absent file,
     gives an empty one its first page and turns a rollback-journal database
@@ -1347,7 +1358,8 @@ def _rebuild_without_keys(model, table):
     of migration 001 does for `media`: its columns and its rows, no key."""
     model.DB.execute_sql(
         "CREATE TABLE %s_copy AS SELECT * FROM %s" % (table, table))
-    model.DB.execute_sql("DROP TABLE %s" % table)
+    model.DB.execute_sql("DROP TABLE %s%s" % (
+        table, " CASCADE" if model.on_postgresql() else ""))
     model.DB.execute_sql(
         "ALTER TABLE %s_copy RENAME TO %s" % (table, table))
 
@@ -1560,3 +1572,17 @@ class TestCascadeGuard:
         assert m.Expression.select().count() == 0
         for table in ('media', 'taggedcontent'):
             assert _rows_without_expression(m, table) == 0
+
+
+@pytest.mark.skipif(not ON_POSTGRESQL, reason="about a PostgreSQL corpus")
+def test_a_postgresql_corpus_does_not_run_the_migrations_of_sqlite(fresh_db, capsys):
+    m = fresh_db["model"]
+    _forget_migration(m, MIGRATION_017)
+    capsys.readouterr()
+
+    assert fresh_db["controller"].DbController.migrate(fresh_db["core"].Namespace()) == 0
+
+    out = capsys.readouterr().out
+    assert "1 migration(s) up to level 018 are not recorded" in out
+    assert "Applying migration" not in out
+    assert MIGRATION_017 not in _recorded_versions(m)

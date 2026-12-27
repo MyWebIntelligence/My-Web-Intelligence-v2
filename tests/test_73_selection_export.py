@@ -204,3 +204,17 @@ def test_corpus_keeps_a_page_without_title_text_or_standfirst(coded_land):
     assert 'Title: ""' in text
     assert 'Description: ""' in text
     assert "None" not in text
+
+
+def test_the_tags_of_a_page_follow_their_coding(coded_land):
+    """Each once, in the order the page received them, on both engines."""
+    from mwi.export import TAG_NAMES
+    model, page = coded_land["model"], coded_land["pages"]["high"]
+    names = ["zut", "ail", "État", "mer", "bol", "ail", "zut", "coq"]
+    for name in names:
+        tag, _ = model.Tag.get_or_create(land=page.land, name=name, defaults={
+            "parent": None, "sorting": 9, "color": "#000000"})
+        model.TaggedContent.create(tag=tag, expression=page, text="t", from_char=0, to_char=1)
+    given = model.DB.execute_sql(
+        "SELECT %s FROM expression e WHERE e.id = ?" % TAG_NAMES, (page.id,)).fetchone()[0]
+    assert given == "État,zut,ail,mer,bol,coq"

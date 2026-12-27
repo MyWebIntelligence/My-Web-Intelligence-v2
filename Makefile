@@ -1,4 +1,4 @@
-.PHONY: help test test-basic test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock audit image image-check
+.PHONY: help test test-basic test-postgresql test-all test-cov test-quick test-apis test-integration lint lint-all typecheck clean install install-ml lock audit image image-check
 
 # Default target
 .DEFAULT_GOAL := help
@@ -116,6 +116,10 @@ test: test-basic ## Run basic tests (no API keys required) - alias for test-basi
 test-basic: ## Run basic tests without API keys
 	@echo "Running basic tests (no API keys required)..."
 	PYTHONPATH=. uv run pytest tests/ -v -m "not (serpapi or seorank or openrouter or mercury or playwright or integration)"
+
+test-postgresql: ## The basic tests on PostgreSQL (MWI_TEST_PG_DSN names a server to write on)
+	@[ -n "$$MWI_TEST_PG_DSN" ] || { echo "MWI_TEST_PG_DSN is not set"; exit 1; }
+	MWI_TEST_ENGINE=postgresql PYTHONPATH=. uv run pytest tests/ -m "not (serpapi or seorank or openrouter or mercury or playwright or integration)"
 
 test-all: ## Run all tests including those requiring API keys
 	@echo "Running all tests..."

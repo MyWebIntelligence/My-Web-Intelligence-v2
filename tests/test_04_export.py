@@ -382,6 +382,7 @@ class TestTagExport:
         assert "Successfully exported 3 records to" in out
         assert "Tagged content: 3 exported, 2 left out by --minrel=1" in out
 
+    @pytest.mark.sqlite_only
     def test_excerpt_of_a_tag_without_root_is_left_out(self, fresh_db, capsys):
         """Un tag dont le parent manque (base écrite sans clés étrangères) n'a
         pas de chemin : l'export n'écrit pas son extrait, la ligne de comptes

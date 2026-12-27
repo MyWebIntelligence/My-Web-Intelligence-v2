@@ -7,7 +7,7 @@ MAIN REPOSITORY (FLAGSHIP)
 This is the main entry point for My Web Intelligence.
 Organization start page: https://github.com/MyWebIntelligence
 
-MyWebIntelligence (MWI) is a reproducible research tool for digital methods in social sciences and communication studies. It supports: corpus collection, qualification (NLP/LLM-assisted but auditable), socio-semantic/network analysis, and exports for replication (CSV/JSON/GEXF). MWI is a Python-based tool designed storing information in a SQLite database. 
+MyWebIntelligence (MWI) is a reproducible research tool for digital methods in social sciences and communication studies. It supports: corpus collection, qualification (NLP/LLM-assisted but auditable), socio-semantic/network analysis, and exports for replication (CSV/JSON/GEXF). MWI is a Python-based tool that stores a corpus in a SQLite file or, at your choice, in a PostgreSQL server ([PostgreSQL corpora](#postgresql-corpora)).
 
 For browsing the database, a tool like [SQLiteBrowser](https://sqlitebrowser.org/) can be very helpful.
 
@@ -63,11 +63,12 @@ This README is also available in French: [README_fr.md](README_fr.md)
 - [Troubleshooting & repairing](#troubleshooting--repairing)
   - [Keep the database schema current](#keep-the-database-schema-current)
   - [Repair archive.org domain attributions](#repair-archiveorg-domain-attributions)
+  - [PostgreSQL corpora](#postgresql-corpora)
   - [SQLite Recovery](#sqlite-recovery)
 - [For Developers](#for-developers)
   - [Architecture & Internals](#architecture--internals)
     - [File Structure & Flow](#file-structure--flow)
-    - [Database Schema (SQLite, via Peewee)](#database-schema-sqlite-via-peewee)
+    - [Database Schema (via Peewee)](#database-schema-via-peewee)
     - [Main Workflows](#main-workflows)
     - [Implementation Notes](#implementation-notes)
     - [Settings](#settings)
@@ -1798,6 +1799,10 @@ worth copying here.
 | `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per `land urlist` whatever its windows, with its period, usage, ranks and provenance, not completed when a window is abandoned or the command interrupted, an URL known under its normalized form skipped; no term added by either route |
 | `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
 | `test_70` | Text treatments: `land consolidate --ids` (exact selection, refusals, relevance and its stale flag), `--merge` closed, extraction failures counted (an error answer of Mercury included), a page marked before any text extracted and a protected page with a text never rewritten under the three strategies, the mapping of `land normalize` written after the operation, renames towards the trash refused, the Wayback lookup off with `crawl_fallback_archive_org`, texts and excerpt positions kept through the three verbs |
+| `test_88` | PostgreSQL adapter: values, errors, locks, SQL translation, corpus creation, full text; nothing without `MWI_TEST_PG_DSN` |
+| `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports, progress to the last row |
+| `test_90` | Four commands at once in one PostgreSQL corpus: domains and words created once, collection of four lands together |
+| `test_91` | Vectors: the comparison by blocks gives the pairs and scores of the one by one; on PostgreSQL the derived table follows, is made again, and is done without when pgvector is missing |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
@@ -1807,6 +1812,7 @@ Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` 
 | Command | Purpose |
 |---------|---------|
 | `make test` (alias `make test-basic`) | Default suite without API keys |
+| `make test-postgresql` | Default suite on PostgreSQL: `MWI_TEST_PG_DSN` names a server the tests may write on |
 | `make test-quick` | Run only `test_01_installation.py` (smoke) |
 | `make test-all` | Run *every* test, including those needing API keys |
 | `make test-cov` / `make test-cov-open` | Coverage report (open in browser) |
@@ -1891,7 +1897,7 @@ Typical flow
 ## Settings (Key Reference)
 - Embeddings (bi‑encoder):
   - `embed_provider`: 'fake' | 'http' | 'openai' | 'mistral' | 'gemini' | 'huggingface' | 'ollama'
-  - `embed_model_name`, `embed_batch_size`, `embed_min_paragraph_chars`, `embed_max_paragraph_chars`
+  - `embed_model_name`, `embed_batch_size`, `embed_timeout`, `embed_min_paragraph_chars`, `embed_max_paragraph_chars`
   - `embed_similarity_method`: 'cosine' | 'cosine_lsh'
   - `embed_similarity_threshold` (for cosine‑based methods)
 - ANN recall and NLI:
@@ -2024,7 +2030,7 @@ Quick guidelines for speed vs. quality:
 Pick a method with `--method` when running `embedding similarity`:
 
 - `cosine`: exact pairwise cosine (O(n²)) on embeddings.
-  - Good for small/medium sets. Uses `--threshold` and optional `--minrel`.
+  - Compared by blocks of vectors: 20,000 paragraphs of 1,536 dimensions take about half a minute, four times more for twice as many. Uses `--threshold` and optional `--minrel`.
   - Does not use FAISS.
 - `cosine_lsh`: approximate, LSH hyperplane bucketing + local brute-force.
   - Scales well without external libs. Uses `--lshbits`, `--topk`, `--threshold`, `--minrel`, `--maxpairs`.
@@ -2169,7 +2175,7 @@ The full text index of the pages (`expression_fts`, migration 018) follows `expr
 uv run python mywi.py db reindex
 ```
 
-The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration.
+The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration. On PostgreSQL it also makes the table of the vectors again (see *PostgreSQL corpora*).
 
 ## Remove, restore and purge pages
 
@@ -2280,6 +2286,84 @@ The last line is `Report: {"provider", "status", "http_status", "seconds", "toke
 
 The command asks once and never retries, opens no database, and prints neither the key, nor the address, nor the body of the answer. It exits `0` once the report is printed, whatever it says, and `1` without any request when `--providers` does not name exactly one of them. The check of SEO Rank is loose: any JSON object without an `error` key counts as an answer, as in `land seorank`.
 
+## PostgreSQL corpora
+
+A corpus lives in a SQLite file, which needs nothing else, or in a PostgreSQL
+server, which lets several people write at the same time and takes corpora of
+millions of pages. Every command does the same work on both and gives the same
+result; the choice is made corpus by corpus.
+
+A PostgreSQL corpus is one schema of a database. A small file stands for it,
+under the extension `.mwipg`, and `--db` takes it like a SQLite file:
+
+```json
+{"format": 1, "engine": "postgresql", "server": "lab", "schema": "yellow_vests"}
+```
+
+The address and the password of the server are never in it. They are in a file
+of your own, readable by you alone (`chmod 600`), that `MWI_PG_SERVERS_FILE`
+names:
+
+```json
+{"format": 1, "servers": {"lab": {"host": "db.example.org", "port": 5432, "dbname": "mwi", "user": "mwi", "password": "..."}}}
+```
+
+```bash
+export MWI_PG_SERVERS_FILE=/path/to/postgres_servers.json
+uv run python mywi.py db setup --db data/yellow_vests.mwipg     # creates the schema
+uv run python mywi.py land list --db data/yellow_vests.mwipg
+```
+
+- **Server**: PostgreSQL 17 or later, encoding UTF8. The account must be allowed
+  to create a schema in the database. The image tested is
+  `pgvector/pgvector:0.8.7-pg18-trixie`.
+- **Writing at the same time**: a command that reads, decides and writes takes a
+  lock on its corpus, as on SQLite; a write waits up to 5 seconds, then prints
+  the same `database is locked`. Reading never waits. Two corpora of a server do
+  not wait for each other. Several commands may treat different lands of one
+  corpus together: between two writes, none waits for the others.
+- **Text**: PostgreSQL holds valid UTF-8 without the NUL character. A page that
+  carries one is stored with `U+FFFD` in its place, and a line says so.
+- **Search**: words in the Latin alphabet are cut and folded as in SQLite; Greek
+  and Cyrillic lose more accents here, so a search finds a little more. A phrase
+  is not found past the 16,383rd word of a page. A page of more than a million
+  bytes of distinct words is findable by its start only, and a line says how much.
+- **Vectors**: `embedding generate` keeps each vector as text on both engines. On a
+  server that has [pgvector](https://github.com/pgvector/pgvector), a second table,
+  `paragraph_vector`, follows them for the search of near passages, with an index
+  from 10,000 vectors of one dimension on (4,000 dimensions at most). It is made by
+  `embedding generate`, `db copy` and `db reindex`; `db copy` never reads it.
+  Without pgvector a line says so, and nothing else changes. If the server loses
+  pgvector afterwards, `db reindex` removes that table, which would refuse new vectors.
+- **Moving a corpus**: `db copy` makes a new corpus on the other engine, in either
+  direction, and leaves the first one as it is:
+
+  ```bash
+  uv run python mywi.py db copy --db data/yellow_vests.db --to data/yellow_vests.mwipg
+  uv run python mywi.py db copy --db data/yellow_vests.mwipg --to data/yellow_vests_2.db
+  ```
+
+  The target must not exist yet (a schema: hold no table). It is read back and
+  compared with the source, value by value, before it is kept. A copy that is
+  interrupted leaves nothing, but for a process killed outright (`kill -9`, power
+  cut): it may leave a hidden `.partial` file and a `<target>.rejects.csv`, to
+  delete before the next try. If the server goes silent at the very last step, the
+  copy says that nobody can tell whether it is there: look at the target before
+  you try again. What the target does not give back as it was goes, with its
+  original value, to `<target>.rejects.csv` (`--report` names another file): a text
+  with a NUL character or invalid UTF-8, a number column that holds words, a date
+  column where SQLite reads a number (`2020.10`), a row whose page is gone. A table
+  or a column that is not of this program is named there with its number of rows;
+  its values stay in the source. Views, indexes and triggers you added are not
+  copied. Two gigabytes took four minutes one way and
+  two the other on a laptop.
+- **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file. The copy of the
+  `.mwipg` file alone saves nothing. A `pg_dump` of one schema carries the table of the
+  vectors but not pgvector: before restoring it into another database, run
+  `CREATE EXTENSION vector SCHEMA public` there, or psql refuses that table. On a server
+  without pgvector, restore from a `db copy` instead. `scripts/sqlite_recover.sh` and the
+  `sqlite3` commands of this page are for SQLite files.
+
 ## SQLite Recovery
 
 If your SQLite database becomes corrupted (e.g., "database disk image is malformed"), you can attempt a non-destructive recovery with the included helper script. It backs up the original DB, tries `sqlite3 .recover` (then `.dump` as a fallback), rebuilds a new DB, and verifies integrity.
@@ -2337,7 +2421,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **mwi/export.py**: Exporters (CSV, GEXF, corpus).
 - **mwi/model.py**: Database schema (Peewee ORM).
 
-### Database Schema (SQLite, via Peewee)
+### Database Schema (via Peewee)
 
 - **Land**: Research project/topic. Notable column: `fullhtml` (INTEGER, default `0`) — when set to `1` (via `land create --fullhtml=TRUE`), this Land's crawls store the raw HTML of each page in `Expression.html` by default.
 - **Word**: Normalized vocabulary.
@@ -2385,6 +2469,7 @@ Key variables in `settings.py`:
 - `embed_api_url`: URL for generic HTTP provider (POST {"model": name, "input": [texts...]})
 - `embed_model_name`: model label stored alongside vectors
 - `embed_batch_size`: batch size when calling the provider
+- `embed_timeout`: seconds the provider has to answer one request (default 120), the loading of a local model included
 - `embed_min_paragraph_chars` / `embed_max_paragraph_chars`: paragraph length bounds
 - `embed_similarity_threshold` / `embed_similarity_method`: similarity gate and method
   
@@ -2514,7 +2599,7 @@ line per window indicating the covered dates and how many URLs SerpAPI returned.
 
 - Active suite: the numbered files `tests/test_NN_*.py` (inventory in [Test structure](#test-structure)).
 - Legacy smokes (`test_cli.py`, `test_core.py`, etc.) live under `tests/legacy/`. They **are** run by `make test`: `pytest.ini` sets `testpaths = tests` and pytest recurses. (This line claimed the opposite until 2026-09.)
-- Conftest in `tests/conftest.py` sets up an isolated SQLite per test using temp directories.
+- Conftest in `tests/conftest.py` sets up an isolated corpus per test: a SQLite file in a temp directory or, with `MWI_TEST_ENGINE=postgresql`, a schema dropped afterwards.
 - See the full Make-target table in the [Testing](#testing) section above for entry points.
 
 ### Extending

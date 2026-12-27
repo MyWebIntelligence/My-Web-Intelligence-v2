@@ -273,6 +273,7 @@ class TestMigration016:
         assert db.execute_sql("PRAGMA foreign_key_check").fetchall() == []
         db.close()
 
+    @pytest.mark.sqlite_only
     def test_runs_on_the_current_schema_without_complaining(self, fresh_db):
         migration = _load_migration('016_media_perceptual_hash.py')
 

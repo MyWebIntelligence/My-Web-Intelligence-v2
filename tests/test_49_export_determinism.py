@@ -229,6 +229,7 @@ class TestBytesAreStableAcrossInsertionOrder:
             "WHERE tbl='expressionlink' AND idx IS NOT NULL")
         model.DB.execute_sql("ANALYZE sqlite_schema")
 
+    @pytest.mark.sqlite_only
     def test_pageslinks_is_stable_under_a_scan_plan(self, ordered_land):
         m = ordered_land["model"]
         self._force_scan(m)

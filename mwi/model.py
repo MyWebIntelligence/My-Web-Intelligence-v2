@@ -7,7 +7,7 @@ import settings
 import datetime
 import json
 import sqlite3
-from typing import Optional
+from typing import Any, Iterable, Optional, Sequence
 
 from peewee import (
     SqliteDatabase,
@@ -31,7 +31,7 @@ from playhouse.sqlite_ext import AutoIncrementField
 # The single pragma set. `mwi/cli.py` carried its own copy for the `--db`
 # switch, so every change had to be made in two files or the two paths
 # silently diverged.
-SQLITE_PRAGMAS = {
+SQLITE_PRAGMAS: dict[str, Any] = {
     'journal_mode': 'wal',
     'cache_size': -1 * 512000,
     'foreign_keys': 1,
@@ -59,12 +59,59 @@ DB = SqliteDatabase(path.join(settings.data_location, 'mwi.db'),
                     pragmas=SQLITE_PRAGMAS)
 
 
+def use_database(database_path: str) -> None:
+    """Bind every model to the corpus a file names.
+
+    The file is a SQLite database, or the descriptor of a corpus kept in
+    PostgreSQL (`<name>.mwipg`). The single place the engine is chosen: the
+    rest of the code writes `model.DB`, whichever it is.
+    """
+    global DB
+    if not DB.is_closed():
+        DB.close()
+    if database_path.endswith('.mwipg'):
+        from .postgresql import PostgresqlCorpus
+        chosen = PostgresqlCorpus(
+            database_path, timeout=SQLITE_PRAGMAS['busy_timeout'] / 1000)
+    elif isinstance(DB, SqliteDatabase):
+        DB.init(database_path, pragmas=SQLITE_PRAGMAS)
+        return
+    else:
+        chosen = SqliteDatabase(database_path, pragmas=SQLITE_PRAGMAS)
+    DB = chosen
+    DB.bind(BaseModel.__subclasses__(), bind_refs=False, bind_backrefs=False)
+
+
+def on_postgresql() -> bool:
+    """True when the corpus in use is kept in PostgreSQL."""
+    return not isinstance(DB, SqliteDatabase)
+
+
+def stream_rows(sql: str, params: Sequence = ()) -> Iterable[tuple]:
+    """The rows of a query, read as they are used: a corpus does not fit in memory.
+
+    A cursor of SQLite does so by itself; the driver of PostgreSQL loads the
+    whole result, unless the server keeps the cursor.
+    """
+    return DB.stream(sql, params) if on_postgresql() else DB.execute_sql(sql, params)
+
+
+def vacuum() -> None:
+    """Rewrite the corpus without the room its deleted rows left."""
+    if on_postgresql():
+        from .postgresql import compact
+        compact(DB.connection())
+    else:
+        DB.execute_sql("VACUUM")
+
+
 def is_lock_error(exc: BaseException) -> bool:
     """Tell a write-lock failure from every other error.
 
     True for a Peewee ``OperationalError`` whose message contains "locked":
     "database is locked" once ``busy_timeout`` has expired, "database table
-    is locked" for a table-level conflict. `land crawl`, `land readable`,
+    is locked" for a table-level conflict. The adapter of PostgreSQL gives
+    the same words to its own lock failures. `land crawl`, `land readable`,
     `land consolidate` and `land normalize` count these apart from their
     other errors, because the cause is another writer, not the page or the
     row being processed.
@@ -72,10 +119,11 @@ def is_lock_error(exc: BaseException) -> bool:
     return isinstance(exc, OperationalError) and 'locked' in str(exc)
 
 
-# What SQLite says of the file or of its state, never of a statement.
+# What SQLite says of the file or of its state, never of a statement; the last
+# is what `pgcompat` says of a server.
 _FILE_ERRORS = ('locked', 'readonly database', 'disk I/O error', 'is full',
                 'unable to open', 'not a database', 'image is malformed',
-                'malformed database schema')
+                'malformed database schema', 'PostgreSQL server unavailable')
 
 
 def is_file_error(exc: BaseException) -> bool:
@@ -1267,8 +1315,12 @@ def ensure_schema_018(db=None) -> None:
     columns and tables exist, and `db setup` after `create_tables`, so a
     new base and a migrated one have the same schema. Idempotent. Needs
     the tables of `SCHEMA_018_MODELS` and SQLite built with FTS5.
+
+    On PostgreSQL the SQL file of the schema creates them all: nothing to do.
     """
     db = DB if db is None else db
+    if not isinstance(db, SqliteDatabase):
+        return
     with db.atomic():
         for statement in SCHEMA_018_STATEMENTS:
             db.execute_sql(statement)

@@ -7,7 +7,7 @@ extraction): whatever another writer stored in the row during that step, in
 any column, was written back to its former value without an error.
 
 Each test here loads the row the way the command does, changes one column
-through a second, plain `sqlite3` connection while the command is between its
+through a second connection while the command is between its
 load and its save, and reads the row afterwards: the foreign edit must still
 be there, next to what the command computed.
 
@@ -17,9 +17,10 @@ at once with "database is locked", which is another defect than this one.
 """
 import asyncio
 import datetime
-import sqlite3
 
 import pytest
+
+from tests.second_connection import write
 
 from mwi import normalize_pipeline
 
@@ -52,14 +53,10 @@ def _one_expression(env, url="https://example.com/a", domain="example.com",
 def _edit_elsewhere(env, expression_id, **columns):
     """Write columns of one expression through a second connection, as
     another process does while a command holds the row in memory."""
-    other = sqlite3.connect(env["model"].DB.database)
-    try:
-        assignments = ", ".join("%s = ?" % name for name in columns)
-        other.execute("UPDATE expression SET %s WHERE id = ?" % assignments,
-                      list(columns.values()) + [expression_id])
-        other.commit()
-    finally:
-        other.close()
+    assignments = ", ".join("%s = ?" % name for name in columns)
+    write(env["model"].DB.database,
+          "UPDATE expression SET %s WHERE id = ?" % assignments,
+          list(columns.values()) + [expression_id])
 
 
 def _stored(env, expression):

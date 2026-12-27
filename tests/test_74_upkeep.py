@@ -122,10 +122,9 @@ class TestResolution:
         assert len(report(capsys)[0]['samples']) == 3
 
     def test_nothing_is_written(self, corpus, capsys):
-        con = corpus[0].DB.connection()
-        before = con.total_changes
+        before = everything(corpus[0])
         upkeep.resolution(args())
-        assert con.total_changes == before
+        assert everything(corpus[0]) == before
 
     def test_an_empty_land_has_a_report_without_line(self, land, capsys):
         assert upkeep.resolution(args()) == 1
@@ -141,6 +140,12 @@ class TestResolution:
 def domains(m, lnd):
     return {e.url: e.domain.name for e in m.Expression.select()
             .where(m.Expression.land == lnd)}
+
+
+def everything(m):
+    """Every row of the base: what a preview must leave alone."""
+    return {table: sorted(map(repr, m.DB.execute_sql('SELECT * FROM "%s"' % table).fetchall()))
+            for table in m.DB.get_tables() if not table.startswith('expression_fts')}
 
 
 def preview(capsys, verb, **kw):
@@ -171,13 +176,13 @@ class TestRedomain:
                                                           capsys, tmp_path):
         m, lnd, _ = corpus
         before, target = domains(m, lnd), tmp_path / 'p.csv'
-        changes = m.DB.connection().total_changes
+        whole = everything(m)
         r = preview(capsys, upkeep.redomain, report=str(target))
         assert (r['pages'], r['to_move'], r['kept_html'], r['refused']) == (
             5, 2, 1, 1)
         assert {'old': 'old.org', 'new': 'a.org', 'pages': 1} in r['top']
         assert domains(m, lnd) == before
-        assert m.DB.connection().total_changes == changes
+        assert everything(m) == whole
         with open(target, newline='', encoding='utf-8') as handle:
             rows = list(csv.DictReader(handle))
         assert [x['decision'] for x in rows] == ['move', 'move', 'kept_html',
@@ -202,7 +207,8 @@ class TestRedomain:
 
     def test_only_the_domain_of_a_page_changes(self, corpus, capsys):
         m, lnd, _ = corpus
-        moved = m.Expression.get(m.Expression.url == 'https://a.org/1')
+        moved = m.Expression.get(m.Expression.url == 'https://a.org/1',
+                                 m.Expression.land == lnd)
         m.Paragraph.create(expression=moved, domain=moved.domain, text='un',
                            para_index=0, text_hash='h')
         m.ExpressionLink.create(source=moved, target=moved.id + 1)
@@ -230,7 +236,8 @@ class TestRedomain:
     def test_an_outdated_plan_moves_nothing(self, corpus, capsys, change):
         m, lnd, _ = corpus
         plan = preview(capsys, upkeep.redomain)['plan']
-        first = m.Expression.get(m.Expression.url == 'https://a.org/1')
+        first = m.Expression.get(m.Expression.url == 'https://a.org/1',
+                                 m.Expression.land == lnd)
         if change == 'added':
             page(m, lnd, 'https://c.org/1', 'old.org')
         elif change == 'gone':
@@ -451,6 +458,7 @@ class TestTheReportLine:
         r, _ = report(capsys)
         assert (r['transitions'], [line['pages'] for line in r['top']]) == (2, [1, 1])
 
+    @pytest.mark.sqlite_only
     def test_a_page_without_a_domain(self, land, capsys):
         m, lnd = land
         page(m, lnd, 'https://new.org/a')

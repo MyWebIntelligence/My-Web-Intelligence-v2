@@ -7,7 +7,7 @@ DÉPÔT PRINCIPAL (VITRINE)
 Ceci est le point d'entrée principal de My Web Intelligence.
 Page d'accueil de l'organisation : https://github.com/MyWebIntelligence
 
-MyWebIntelligence (MWI) est un outil de recherche reproductible pour les méthodes numériques en sciences sociales et en sciences de la communication. Il couvre : la collecte de corpus, la qualification (assistée par le TAL/LLM, mais auditable), l'analyse socio-sémantique et de réseau, et les exports pour la réplication (CSV/JSON/GEXF). MWI est un outil écrit en Python qui stocke ses informations dans une base de données SQLite.
+MyWebIntelligence (MWI) est un outil de recherche reproductible pour les méthodes numériques en sciences sociales et en sciences de la communication. Il couvre : la collecte de corpus, la qualification (assistée par le TAL/LLM, mais auditable), l'analyse socio-sémantique et de réseau, et les exports pour la réplication (CSV/JSON/GEXF). MWI est un outil écrit en Python qui range un corpus dans un fichier SQLite ou, à votre choix, dans un serveur PostgreSQL ([Corpus PostgreSQL](#corpus-postgresql)).
 
 Pour parcourir la base de données, un outil comme [SQLiteBrowser](https://sqlitebrowser.org/) peut être très utile.
 
@@ -63,11 +63,12 @@ Version anglaise : [README.md](README.md)
 - [Dépannage & réparation](#dépannage--réparation)
   - [Garder le schéma de base à jour](#garder-le-schéma-de-base-à-jour)
   - [Réparer l'attribution des domaines archive.org](#réparer-lattribution-des-domaines-archiveorg)
+  - [Corpus PostgreSQL](#corpus-postgresql)
   - [Récupération SQLite](#récupération-sqlite)
 - [Pour les développeurs](#pour-les-développeurs)
   - [Architecture & fonctionnement interne](#architecture--fonctionnement-interne)
     - [Structure des fichiers & flux](#structure-des-fichiers--flux)
-    - [Schéma de données (SQLite, via Peewee)](#schéma-de-données-sqlite-via-peewee)
+    - [Schéma de données (via Peewee)](#schéma-de-données-via-peewee)
     - [Workflows principaux](#workflows-principaux)
     - [Notes d'implémentation](#notes-dimplémentation)
     - [Réglages](#réglages)
@@ -1820,6 +1821,8 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_68` | Provenance des recherches : fournisseurs demandés, heure de lancement, une ligne de provenance par résultat stocké de `search run` et aucune pour un refusé, ses lignes d'identifiant et de refus ; une requête par `land urlist` quel que soit son découpage, avec sa période, son usage, ses rangs et sa provenance, sans fin quand une fenêtre est abandonnée ou la commande interrompue, une URL connue sous sa forme normalisée sautée ; aucun terme ajouté par l'une ou l'autre voie |
 | `test_69` | Crawl d'une requête de recherche : les options et leurs refus, la fermeture de ses résultats par les liens enregistrés (chaîne, cycle, plus court chemin, autre land, page commune), la contre-épreuve (le crawl d'une requête ne lit jamais une page propre à une autre), une page déjà lue rattachée sans nouvelle lecture, une exécution jusqu'à la profondeur visée, une page lue au dernier niveau reliée depuis son texte par un crawl plus profond, ses liens gardés quand elle y est relue, les lignes imprimées, `--limit`, `crawl_depth` et `crawled_at` (interruption, UTC), le crawl du corpus qui prolonge une requête crawlée ; une page protégée pendant sa collecte garde liens et médias, une page marquée avant sa première collecte est collectée ; liens vers des adresses retirées comptés |
 | `test_70` | Traitements du texte : `land consolidate --ids` (sélection exacte, refus, pertinence et son indicateur de péremption), `--merge` fermé, échecs d'extraction comptés (réponse d'erreur de Mercury comprise), une page marquée avant tout texte extraite et une page protégée avec texte jamais réécrite sous les trois stratégies, la correspondance de `land normalize` écrite après l'opération, les renommages vers la corbeille refusés, la recherche Wayback coupée par `crawl_fallback_archive_org`, textes et positions d'extraits gardés par les trois verbes |
+| `test_88` | Adaptateur PostgreSQL : valeurs, erreurs, verrous, traduction du SQL, création d'un corpus, plein texte ; rien sans `MWI_TEST_PG_DSN` |
+| `test_89` | `db copy` entre les moteurs : aller-retour de chaque table, valeurs refusées consignées, rien ne reste d'une copie qui échoue, mêmes exports |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -1828,6 +1831,7 @@ Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `
 | Commande | Rôle |
 |---------|---------|
 | `make test` (alias `make test-basic`) | Suite par défaut, sans clés API |
+| `make test-postgresql` | La suite par défaut sur PostgreSQL : `MWI_TEST_PG_DSN` nomme un serveur où les tests peuvent écrire |
 | `make test-quick` | N'exécute que `test_01_installation.py` (smoke test) |
 | `make test-all` | Exécute *tous* les tests, y compris ceux qui nécessitent des clés API |
 | `make test-cov` / `make test-cov-open` | Rapport de couverture (ouvert dans le navigateur) |
@@ -2213,6 +2217,73 @@ Un retrait se fait en entier ou pas du tout ; il est refusé si une page a chang
 
 MyWebAPI la lance avec l'environnement qu'un travail recevrait, pour savoir si un réglage atteint le moteur. Le verbe n'imprime aucune clé, ni aucune partie d'une clé ; il n'ouvre pas de base, ne fait aucun appel réseau et, comme `search check`, échappe au contrôle du niveau de schéma.
 
+## Corpus PostgreSQL
+
+Un corpus vit dans un fichier SQLite, qui ne demande rien d'autre, ou dans un
+serveur PostgreSQL, qui laisse plusieurs personnes écrire en même temps et porte
+des corpus de millions de pages. Chaque commande fait le même travail sur les
+deux et rend le même résultat ; le choix se fait corpus par corpus.
+
+Un corpus PostgreSQL est un schéma d'une base. Un petit fichier le représente,
+sous l'extension `.mwipg`, et `--db` le prend comme un fichier SQLite :
+
+```json
+{"format": 1, "engine": "postgresql", "server": "labo", "schema": "gilets_jaunes"}
+```
+
+L'adresse et le mot de passe du serveur n'y sont jamais. Ils sont dans un fichier
+à vous, lisible par vous seul (`chmod 600`), que nomme `MWI_PG_SERVERS_FILE` :
+
+```json
+{"format": 1, "servers": {"labo": {"host": "db.example.org", "port": 5432, "dbname": "mwi", "user": "mwi", "password": "..."}}}
+```
+
+```bash
+export MWI_PG_SERVERS_FILE=/chemin/vers/postgres_servers.json
+uv run python mywi.py db setup --db data/gilets_jaunes.mwipg     # crée le schéma
+uv run python mywi.py land list --db data/gilets_jaunes.mwipg
+```
+
+- **Serveur** : PostgreSQL 17 ou plus récent, encodage UTF8. Le compte doit avoir
+  le droit de créer un schéma dans la base. L'image essayée est
+  `pgvector/pgvector:0.8.7-pg18-trixie`.
+- **Écrire en même temps** : une commande qui lit, décide et écrit prend un verrou
+  sur son corpus, comme sur SQLite ; une écriture attend 5 secondes au plus, puis
+  affiche le même `database is locked`. La lecture n'attend jamais. Deux corpus
+  d'un serveur ne s'attendent pas.
+- **Texte** : PostgreSQL garde de l'UTF-8 valide, sans le caractère NUL. Une page
+  qui en porte un est enregistrée avec `U+FFFD` à sa place, et une ligne le dit.
+- **Recherche** : les mots en alphabet latin sont coupés et ramenés sans accent
+  comme sur SQLite ; le grec et le cyrillique perdent ici plus d'accents, et une
+  recherche trouve un peu plus. Une expression n'est plus trouvée après le
+  16 383e mot d'une page. Une page de plus d'un million d'octets de mots distincts
+  n'est trouvable que par son début, et une ligne dit combien.
+- **Déplacer un corpus** : `db copy` crée un corpus neuf sur l'autre moteur, dans un
+  sens comme dans l'autre, et laisse le premier tel quel :
+
+  ```bash
+  uv run python mywi.py db copy --db data/gilets_jaunes.db --to data/gilets_jaunes.mwipg
+  uv run python mywi.py db copy --db data/gilets_jaunes.mwipg --to data/gilets_jaunes_2.db
+  ```
+
+  La cible ne doit pas exister (un schéma : ne porter aucune table). Elle est relue
+  et comparée à la source, valeur par valeur, avant d'être gardée. Une copie
+  interrompue ne laisse rien, sauf un programme tué net (`kill -9`, coupure de
+  courant) : il peut laisser un fichier caché `.partial` et un
+  `<cible>.rejects.csv`, à supprimer avant l'essai suivant. Si le serveur se tait à
+  la toute dernière étape, la copie dit que personne ne peut savoir si elle est là :
+  regarder la cible avant de recommencer. Ce que la cible ne rend pas tel quel va,
+  avec sa valeur d'origine, dans `<cible>.rejects.csv` (`--report` nomme un autre
+  fichier) : un texte qui porte un caractère NUL ou de l'UTF-8 invalide, une colonne
+  de nombres qui contient des mots, une date où SQLite lit un nombre (`2020.10`),
+  une ligne dont la page a disparu. Une table ou une colonne étrangère au programme
+  y est nommée avec son nombre de lignes ; ses valeurs restent dans la source. Les
+  vues, index et déclencheurs ajoutés à la main ne sont pas copiés. Deux gigaoctets ont pris
+  quatre minutes dans un sens et deux dans l'autre, sur un portable.
+- **Sauvegarde** : `pg_dump --schema=gilets_jaunes` sur le serveur, ou `db copy` vers un fichier. La copie du seul
+  fichier `.mwipg` ne sauve rien. `scripts/sqlite_recover.sh` et les commandes
+  `sqlite3` de cette page valent pour les fichiers SQLite.
+
 ## Récupération SQLite
 
 Si votre base SQLite est corrompue (par ex. « database disk image is malformed »), vous pouvez tenter une récupération non destructive avec le script utilitaire fourni. Il sauvegarde la base d'origine, essaie `sqlite3 .recover` (puis `.dump` en repli), reconstruit une nouvelle base et vérifie son intégrité.
@@ -2270,7 +2341,7 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **mwi/export.py** : exporteurs (CSV, GEXF, corpus).
 - **mwi/model.py** : schéma de la base de données (ORM Peewee).
 
-### Schéma de données (SQLite, via Peewee)
+### Schéma de données (via Peewee)
 
 - **Land** : projet ou sujet de recherche. Colonne notable : `fullhtml` (INTEGER, défaut `0`) — quand elle vaut `1` (via `land create --fullhtml=TRUE`), les crawls de ce Land stockent par défaut le HTML brut de chaque page dans `Expression.html`.
 - **Word** : vocabulaire normalisé.

@@ -3,6 +3,7 @@ import shutil
 import importlib
 import sys
 import json
+import uuid
 from datetime import datetime
 from unittest.mock import Mock
 
@@ -47,11 +48,51 @@ def load_fixture(filename):
 
 
 # =============================================================================
+# PostgreSQL
+# =============================================================================
+#
+# MWI_TEST_PG_DSN names a server the tests may write on: every corpus is a
+# schema of its own, dropped after the test. With MWI_TEST_ENGINE=postgresql,
+# `fresh_db` gives a corpus of that server instead of a SQLite file, and the
+# whole suite judges the engine on PostgreSQL (except the marker sqlite_only).
+
+PG_DSN = os.environ.get("MWI_TEST_PG_DSN", "")
+ON_POSTGRESQL = os.environ.get("MWI_TEST_ENGINE") == "postgresql"
+
+
+@pytest.fixture()
+def pg_corpus(tmp_path, monkeypatch):
+    """The path of a descriptor whose schema does not exist yet."""
+    if not PG_DSN:
+        if ON_POSTGRESQL:
+            pytest.fail("MWI_TEST_ENGINE=postgresql needs MWI_TEST_PG_DSN")
+        pytest.skip("MWI_TEST_PG_DSN is not set")
+    from psycopg.conninfo import conninfo_to_dict
+    from mwi import pgcompat
+    server = conninfo_to_dict(PG_DSN)
+    schema = "mwi_test_" + uuid.uuid4().hex[:16]
+    servers = tmp_path / "postgres_servers.json"
+    servers.write_text(json.dumps({"format": 1, "servers": {"test": server}}))
+    monkeypatch.setenv(pgcompat.SERVERS_FILE_VARIABLE, str(servers))
+    descriptor = tmp_path / "mwi.mwipg"
+    descriptor.write_text(json.dumps({
+        "format": 1, "engine": "postgresql", "server": "test", "schema": schema}))
+    pgcompat.create_schema(server, schema)
+    yield str(descriptor)
+    pgcompat.close_idle()
+    with pgcompat.open_server(server) as raw:
+        raw.execute("DROP SCHEMA IF EXISTS %s CASCADE" % schema)
+
+
+# =============================================================================
 # Pytest Markers Configuration
 # =============================================================================
 
 def pytest_configure(config):
     """Configure custom pytest markers."""
+    config.addinivalue_line(
+        "markers", "sqlite_only: about the SQLite file itself (pragmas, files, old migrations)"
+    )
     config.addinivalue_line(
         "markers", "serpapi: requires MWI_SERPAPI_API_KEY environment variable"
     )
@@ -282,7 +323,7 @@ def test_env(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
-def fresh_db(test_env, monkeypatch):
+def fresh_db(test_env, monkeypatch, request):
     """Create/drop tables for a clean DB using DbController.setup with auto-confirm.
     Returns the same dict as test_env.
     """
@@ -295,7 +336,9 @@ def fresh_db(test_env, monkeypatch):
         open(db_path, "a").close()
     model = test_env["model"]
     # Rebind DB in case it captured an older path
-    model.DB.init(db_path, pragmas=model.SQLITE_PRAGMAS)
+    if ON_POSTGRESQL:
+        db_path = request.getfixturevalue("pg_corpus")
+    model.use_database(db_path)
     try:
         model.DB.connect(reuse_if_open=True)
     except Exception:
@@ -307,7 +350,9 @@ def fresh_db(test_env, monkeypatch):
     # Setup database (drop + create tables)
     ret = controller.DbController.setup(core.Namespace())
     assert ret == 1
-    return test_env
+    yield test_env
+    if ON_POSTGRESQL:
+        model.use_database(os.path.join(str(data_dir), "mwi.db"))
 
 
 # =============================================================================
@@ -397,3 +442,12 @@ def populated_land(fresh_db):
         "core": core,
         "data_dir": fresh_db["data_dir"]
     }
+
+
+def pytest_collection_modifyitems(items):
+    """On PostgreSQL, leave out what only concerns a SQLite file."""
+    if ON_POSTGRESQL:
+        skip = pytest.mark.skip(reason="about the SQLite file itself")
+        for item in items:
+            if item.get_closest_marker("sqlite_only"):
+                item.add_marker(skip)

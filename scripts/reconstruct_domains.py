@@ -24,14 +24,10 @@ from mwi import controller, core, model  # noqa: E402
 
 
 def _switch_db(db_path):
-    # model.SQLITE_PRAGMAS, not a third copy of the pragma set: this tool
-    # rewrites Expression.domain in bulk on a real user database, so it is
-    # the last place that should run with weaker durability than the app.
     abs_path = path.abspath(db_path)
     if not path.exists(abs_path):
         raise SystemExit(f'--db: file not found: {abs_path}')
-    model.DB.close()
-    model.DB.init(abs_path, pragmas=model.SQLITE_PRAGMAS)
+    model.use_database(abs_path)
     print(f"Using database: {abs_path}")
 
 

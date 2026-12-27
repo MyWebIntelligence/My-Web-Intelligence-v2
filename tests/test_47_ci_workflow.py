@@ -185,7 +185,7 @@ class TestSecurityWorkflow:
 
     def test_the_merge_check_does_not_wait_for_it(self):
         text = _uncommented(WORKFLOW_DIR / 'ci.yml')
-        assert re.search(r'needs: \[lint, types, tests\]', text)
+        assert re.search(r'needs: \[lint, types, tests, tests-postgresql\]', text)
         assert 'make audit' not in text and 'security.yml' not in text
 
     def test_it_only_reads_the_repository(self):

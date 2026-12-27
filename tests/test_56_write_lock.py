@@ -13,8 +13,6 @@ waits for the busy timeout and then fails with "database is locked".
 Timing bounds are wide on purpose (0.15 s to 2 s around a 200 ms timeout) and
 every hand-over between two connections goes through an `Event`.
 """
-import contextlib
-import sqlite3
 import sys
 import threading
 import time
@@ -22,6 +20,9 @@ from datetime import datetime
 
 import pytest
 from peewee import IntegrityError, OperationalError
+
+from tests.second_connection import ON_POSTGRESQL, connect
+from tests.second_connection import write_lock as _write_lock
 
 from mwi import normalize_pipeline
 
@@ -43,32 +44,16 @@ LINKED_PAGE_HTML = PAGE_HTML.replace(
     'un article d un autre site</a> au fil du texte.</p></article>')
 
 
-@contextlib.contextmanager
-def _write_lock(path):
-    """Hold the write lock from a second connection for the `with` body."""
-    other = sqlite3.connect(path, isolation_level=None)
-    try:
-        other.execute("BEGIN IMMEDIATE")
-        try:
-            yield other
-        finally:
-            other.execute("ROLLBACK")
-    finally:
-        other.close()
-
-
 @pytest.fixture()
-def short_timeout_db(fresh_db):
+def short_timeout_db(fresh_db, monkeypatch):
     """`fresh_db` reopened with a 200 ms busy timeout, restored afterwards."""
     model = fresh_db["model"]
     path = model.DB.database
-    model.DB.close()
-    model.DB.init(path, pragmas=dict(model.SQLITE_PRAGMAS,
-                                     busy_timeout=SHORT_TIMEOUT_MS))
-    yield fresh_db
-    if not model.DB.is_closed():
-        model.DB.close()
-    model.DB.init(path, pragmas=model.SQLITE_PRAGMAS)
+    with monkeypatch.context() as patched:
+        patched.setitem(model.SQLITE_PRAGMAS, "busy_timeout", SHORT_TIMEOUT_MS)
+        model.use_database(path)
+        yield fresh_db
+    model.use_database(path)
 
 
 @pytest.fixture()
@@ -124,6 +109,7 @@ def _saving_worker():
 
 class TestBusyTimeout:
 
+    @pytest.mark.sqlite_only
     def test_timeout_is_declared_and_effective(self, fresh_db):
         model = fresh_db["model"]
 
@@ -204,6 +190,7 @@ class TestBusyTimeout:
             model.Domain.name == "waited.example").count() == 1
 
 
+@pytest.mark.sqlite_only
 class TestClosingOptimize:
     """`cli.call` closes every command on `PRAGMA optimize`. Under a lock
     held by another writer it waited the whole busy timeout a second time,
@@ -420,12 +407,15 @@ class TestLockErrors:
                 core.Namespace(force=True, name="lock_twice"))
 
         out = capsys.readouterr().out
-        assert "link metadata absorption skipped: database is locked" in out
+        # PostgreSQL gives the base to the merge before its first read, or
+        # refuses it there: there is one failure, not two.
+        failures = 1 if ON_POSTGRESQL else 2
+        assert out.count("link metadata absorption skipped: database is locked") == failures - 1
         assert "renamed: 0, merged: 0" in out
         assert "Skipped (errors / disappeared): 1" in out
-        assert "Lock errors (database is locked): 2" in out
+        assert "Lock errors (database is locked): %d" % failures in out
         assert (out.index("Skipped (errors / disappeared): 1")
-                < out.index("Lock errors (database is locked): 2"))
+                < out.index("Lock errors (database is locked): %d" % failures))
         assert ret == 0
         assert sorted((link.source_id, link.target_id)
                       for link in m.ExpressionLink.select()) == sorted(
@@ -621,6 +611,14 @@ class TestSwallowedLockErrors:
         real_absorb = normalize_pipeline._absorb_link
 
         def absorb_under_lock(*args, **kwargs):
+            if ON_POSTGRESQL:   # The merge holds the base: a lone write holds the row.
+                other = connect(m.DB.database)
+                try:
+                    other.execute("BEGIN")
+                    other.execute("SELECT 1 FROM expressionlink FOR UPDATE")
+                    return real_absorb(*args, **kwargs)
+                finally:
+                    other.close()
             with _write_lock(m.DB.database):
                 return real_absorb(*args, **kwargs)
 

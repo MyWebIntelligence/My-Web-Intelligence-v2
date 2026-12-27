@@ -13,6 +13,8 @@ import sqlite3
 
 import pytest
 
+from tests.second_connection import ON_POSTGRESQL, write
+
 from mwi import normalize_pipeline
 
 
@@ -407,25 +409,20 @@ class TestAnnotatedDuplicates:
         tag = model.Tag.create(land=land, name='t', sorting=0,
                                color='#000000')
 
-        real_merge = normalize_pipeline._merge_one
+        real_atomic = model.DB.atomic
+        written = []
 
-        def annotate_from_elsewhere(*args, **kwargs):
-            """Between the plan and the first read of the merge transaction
-            (the mapping, written after the merge since C4e Z6, no longer
-            stands between them)."""
-            other = sqlite3.connect(model.DB.database)
-            try:
-                other.execute(
-                    "INSERT INTO taggedcontent (tag_id, expression_id, text,"
-                    " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
-                    (tag.id, duplicate.id))
-                other.commit()
-            finally:
-                other.close()
-            return real_merge(*args, **kwargs)
+        def atomic_after_another_writer(*args, **kwargs):
+            """Between the plan and the transaction of the merge."""
+            if not written:
+                written.append(1)
+                write(model.DB.database,
+                      "INSERT INTO taggedcontent (tag_id, expression_id, text,"
+                      " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
+                      (tag.id, duplicate.id))
+            return real_atomic(*args, **kwargs)
 
-        monkeypatch.setattr(normalize_pipeline, "_merge_one",
-                            annotate_from_elsewhere)
+        monkeypatch.setattr(model.DB, "atomic", atomic_after_another_writer)
         totals = normalize_pipeline.normalize_land(land)
 
         assert [excerpt.expression_id
@@ -442,27 +439,27 @@ class TestAnnotatedDuplicates:
             self, fresh_db, dedup_rules, monkeypatch):
         """Guard: the count is a read of the merge transaction itself. Once
         it is taken, an excerpt committed by another writer makes SQLite
-        refuse the delete: the merge fails on a lock error and nothing is
-        lost."""
+        refuse the delete: the merge fails on a lock error. PostgreSQL makes
+        that writer wait from the start of the merge, which goes through.
+        Neither loses an excerpt that was written."""
         model = fresh_db['model']
         land, made = _land_with_variants(
             fresh_db, ['https://a.eu/p', 'http://www.a.eu/p'])
         duplicate = made[1]
         tag = model.Tag.create(land=land, name='t', sorting=0,
                                color='#000000')
+        refused = []
         real_backfill = normalize_pipeline._backfill_if_empty
 
         def backfill_after_another_writer(*args, **kwargs):
             """Called after the count and before the delete."""
-            other = sqlite3.connect(model.DB.database)
             try:
-                other.execute(
-                    "INSERT INTO taggedcontent (tag_id, expression_id, text,"
-                    " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
-                    (tag.id, duplicate.id))
-                other.commit()
-            finally:
-                other.close()
+                write(model.DB.database,
+                      "INSERT INTO taggedcontent (tag_id, expression_id, text,"
+                      " from_char, to_char) VALUES (?, ?, 'x', 0, 1)",
+                      (tag.id, duplicate.id), timeout=0.2)
+            except sqlite3.OperationalError as exc:
+                refused.append(str(exc))
             return real_backfill(*args, **kwargs)
 
         monkeypatch.setattr(normalize_pipeline, '_backfill_if_empty',
@@ -470,6 +467,13 @@ class TestAnnotatedDuplicates:
 
         totals = normalize_pipeline.normalize_land(land)
 
+        if ON_POSTGRESQL:
+            assert len(refused) == 1 and "locked" in refused[0]
+            assert model.TaggedContent.select().count() == 0
+            assert (totals['merged'], totals['skipped'],
+                    totals['lock_errors']) == (1, 0, 0)
+            return
+        assert refused == []
         assert [excerpt.expression_id
                 for excerpt in model.TaggedContent.select()] == [duplicate.id]
         assert model.Expression.get_or_none(

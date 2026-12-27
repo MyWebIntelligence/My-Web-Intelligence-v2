@@ -8,9 +8,10 @@ creations with addresses found again. `land_relevance` wrote while its
 SELECT was still being iterated.
 """
 import datetime
-import sqlite3
 
 import pytest
+
+from tests.second_connection import write
 
 
 def _land(env, name="feed", lang="fr"):
@@ -243,13 +244,8 @@ def test_land_relevance_survives_a_commit_between_two_pages(fresh_db,
 
     def relevance_after_a_commit(dictionary, loaded):
         if not calls:
-            other = sqlite3.connect(m.DB.database)
-            try:
-                other.execute("UPDATE expression SET readable = ? WHERE id = ?",
-                              ("edited elsewhere", pages[-1].id))
-                other.commit()
-            finally:
-                other.close()
+            write(m.DB.database, "UPDATE expression SET readable = ? WHERE id = ?",
+                  ("edited elsewhere", pages[-1].id))
         calls.append(loaded.id)
         return 7
 

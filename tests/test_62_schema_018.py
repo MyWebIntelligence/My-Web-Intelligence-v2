@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.second_connection import ON_POSTGRESQL, write
+
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_017 = ROOT / "tests" / "fixtures" / "schema_017.sql"
 MIGRATION_018 = "018_phase_c_schema"
@@ -170,6 +172,7 @@ def migrated(fresh_db, tmp_path):
 
 class TestParity:
 
+    @pytest.mark.sqlite_only
     def test_a_migrated_017_base_has_the_schema_of_a_new_one(self, migrated):
         fresh_path, old_path, _m = migrated
 
@@ -182,6 +185,7 @@ class TestParity:
         assert _versions(old_path) == _versions(fresh_path)
         assert MIGRATION_018 in _versions(old_path)
 
+    @pytest.mark.sqlite_only
     def test_the_new_schema_holds_every_object_of_018(self, fresh_db):
         m = fresh_db["model"]
         schema = _schema(m.DB.database)
@@ -201,6 +205,7 @@ class TestParity:
         assert columns['revision'][2:5] == ('INTEGER', 1, '1')
         assert columns['created_by'][2:4] == ('TEXT', 0)
 
+    @pytest.mark.sqlite_only
     def test_the_migration_replays_without_effect(self, migrated, capsys):
         _fresh, old_path, m = migrated
         before = _schema(old_path)
@@ -213,6 +218,7 @@ class TestParity:
         assert m.DB.execute_sql(
             "SELECT COUNT(*) FROM expressionquery").fetchone()[0] == count
 
+    @pytest.mark.sqlite_only
     def test_an_interrupted_migration_resumes(self, fresh_db, tmp_path):
         """A run cut after some columns and one table leaves no version
         recorded; the next run completes the schema."""
@@ -245,13 +251,14 @@ class TestParity:
         m.Expression.create(land=land, domain=domain,
                             url='https://example.org/x', title='titre')
         assert m.DB.execute_sql(
-            "SELECT COUNT(*) FROM expression_fts_docsize").fetchone()[0] == 1
+            "SELECT COUNT(*) FROM expression_fts").fetchone()[0] == 1
 
         assert controller.DbController.setup(core.Namespace()) == 1
 
         assert m.DB.execute_sql(
-            "SELECT COUNT(*) FROM expression_fts_docsize").fetchone()[0] == 0
-        assert set(_schema(m.DB.database)['triggers']) >= {
+            "SELECT COUNT(*) FROM expression_fts").fetchone()[0] == 0
+        assert {name for (name,) in m.DB.execute_sql(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'")} >= {
             'expression_fts_ai', 'tag_revision_ad'}
 
 
@@ -261,6 +268,7 @@ def _ids(m, match):
         " ORDER BY rowid", (match,)).fetchall()]
 
 
+@pytest.mark.sqlite_only
 class TestMigratedData:
 
     def test_provenance_holds_the_proven_results_only(self, migrated):
@@ -303,12 +311,13 @@ class TestMigratedData:
     def test_existing_pages_are_in_the_full_text_index(self, migrated):
         _f, _o, m = migrated
 
-        assert _ids(m, 'election') == [1]
-        assert _ids(m, 'chapeau') == [1]
-        assert _ids(m, 'voir') == [2]
-        assert m.DB.execute_sql(
-            "INSERT INTO expression_fts(expression_fts)"
-            " VALUES ('integrity-check')").fetchall() == []
+        assert _ids(m, '"election"') == [1]
+        assert _ids(m, '"chapeau"') == [1]
+        assert _ids(m, '"voir"') == [2]
+        if not ON_POSTGRESQL:
+            assert m.DB.execute_sql(
+                "INSERT INTO expression_fts(expression_fts)"
+                " VALUES ('integrity-check')").fetchall() == []
 
     def test_old_rows_are_neither_dated_nor_attributed(self, migrated):
         _f, _o, m = migrated
@@ -393,37 +402,33 @@ class TestTriggers:
     def test_any_writer_moves_the_revision(self, corpus):
         """A writer that is not the engine: a bare connection, no pragma."""
         m, _land, _domain, page = corpus
-        con = sqlite3.connect(m.DB.database)
-        try:
-            con.execute("UPDATE expression SET readable = 'autre'"
-                        " WHERE id = ?", (page.id,))
-            con.commit()
-        finally:
-            con.close()
+        write(m.DB.database, "UPDATE expression SET readable = 'autre'"
+                             " WHERE id = ?", (page.id,))
 
         assert _text_revision(m, page.id) == 1
 
     def test_full_text_follows_insert_update_and_delete(self, corpus):
         m, land, domain, page = corpus
-        assert _ids(m, 'election') == [page.id]
+        assert _ids(m, '"election"') == [page.id]
 
         page.title = 'Manifestation'
         page.save()
-        assert _ids(m, 'election') == []
-        assert _ids(m, 'manifestation') == [page.id]
+        assert _ids(m, '"election"') == []
+        assert _ids(m, '"manifestation"') == [page.id]
 
         page.delete_instance()
-        assert _ids(m, 'manifestation') == []
-        assert m.DB.execute_sql(
-            "INSERT INTO expression_fts(expression_fts)"
-            " VALUES ('integrity-check')").fetchall() == []
+        assert _ids(m, '"manifestation"') == []
+        if not ON_POSTGRESQL:
+            assert m.DB.execute_sql(
+                "INSERT INTO expression_fts(expression_fts)"
+                " VALUES ('integrity-check')").fetchall() == []
 
     def test_words_are_whole_and_accents_ignored(self, corpus):
         m, _land, _domain, page = corpus
 
-        assert _ids(m, 'electeurs') == [page.id]
-        assert _ids(m, 'electeur') == []
-        assert _ids(m, 'electeur*') == [page.id]
+        assert _ids(m, '"electeurs"') == [page.id]
+        assert _ids(m, '"electeur"') == []
+        assert _ids(m, '"electeur"*') == [page.id]
 
     def test_each_change_of_the_tag_grid_counts(self, corpus):
         m, land, _domain, _page = corpus
@@ -499,6 +504,7 @@ class TestCascades:
 
         assert m.missing_cascades() == ['expressionstate.expression_id']
 
+    @pytest.mark.sqlite_only
     def test_a_writer_without_foreign_keys_leaves_orphans_reported(
             self, corpus):
         """mwiR and older tools open the file without `foreign_keys`: the
@@ -513,7 +519,7 @@ class TestCascades:
         finally:
             con.close()
 
-        assert _ids(m, 'election') == []
+        assert _ids(m, '"election"') == []
         assert m.orphan_rows() == {'expressionstate': 1}
 
 
@@ -547,6 +553,7 @@ class TestExclusion:
         assert added.land_id == other.id
 
 
+@pytest.mark.sqlite_only
 class TestBackup:
 
     def test_a_backup_copy_keeps_the_schema_and_the_index(self, migrated,
@@ -563,7 +570,7 @@ class TestBackup:
 
         assert _schema(copy_path) == _schema(old_path)
         _bind(m, copy_path)
-        assert _ids(m, 'election') == [1]
+        assert _ids(m, '"election"') == [1]
         assert m.DB.execute_sql(
             "INSERT INTO expression_fts(expression_fts)"
             " VALUES ('integrity-check')").fetchall() == []

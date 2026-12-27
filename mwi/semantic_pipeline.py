@@ -15,7 +15,7 @@ from typing import List, Tuple, Dict, Optional, Callable, Set
 
 import settings
 from . import model
-from .embedding_pipeline import METHOD_VERBATIM, delete_land_pairs
+from .embedding_pipeline import METHOD_VERBATIM, delete_land_pairs, insert_pairs
 from .redaction import redact_text
 
 
@@ -710,11 +710,4 @@ def _flush_similarities(rows: List[Dict]):
             _WARNED_NO_SCORE_RAW = True
 
     with model.DB.atomic():
-        try:
-            model.ParagraphSimilarity.insert_many(ins_rows).execute()
-        except Exception:
-            for r in ins_rows:
-                try:
-                    model.ParagraphSimilarity.create(**r)
-                except Exception:
-                    pass
+        insert_pairs(ins_rows)

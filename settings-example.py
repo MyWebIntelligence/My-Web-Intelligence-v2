@@ -373,6 +373,8 @@ embed_provider = _env("MWI_EMBED_PROVIDER", "mistral")
 # Common
 embed_model_name = _env("MWI_EMBED_MODEL", "mistral-embed")
 embed_batch_size = 32
+# Seconds a provider has to answer one request, the loading of a local model included.
+embed_timeout = int(_env("MWI_EMBED_TIMEOUT", "120"))
 embed_min_paragraph_chars = 150
 embed_max_paragraph_chars = 6000
 embed_similarity_threshold = 0.75
