@@ -47,6 +47,14 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   of a page to crawl: a model served by Ollama takes longer to load, and each try
   gave it up half-way. `embed_timeout` (`MWI_EMBED_TIMEOUT`) sets the delay. A provider
   that does not answer ends the command with its reason, exit 1, without a Python trace.
+- **A vector goes to its own passage.** `embedding generate` follows the numbers a
+  provider gives to its vectors (`index`), which may come in another order. An empty
+  vector is no longer kept: its passage is asked for again by the next run. A page
+  deleted while the provider answers no longer loses the vectors of its batch.
+- `embed_http_headers` that cannot be read stops the command, which used to send the
+  request without them.
+- `db copy` to a server keeps the copy, its report and its list of changed values when
+  the connection closes badly after the last step.
 
 ### Changed — exports
 
