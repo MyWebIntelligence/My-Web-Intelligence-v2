@@ -48,8 +48,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   gave it up half-way. `embed_timeout` (`MWI_EMBED_TIMEOUT`) sets the delay. A provider
   that does not answer ends the command with its reason, exit 1, without a Python trace.
 - **A vector goes to its own passage.** `embedding generate` follows the numbers a
-  provider gives to its vectors (`index`), which may come in another order. An empty
-  vector is no longer kept: its passage is asked for again by the next run. A page
+  provider gives to its vectors (`index`), which may come in another order, and refuses
+  an answer that does not tell whose they are. An empty vector is no longer kept: the
+  next run asks for its passage again, as for those an older version had kept. A page
   deleted while the provider answers no longer loses the vectors of its batch.
 - `embed_http_headers` that cannot be read stops the command, which used to send the
   request without them.

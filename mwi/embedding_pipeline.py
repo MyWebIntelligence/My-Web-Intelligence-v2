@@ -125,16 +125,22 @@ def _in_order(items: List[Dict[str, Any]], asked: int) -> List[List[float]]:
     """The vectors in the order of the texts, an empty one where none came.
 
     An answer numbers its vectors, and may give them in another order or leave
-    one out. Without a number of its own for each, they come in their order.
+    one out. Without any number, their order stands if each text has its own.
+
+    Raises:
+        requests.RequestException: If nothing tells whose a vector is: given to
+            the wrong text, it would look like a good one.
     """
-    vectors = [item.get("embedding") or [] for item in items]
-    places = [place for item in items
-              if isinstance(place := item.get("index"), int) and 0 <= place < asked]
-    if len(set(places)) < len(items):
-        return vectors
+    places: List[Any] = [item.get("index") for item in items]
+    if len(items) == asked and set(places) == {None}:
+        places = list(range(asked))
+    if len(set(places)) < len(items) or not all(
+            type(place) is int and 0 <= place < asked for place in places):
+        raise requests.RequestException(
+            f"{len(items)} vectors for {asked} texts, and nothing tells whose they are")
     ordered: List[List[float]] = [[] for _ in range(asked)]
-    for place, vector in zip(places, vectors):
-        ordered[place] = vector
+    for place, item in zip(places, items):
+        ordered[place] = item.get("embedding") or []
     return ordered
 
 
@@ -172,7 +178,7 @@ def _http_embed(texts: List[str]) -> List[List[float]]:
 
     Note:
         Expects JSON response: {"data": [{"index": 0, "embedding": [...]}, ...]},
-        where "index" may be missing.
+        where "index" may be missing from all of them.
     """
     if not settings.embed_api_url:
         raise RuntimeError("embed_api_url is not configured")
@@ -475,6 +481,7 @@ def generate_embeddings_for_paragraphs(
          .where((model.Expression.land == land) &
                 (~model.Paragraph.id.in_(
                     model.ParagraphEmbedding.select(model.ParagraphEmbedding.paragraph)
+                    .where(model.ParagraphEmbedding.embedding != '[]')
                 )))
          .order_by(model.Paragraph.id)
          )
@@ -583,9 +590,12 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
             if item is None:
                 continue
             payload, norm = item
-            if not model.ParagraphEmbedding.get_or_none(model.ParagraphEmbedding.paragraph == pid):
+            held = model.ParagraphEmbedding.get_or_none(model.ParagraphEmbedding.paragraph == pid)
+            if held is None or held.embedding == '[]':
                 try:
                     with model.DB.atomic():
+                        if held is not None:  # An empty vector, kept by an older version.
+                            held.delete_instance()
                         model.ParagraphEmbedding.create(
                             paragraph=pid,
                             embedding=payload,

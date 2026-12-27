@@ -323,12 +323,23 @@ class TestAnswerOfTheProvider:
             provider=provider)
         assert pipeline._embed_texts(["a", "b", "c"]) == [[1, 0], [], [0, 2]]
 
-    @pytest.mark.parametrize("numbers", [(None, None), (0, 0), (1, 2)])
-    def test_an_answer_not_numbered_from_zero_keeps_its_order(self, monkeypatch, numbers):
-        pipeline, _ = self._answers(monkeypatch, [
-            {"index": numbers[0], "embedding": [1, 0]},
-            {"index": numbers[1], "embedding": [0, 1]}])
+    def test_an_answer_without_numbers_keeps_its_order(self, monkeypatch):
+        pipeline, _ = self._answers(monkeypatch, [{"embedding": [1, 0]}, {"embedding": [0, 1]}])
         assert pipeline._embed_texts(["a", "b"]) == [[1, 0], [0, 1]]
+
+    @pytest.mark.parametrize("numbers", [
+        (0, 0), (1, 2), (-1, 0), (0, None), (False, True), ("0", "1"), (None,), (0, 1, 2)])
+    def test_an_answer_that_does_not_tell_whose_they_are_is_refused(
+            self, fresh_db, monkeypatch, capsys, numbers):
+        """Two texts are sent. A vector given to the wrong one looks like a good one."""
+        from argparse import Namespace
+        m = fresh_db["model"]
+        self._answers(monkeypatch, [{"index": n, "embedding": [1, 0]} for n in numbers])
+        _land_with_pages(fresh_db, "vec_whose", [SHARED, OTHER])
+        args = Namespace(name="vec_whose", limit=None, maxtexts=None)
+        assert fresh_db["controller"].EmbeddingController.generate(args) == 0
+        assert "%d vectors for 2 texts" % len(numbers) in capsys.readouterr().out
+        assert m.ParagraphEmbedding.select().count() == 0
 
     @pytest.mark.parametrize("nothing", [[], None])
     def test_an_empty_vector_is_not_kept_and_is_asked_again(self, fresh_db, monkeypatch,
@@ -357,6 +368,21 @@ class TestAnswerOfTheProvider:
 
         assert pipeline.generate_embeddings_for_paragraphs(land_b) == (1, 1)
         assert sent == [[self.ONE], [self.ONE]]
+
+    def test_an_empty_vector_kept_before_gives_way_to_the_true_one(self, fresh_db, monkeypatch):
+        m = fresh_db["model"]
+        pipeline, sent = self._answers(
+            monkeypatch, [], [], [{"index": 0, "embedding": [1, 0]}])
+        land, _ = _land_with_pages(fresh_db, "vec_mended", [SHARED])
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (1, 0)
+        m.ParagraphEmbedding.create(paragraph=m.Paragraph.get(), embedding="[]", norm=1.0,
+                                    model_name=pipeline.settings.embed_model_name)
+
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 0)
+        assert self._stored(m) == {self.ONE: "[]"}
+        assert pipeline.generate_embeddings_for_paragraphs(land) == (0, 1)
+        assert self._stored(m) == {self.ONE: "[1, 0]"}
+        assert sent == [[self.ONE]] * 3
 
     def test_a_passage_deleted_meanwhile_loses_no_other(self, fresh_db, monkeypatch):
         """The provider takes minutes: a page may go while it answers."""
