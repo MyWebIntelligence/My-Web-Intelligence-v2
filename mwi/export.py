@@ -41,7 +41,7 @@ DEFAULT_LINK_PROFILE = 'citation'
 # (place group EDITORIAL, an older naming), and excluding them
 # converts genuine citations into losses. Overridable via settings.link_profiles.
 # Similarity methods carried by the pseudolinks export. 'verbatim' is the
-# rigorously-identical-text pairing (decision D-2), kept separate from
+# rigorously-identical-text pairing, kept separate from
 # 'cosine' so repeated boilerplate cannot drown real proximities.
 PSEUDOLINK_METHODS = ('nli', 'cosine', 'cosine_lsh', 'verbatim')
 
@@ -129,7 +129,7 @@ class Export:
                 raw-HTML link network files (*fullhtml.csv) instead of the
                 MyWI ones. Ignored otherwise.
             link_profile: which structural link kinds belong to the exported
-                network (sprint body-links). For the exports that filter
+                network. For the exports that filter
                 their links (PROFILED_TYPES), an unknown name or an unknown
                 kind raises LinkProfileError before anything is written: a
                 network exported under another profile than the one asked is
@@ -182,7 +182,7 @@ class Export:
         quoted = ', '.join("'{}'".format(k) for k in kinds)
         return "(link.kind IS NULL OR link.kind IN ({}))".format(quoted)
 
-    # The land exports of chosen pages (C4j): the columns of pagecsv and
+    # The land exports of chosen pages: the columns of pagecsv and
     # fullpagecsv, for the numbers of a file instead of a threshold.
     SELECTION_TYPES = ('selectioncsv', 'fullselectioncsv')
 
@@ -309,7 +309,7 @@ class Export:
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
             WHERE e.land_id = ? AND %s
-            -- O05: total ordering, by contract. Without it the row
+            -- Total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY e.id
@@ -366,7 +366,7 @@ class Export:
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
             WHERE e.land_id = ? AND %s
-            -- O05: total ordering, by contract. Without it the row
+            -- Total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY e.id
@@ -411,7 +411,7 @@ class Export:
             JOIN expression AS e ON e.domain_id = d.id
             WHERE land_id = ? AND e.relevance >= ?
             GROUP BY d.id
-            -- O05: total ordering, by contract. Without it the row
+            -- Total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY d.id
@@ -616,7 +616,7 @@ class Export:
             JOIN expression AS e ON e.id = m.expression_id
             WHERE e.land_id = ? AND e.relevance >= ?
             GROUP BY m.id
-            -- O05: total ordering, by contract. Without it the row
+            -- Total ordering, by contract. Without it the row
             -- order is whatever the query plan happens to be, and a
             -- reproducible tool cannot rest on that.
             ORDER BY m.id
@@ -650,7 +650,7 @@ class Export:
         # emit the 4 MyWI (ExpressionLink) files. Run the export twice (with
         # and without --fullhtml) to obtain both networks for comparison.
         if getattr(self, 'fullhtml', False):
-            # Opt-in raw-HTML link network (sprint fullhtml-linknetwork).
+            # Opt-in raw-HTML link network.
             # Closed network: every <a href> of expression.html restricted to
             # in-land targets; weight = anchor multiplicity; in_mywi flags edges
             # also present in ExpressionLink. Node files reuse the base writers
@@ -747,10 +747,10 @@ class Export:
             'target_id': 'link.target_id',
             'target_url': 'e2.url',
             'target_domain_id': 'e2.domain_id',
-            # sprint link-context (migration 012) — dom_html exclu (trop lourd)
+            # Migration 012 — dom_html exclu (trop lourd)
             'context': 'link.context',
             'dom': 'link.dom',
-            # sprint body-links (migration 014) — NULL vaut body
+            # Migration 014 — NULL vaut body
             'kind': "COALESCE(link.kind, 'body')"
         }
         sql = """
@@ -845,7 +845,7 @@ class Export:
               AND link.target_id IN (SELECT x FROM idx)
               AND e1.domain_id != e2.domain_id
             GROUP BY e1.domain_id, e2.domain_id, d1.id, d2.id
-            -- O05: DESC on the count alone leaves every tie to the plan.
+            -- DESC on the count alone leaves every tie to the plan.
             ORDER BY link_count DESC, e1.domain_id, e2.domain_id
         """
         cursor = self.get_sql_cursor(sql, col_map)
@@ -886,7 +886,7 @@ class Export:
         second fiche that is never crawled (relevance NULL): the closed network
         drops the edge, while the raw-HTML pass, which resolves through the
         tolerant 3-key ladder, finds the same link and files it raw-only.
-        Measured on a research corpus (export 2026-09-20): 3 298 body edges,
+        Measured on a research corpus: 3 298 body edges,
         90 % of them by trailing slash alone.
 
         Every ExpressionLink row whose source qualifies but whose target does
@@ -1012,14 +1012,14 @@ class Export:
         return count
 
     # ------------------------------------------------------------------  #
-    # Raw-HTML link network (sprint fullhtml-linknetwork)                 #
+    # Raw-HTML link network                 #
     # ------------------------------------------------------------------  #
 
     def _fullhtml_lookup(self, idx, href):
         """Resolve a raw href to an in-land expression id (closed network).
 
         Delegates to the shared 3-key ladder. The export used to carry its own
-        line-for-line copy of it (sprint body-links T1); there is now exactly
+        line-for-line copy of it; there is now exactly
         one implementation, in `link_context`.
 
         Note what is deliberately NOT shared: the PERIMETER of the index. The
@@ -1068,7 +1068,7 @@ class Export:
         minrel = self.relevance
 
         # --- preload lookups (drained BEFORE the streaming cursor opens) ---
-        # O03: ONE query with a LEFT JOIN instead of two, and iterated rather
+        # ONE query with a LEFT JOIN instead of two, and iterated rather
         # than fetchall()'d. The domain table was loaded WHOLE — 25 101 rows
         # for the 1 992 domains actually used by one land — while only the
         # names of the corpus domains can ever be printed. Measured: preload
@@ -1140,7 +1140,7 @@ class Export:
         # raw HTML (in_mwi=0). The two sets are disjoint (the streaming pass
         # skips edges already in mywi_page_edges). Self-loops are dropped:
         # they come from in-page '#' anchors / self-references, not real
-        # hyperlinks (audit: ~96% of the raw weight was self-loop noise).
+        # hyperlinks (about 96% of the raw weight was self-loop noise).
         # Gephi-standard edge columns Source/Target/Weight; Weight is left
         # empty so Gephi defaults it to 1.0 — the analytic signal lives in
         # weightbody/weighthtml.
@@ -1158,7 +1158,7 @@ class Export:
 
             # 1) citation edges (ExpressionLink, both endpoints qualified by
             #    minrel). No DB cursor here — reads only preloaded sets.
-            # O05: sorted(), never the raw set. The hash of an (int, int)
+            # Sorted(), never the raw set. The hash of an (int, int)
             # tuple is not salted, so this LOOKS deterministic today — it is
             # not: the order still depends on insertion history and on the
             # hash table's growth.
@@ -1178,7 +1178,7 @@ class Export:
 
             # 2) raw-only edges — single streaming pass over stored HTML (the
             #    only live DB statement; no DB access inside the loop).
-            # O05: `WHERE id IN (subquery) ORDER BY id`, not a bare
+            # `WHERE id IN (subquery) ORDER BY id`, not a bare
             # `ORDER BY id` on the filtered scan — this shape follows the
             # primary key and adds no TEMP B-TREE (checked with EXPLAIN
             # QUERY PLAN).
@@ -1249,7 +1249,7 @@ class Export:
         domain_name = getattr(self, '_fullhtml_domain_name', {})
         header = ['Source', 'Target', 'Weight', 'in_mwi', 'out_mwi',
                   'source_domain_name', 'target_domain_name']
-        # O05: `reverse=True` on the weight alone leaves every tie to the
+        # `reverse=True` on the weight alone leaves every tie to the
         # dict's insertion order. Negate the weight and close the key on the
         # domain pair instead, so ties sort ascending and reproducibly.
         rows = sorted(domain_acc.items(),
@@ -1440,7 +1440,7 @@ class Export:
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
             WHERE land_id = ? AND relevance >= ?
-            -- O05: total ordering of the emitted nodes.
+            -- Total ordering of the emitted nodes.
             ORDER BY e.id
         """
         records, seorank_keys = self._fetch_page_rows_with_seorank(node_map, sql)
@@ -1483,7 +1483,7 @@ class Export:
                 source_id IN (SELECT x FROM idx)
                 AND target_id IN (SELECT x FROM idx)
                 AND e1.domain_id != e2.domain_id
-            -- O05: `link.` prefix, not `expressionlink.` — the alias survives
+            -- `link.` prefix, not `expressionlink.` — the alias survives
             -- the sub-select substitution of get_sql_cursor (link profiles).
             ORDER BY link.source_id, link.target_id
         """
@@ -1530,7 +1530,7 @@ class Export:
             Includes 'nli', 'cosine', 'cosine_lsh' and 'verbatim'
             similarities; `Method` says which one produced each row, so the
             researcher can separate VERBATIM circulation (rigorously identical
-            text, decision D-2) from semantic proximity. `--method=NAME`
+            text) from semantic proximity. `--method=NAME`
             restricts the export to one of them -- useful because on a land
             full of repeated boilerplate the verbatim rows can dominate the
             file by orders of magnitude.
@@ -1559,7 +1559,7 @@ class Export:
               AND %s >= ?
               AND e2.land_id = e1.land_id
               AND s.method IN (%s)
-            -- O05: the score ties constantly, and since D-2 the SAME pair can
+            -- The score ties constantly, and the SAME pair can
             -- carry two methods. Order on the full key.
             ORDER BY s.score DESC, p1.id, p2.id, s.method
         """ % (LOWER_RELEVANCE, self._pseudolink_method_clause())
@@ -1707,7 +1707,7 @@ class Export:
             FROM domain AS d
             JOIN expression AS e ON e.domain_id = d.id
             WHERE land_id = ? AND relevance >= ?
-            -- O05: GROUP BY d.id, not d.name — two domains can share a name
+            -- GROUP BY d.id, not d.name — two domains can share a name
             -- after a merge, and the id is the identity that closes the order.
             GROUP BY d.id
             ORDER BY d.id
@@ -1744,7 +1744,7 @@ class Export:
                 AND target_id IN (SELECT x FROM idx)
                 AND e1.domain_id != e2.domain_id
             GROUP BY source_domain_id, target_domain_id
-            -- O05: total ordering of the emitted edges.
+            -- Total ordering of the emitted edges.
             ORDER BY source_domain_id, target_domain_id
         """
         cursor = self.get_sql_cursor(sql, edge_map)
@@ -1903,7 +1903,7 @@ class Export:
             WHERE t.land_id = ?
                 AND e.relevance >= ?
             GROUP BY tc.expression_id, path
-            -- O05: `path` closes the key: two sibling tags at the same
+            -- `path` closes the key: two sibling tags at the same
             -- sorting rank tie and the header column order drifts.
             ORDER BY tc.expression_id, MIN(t.parent_id) NULLS FIRST, MIN(t.sorting), path
             """
@@ -1957,7 +1957,7 @@ class Export:
             JOIN expression AS e ON e.id = tc.expression_id
             WHERE t.land_id = ?
                 AND e.relevance >= ?
-            -- O05: two snippets of the same tag tie on (parent, sorting).
+            -- Two snippets of the same tag tie on (parent, sorting).
             ORDER BY t.parent_id NULLS FIRST, t.sorting, tc.expression_id, tc.id
             """
 
@@ -2091,7 +2091,7 @@ class Export:
             FROM expression AS e
             JOIN domain AS d ON d.id = e.domain_id
             WHERE e.land_id = ? AND relevance >= ?
-            -- O05: the zip is written in batches of 1000, so this order also
+            -- The zip is written in batches of 1000, so this order also
             -- decides WHICH expression lands in corpus_00001 vs _00002.
             ORDER BY e.id
         """
@@ -2198,7 +2198,7 @@ class Export:
     def write_htmldump(self, filename) -> int:
         """Export raw HTML archives as a zip with one .html per expression.
 
-        Sprint-html E. Each expression with a non-NULL `html` column and
+        Each expression with a non-NULL `html` column and
         `relevance >= self.relevance` is written as `{id}.html` inside the
         zip. A `manifest.csv` next to it lists id, url, http_status,
         fetch_method, fetched_at and byte size for downstream tooling.
@@ -2214,14 +2214,14 @@ class Export:
         Notes:
             Skips expressions where ``html IS NULL``. Useful to share a
             reproducible corpus archive of crawled HTML for replication
-            (R, Python, Gephi, manual audit). The relevance filter
+            (R, Python, Gephi, manual review). The relevance filter
             mirrors other exports — pass ``--minrel=0`` to include all.
         """
         import zipfile
         import csv
         import io
 
-        # O05: order the manifest and the zip entries. Both filters stay in
+        # Order the manifest and the zip entries. Both filters stay in
         # the sub-select — test_08 counts exactly the expressions that have
         # stored HTML and pass minrel.
         page = model.Expression

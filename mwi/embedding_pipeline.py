@@ -19,7 +19,7 @@ from peewee import SQL, IntegrityError, fn
 import settings
 from . import model
 
-# D-2: pairs of RIGOROUSLY IDENTICAL text are not dropped from the similarity
+# Pairs of RIGOROUSLY IDENTICAL text are not dropped from the similarity
 # output, they are written under their own method. Folding them into `cosine`
 # would drown real proximities -- one "Subscribe to our newsletter" block
 # repeated over n pages yields C(n,2) pairs at 1.0. Keeping them under a
@@ -567,7 +567,7 @@ def generate_embeddings_for_paragraphs(
     paragraphs_created = 0
     embeddings_created = 0
 
-    # Create Paragraph rows: ONE OCCURRENCE PER PAGE (A11/D-1). The key is
+    # Create Paragraph rows: ONE OCCURRENCE PER PAGE. The key is
     # (expression, text_hash), not text_hash alone — a paragraph is something
     # a page carries, not a string the database owns.
     for expr in expr_query:
@@ -654,7 +654,7 @@ def _known_vectors(hashes: List[str], length: int | None) -> Dict[str, Tuple[str
     """Return {text_hash: (embedding_json, norm)} already computed for these texts.
 
     One query joining ParagraphEmbedding to Paragraph, filtered on the CURRENT
-    model: a vector produced by another model must never be reused (A11).
+    model: a vector produced by another model must never be reused.
 
     This is what keeps "one occurrence per page" cheap. Occurrences share the
     embedding COST — the provider is called once per distinct text — while each
@@ -998,7 +998,7 @@ def _candidates(data: List[_Passage], thr: float) -> Iterator[List[int]]:
 
 def _compare(data: List[_Passage], thr: float, top_k: int | None, pairs: Any) -> None:
     """Offer to `pairs` every pair of passages of two pages at or above the threshold."""
-    # D-2: identical text. The vectors are identical by construction, so the
+    # Identical text. The vectors are identical by construction, so the
     # score is not worth computing.
     same: DefaultDict[str, List[int]] = defaultdict(list)
     for j in range(len(data) - 1, -1, -1):
@@ -1114,8 +1114,8 @@ def _flush_similarity_inserts(rows: List[Dict]):
     """
     if not rows:
         return
-    # Group by column set: cosine rows carry no score_raw, verbatim rows do
-    # (D-2), and insert_many builds its INSERT from one shape at a time.
+    # Group by column set: cosine rows carry no score_raw, verbatim rows do,
+    # and insert_many builds its INSERT from one shape at a time.
     groups: Dict[tuple, List[Dict]] = {}
     for r in rows:
         groups.setdefault(tuple(sorted(r.keys())), []).append(r)

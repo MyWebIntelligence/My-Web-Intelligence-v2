@@ -1,21 +1,14 @@
-"""LINKFUNC deterministic pre-coder — leaf engine (sprint recode-links, 2026-07-07).
+"""LINKFUNC deterministic pre-coder — leaf engine.
 
-Portage **verbatim** du moteur pur de ``02_data/linkfunc_sample/02_precode.py``
-(codebook §3/§5) dans un module ``mwi`` *importable* et *leaf* :
-
-- Le script ``02_precode.py`` exécute tout son I/O (lecture DB, écriture CSV) au
-  niveau module, sans garde ``__main__`` — et son nom commence par un chiffre :
-  il n'est donc pas importable. Ce module extrait le moteur (regex + parsers +
-  ``precode`` + ``detect_conflict``) pour qu'il soit réutilisable par
-  ``02_precode.py`` (refactoré) **et** par ``mwi/link_coding.py`` (4e ancre
-  déterministe de LOCATION, sprint §4.2/§5.6).
-- Contrainte leaf : ce module n'importe **que** la librairie standard (comme le
-  faisait ``02_precode.py``). Il n'importe PAS ``mwi.core``, ni ``settings``, ni
-  ``model`` — il ne fait aucune I/O. ``precode`` reste pur sur son dict ``f``.
+Ce module est *importable* et *leaf* : il réunit le moteur (regex, parsers,
+``precode``, ``detect_conflict``), 4e ancre déterministe de LOCATION de
+``mwi/link_coding.py``. Il n'importe **que** la librairie standard : ni
+``mwi.core``, ni ``settings``, ni ``model``, et il ne fait aucune I/O.
+``precode`` reste pur sur son dict ``f``.
 
 Les fonctions ``parse_leaf``/``parse_block``/``parse_anchor``/``precode``/
-``detect_conflict`` sont copiées à l'identique de ``02_precode.py`` (mêmes
-regex, même ordre de règles : premier match gagne). ``build_f`` assemble le dict
+``detect_conflict`` appliquent leurs règles
+dans l'ordre : le premier match gagne. ``build_f`` assemble le dict
 ``f`` attendu par ``precode`` à partir des champs de localisation d'une arête
 (``dom``/``dom_html``/``context`` + urls + domaines), qu'ils viennent de
 ``ExpressionLink`` (arêtes body) ou d'une ré-extraction DOM (arêtes raw-only).
@@ -25,7 +18,7 @@ import re
 from urllib.parse import urlparse, unquote
 
 
-# ---------- regex families (codebook §3) — VERBATIM 02_precode.py ----------
+# ---------- regex families ----------
 def rx(p):
     return re.compile(p, re.I)
 
@@ -87,7 +80,7 @@ TAG_RE = re.compile(r"<[^>]+>")
 FIRST_TAG = re.compile(r"\s*<([a-zA-Z0-9]+)(?![a-zA-Z0-9])([^>]*)>")
 
 
-# ---------- pure string/url helpers — VERBATIM 02_precode.py ----------
+# ---------- pure string/url helpers ----------
 def norm(s):
     return re.sub(r"\s+", " ", (s or "")).strip().lower()
 
@@ -109,7 +102,7 @@ def norm_url(u):
     return u.split("#")[0].rstrip("/")
 
 
-# ---------- DOM parsers (PURS) — VERBATIM 02_precode.py ----------
+# ---------- DOM parsers (PURS) ----------
 def parse_leaf(dom):
     """Return (tag, id, classes_lower, last2_lower)."""
     if not dom:
@@ -233,7 +226,7 @@ def parse_anchor(dom_html, target_url):
             "resolved": True}
 
 
-# ---------- context predicates — VERBATIM 02_precode.py ----------
+# ---------- context predicates ----------
 def ctx_links(context):
     return re.findall(r"\]\((https?://[^)\s]+)\)", context or "")
 
@@ -322,7 +315,7 @@ def anchor_is_phrase(a):
     return bool(re.search(r"[^\W\d_]{2,}", a))
 
 
-# ---------- precoder (codebook §5) — VERBATIM 02_precode.py ----------
+# ---------- precoder ----------
 def out(code, status, conf, rule, ev="", ref=""):
     return {"code": code, "status": status, "confidence": conf,
             "triggered_rule": rule, "evidence": ev, "ref_target": ref}
@@ -447,8 +440,8 @@ def detect_conflict(f, res):
     return False
 
 
-# ---------- roll-ups (codebook §5.2 / §5.7) — pour link_coding ----------
-# MACRO-6 déterministe (codebook.md:296, verbatim) :
+# ---------- roll-ups — pour link_coding ----------
+# MACRO-6 déterministe (verbatim) :
 #   EDITORIAL <- EDIT_* U REF_* ; NAV <- NAV, TOC, DATA_LISTING, TAG ;
 #   RECO <- RECO ; ADS <- ADS ; SOCIAL <- SOCIAL, UGC ; OTHER <- META_*, X_*.
 FINE_TO_MACRO = {
@@ -460,7 +453,7 @@ FINE_TO_MACRO = {
     "X_MALF": "OTHER", "X_NUL": "OTHER", "X_OTHER": "OTHER",
 }
 
-# Vocabulaire fermé des 20 codes fins LINKFUNC (codebook §5.2).
+# Vocabulaire fermé des 20 codes fins LINKFUNC.
 FINE_CODES = tuple(FINE_TO_MACRO.keys())
 
 # MACRO valides (roll-up cible).
@@ -473,9 +466,9 @@ def macro_of(code):
 
 
 def status_of(code, ref_target=""):
-    """Roll-up code fin -> STATUS M/C/A (codebook §5.2).
+    """Roll-up code fin -> STATUS M/C/A.
 
-    REF_BIB est C si ref_target=actor, A si infra (colonne 'Statut' du §5.2).
+    REF_BIB est C si ref_target=actor, A si infra (colonne 'Statut').
     """
     if code in ("EDIT_EXT", "EDIT_INT", "EDIT_LIST", "EDIT_HEADING"):
         return "M"
@@ -498,14 +491,14 @@ def loc3_of(code, ref_target=""):
 
 
 def cit_derived_of(status, ref_target=""):
-    """Régime 1 — cit_derived (comparateur seulement, codebook §5.7 / B.6 pseudo).
+    """Régime 1 — cit_derived (comparateur seulement).
 
     CIT_DERIVED = 1 si status ∈ {M, C}, 0 sinon.
 
     Le statut C ne peut être atteint (via :func:`status_of`) que par REF_DATA ou
-    REF_BIB(actor) — REF_BIB(infra) est déjà rangé en statut A. Or B.6 (codebook
-    l.866) énumère explicitement « (REF_BIB actor, REF_DATA) » dans la branche
-    CIT_EQUIV=1, et le « réseau étendu » (§5.2 l.298) = M + REF_BIB(actor) +
+    REF_BIB(actor) — REF_BIB(infra) est déjà rangé en statut A. Or la grille de codage
+    énumère explicitement « (REF_BIB actor, REF_DATA) » dans la branche
+    CIT_EQUIV=1, et le « réseau étendu » = M + REF_BIB(actor) +
     REF_DATA. On code donc tout C à 1 (le ``ref_target`` est déjà consommé par
     ``status_of`` pour décider REF_BIB actor/infra). Comparateur uniquement :
     ne JAMAIS confondre avec citation_consensus (Régime 2). ``ref_target`` reste
@@ -520,13 +513,12 @@ def build_f(dom, dom_html, context, source_url, target_url,
             src_domain=None, tgt_domain=None):
     """Assemble le dict ``f`` attendu par :func:`precode` à partir des champs de
     localisation d'une arête — que ceux-ci viennent d'``ExpressionLink`` (arête
-    body) ou d'une ré-extraction DOM (arête raw-only, sprint §4.2).
+    body) ou d'une ré-extraction DOM (arête raw-only).
 
-    Reproduit la construction de ``02_precode.py`` (l.370-385), moins les clés
-    non lues par ``precode`` (rowid/source_id/target_id/trel).
+    Les clés que ``precode`` ne lit pas ne sont pas construites.
 
     src_domain/tgt_domain : noms de domaine (table ``domain``) si connus ; sinon
-    l'host de l'url sert de repli (comme ``02_precode.py`` l.374-375).
+    l'host de l'url sert de repli.
     """
     leaf_tag, leaf_id, leaf_cls, leaf_last2 = parse_leaf(dom)
     block_tag, block_cls = parse_block(dom_html)

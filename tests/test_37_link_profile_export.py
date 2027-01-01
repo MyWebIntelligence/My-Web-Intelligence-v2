@@ -1,11 +1,11 @@
 """Link profiles at export: the `kind` column and `--link-profile`.
 
-Sprint body-links, T4. Two contracts matter here:
+Two contracts matter here:
 
 * `kind` is appended at the END of every link header, so a consumer selecting
   columns by name is unaffected;
 * the whole-page network (`*pageslinksfullhtml.csv`) is NEVER filtered by a
-  profile. It is the comparator that validates the whole sprint -- filtering it
+  profile. It is the comparator that validates the whole feature -- filtering it
   would destroy the only measurement that says whether the body network is
   getting better.
 """
@@ -236,7 +236,7 @@ class TestWholePageNetworkIsNeverFiltered:
 
     def test_fullhtml_output_is_identical_under_every_profile(self, linked_land,
                                                               tmp_path):
-        """The comparator that validates the sprint must not move."""
+        """The comparator that validates the feature must not move."""
         land = linked_land['land']
         for expression in linked_land['model'].Expression.select():
             expression.html = ('<html><body><p>'
@@ -286,7 +286,7 @@ class TestCliPlumbing:
         seen = {}
 
         # **kwargs: production keeps adding optional export arguments
-        # (`method=` landed with A11). A rigid signature would raise TypeError
+        # (`method=` is one of them). A rigid signature would raise TypeError
         # here and the test would stop asserting anything useful.
         def fake_export(land, export_type, minrel, fullhtml=False,
                         link_profile=None, **kwargs):

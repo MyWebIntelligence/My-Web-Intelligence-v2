@@ -1,6 +1,6 @@
-"""Integration tests for the multi-API search router (J9 of sprint-searchrouter).
+"""Integration tests for the multi-API search router.
 
-Five scenarios from the sprint spec:
+Five scenarios:
 1. SearXNG real (skipped if SEARXNG_BASE_URL is unreachable).
 2. Mock parallel — three providers with overlapping URLs.
 3. Mock fallback — first provider fails, second succeeds.
@@ -83,7 +83,7 @@ class _FailingProvider(BaseProvider):
 async def test_searxng_real_round_trip():
     """Live round-trip against a real SearXNG instance.
 
-    A13: the reachability probe is evaluated INSIDE the test, never as the
+    The reachability probe is evaluated INSIDE the test, never as the
     argument of `skipif`. A `skipif` argument is evaluated at COLLECTION time,
     so `make test` opened a TCP socket just to build the test list — and, port
     8888 being Jupyter's default while this project ships notebooks, a foreign

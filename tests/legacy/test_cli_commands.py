@@ -106,7 +106,7 @@ def test_land_addterm_addurl_and_crawl_readable_export(fresh_db, tmp_path, monke
     calls = {"count": 0}
 
     # **kwargs: production gained link_profile= with the body-links
-    # sprint; a rigid double signature would raise TypeError here.
+    # feature; a rigid double signature would raise TypeError here.
     def fake_export_land(land_obj, export_type, minrel, **kwargs):
         calls["count"] += 1
         return 1  # core.export_land returns the record count
@@ -895,7 +895,7 @@ def _create_land_with_terms(controller, core, model, name=None, terms=None):
     return model.Land.get(model.Land.name == land_name)
 
 
-# test_core_process_expression_content removed by sprint-html D —
+# test_core_process_expression_content removed —
 # the function was orphaned (no production caller, replaced by
 # crawl_expression_with_media_analysis + _extract_content_and_links).
 
@@ -1084,7 +1084,7 @@ async def test_core_crawl_expression_with_media_analysis(monkeypatch, fresh_db):
     session = DummySession(dummy_response)
 
     # **kwargs: production also passes url= and favor_recall= since the
-    # body-links sprint; a rigid fake signature would raise TypeError,
+    # body-links feature; a rigid fake signature would raise TypeError,
     # be swallowed by the extraction try/except, and silently turn this
     # test into a no-content assertion.
     def fake_extract(html_text, output_format='markdown', **kwargs):

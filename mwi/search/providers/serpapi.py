@@ -51,7 +51,7 @@ def _resolve_api_key(settings_module: Any = None) -> Optional[str]:
             return str(legacy)
     except ImportError:
         pass
-    # Last resort: the historical variable of `land urlist` (C4c, X15).
+    # Last resort: the historical variable of `land urlist`.
     return os.getenv("MWI_SERPAPI_API_KEY") or None
 
 

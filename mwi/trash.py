@@ -126,7 +126,7 @@ def _waiting(url: Any) -> str:
 
 
 def stamp(moment: datetime.datetime) -> str:
-    """A naive UTC datetime in the engine's text format (decision O2)."""
+    """A naive UTC datetime in the engine's text format."""
     return moment.strftime(STAMP)
 
 
@@ -620,7 +620,7 @@ def _check_variant(con: sqlite3.Connection, land_id: int, url: Any,
     form = normalize_url(url)
     since = datetime.datetime.strptime(str(removed_at), STAMP).replace(
         tzinfo=datetime.timezone.utc)
-    # `expression.created_at` is in local time, the trash in UTC (O2).
+    # `expression.created_at` is in local time, the trash in UTC.
     for (present,) in con.execute(
             'SELECT url FROM expression WHERE land_id = ? AND created_at > ?',
             (land_id, stamp(since.astimezone()))):

@@ -36,14 +36,14 @@ normalization yields the same target URL belongs to one group.
     the land, or purged and kept as an exclusion) is taken by no page: its
     rename, or its promotion with the merges into the winner, is refused
     and counted in `refused_removed`, in a simulation as in a real run,
-    and read again in the transaction of each rename (C4e, Z7). The trash
+    and read again in the transaction of each rename. The trash
     is compared on its normalized addresses: it keeps the raw address of
     the page removed.
 
 The mapping reports an operation of a real run after it succeeded, never
-before: a rename or a merge that fails or is refused is not in it (C4e,
-Z6). A winner whose promotion failed keeps its variant address: the merges
-into it are skipped. A simulation reports its plan.
+before: a rename or a merge that fails or is refused is not in it. A
+winner whose promotion failed keeps its variant address: the merges into
+it are skipped. A simulation reports its plan.
 
 A run that was reviewed (`--expect`, or the question at a terminal) is one
 write transaction, from the check of the plan to the last merge: whole or not
@@ -535,7 +535,7 @@ def _make_plan(land: model.Land, limit: int, reset_status: bool) -> _Plan:
         model.Expression.land == land).tuples()}
     annotated = [row for row in to_merge if row[0] in protected]
     to_merge = [row for row in to_merge if row[0] not in protected]
-    # A canonical URL of the trash is taken by no page (Z7): its rename,
+    # A canonical URL of the trash is taken by no page: its rename,
     # or its promotion and the merges into the winner, leave the plan here,
     # in both modes and before `limit`.
     in_trash, trash_read = _trash_addresses(land)

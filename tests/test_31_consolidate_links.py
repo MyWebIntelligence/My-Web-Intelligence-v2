@@ -1,10 +1,10 @@
-"""Integration tests for consolidate link rehydration (sprint EXTRACTLINKS-2026-06).
+"""Integration tests for consolidate link rehydration.
 
 Proves, end-to-end through ``core.consolidate_land`` on a real test DB:
 
-- Family B: a *relative* markdown link in ``readable`` now creates an
-  ``ExpressionLink`` (reproduces audit bug id=7173 in local — test-first).
-- Family A non-regression: readable carrying A1/A2/A3 patterns yields clean,
+- a *relative* markdown link in ``readable`` now creates an
+  ``ExpressionLink`` (reproduces a bug seen on real data).
+- non-regression: readable carrying the corrupting patterns yields clean,
   non-truncated targets — no ``)(`` / ``](`` / ``)[`` / ``javascript:``
   signature on any edge, and the balanced ``_(story)`` URL is kept whole.
 
@@ -41,7 +41,7 @@ def _targets_of(m, source_id):
 
 
 class TestConsolidateRelativeLinks:
-    """Family B: relative markdown links create edges after consolidate."""
+    """Relative markdown links create edges after consolidate."""
 
     def test_relative_link_creates_edge(self, fresh_db):
         m = fresh_db["model"]
@@ -80,7 +80,7 @@ class TestConsolidateRelativeLinks:
 
 
 class TestConsolidateVariantResolution:
-    """Sprint dedup-selfloops : consolidate résout les variantes d'URL
+    """Consolidate résout les variantes d'URL
     (http/https, www, slash final) vers la fiche existante du corpus au lieu
     de créer une fiche-doublon, et ne crée jamais de self-loop."""
 
@@ -168,7 +168,7 @@ class TestConsolidateVariantResolution:
 
 
 class TestConsolidateNoCorruption:
-    """Family A non-regression: clean, non-truncated targets after consolidate."""
+    """Non-regression: clean, non-truncated targets after consolidate."""
 
     def test_no_corruption_signature_on_edges(self, fresh_db):
         m = fresh_db["model"]
@@ -193,11 +193,11 @@ class TestConsolidateNoCorruption:
         for t in targets:
             for sig in CORRUPTION_SIGNATURES:
                 assert sig not in t, f"corruption {sig!r} in {t!r}"
-        # A1: the arxiv "(2020)" overflow is gone — clean abs URL present.
+        # The arxiv "(2020)" overflow is gone — clean abs URL present.
         assert any(t == "http://arxiv.org/abs/2011.02395" for t in targets), targets
-        # A2: the wikipedia URL is NOT truncated (balanced parens kept).
+        # The wikipedia URL is NOT truncated (balanced parens kept).
         assert any(t.endswith("/wiki/Runaround_(story)") for t in targets), targets
-        # A3: the autolink permalink became an edge.
+        # The autolink permalink became an edge.
         assert any("perma.cc/54M5-V8YB" in t for t in targets), targets
         # A4: the image is not a link target.
         assert not any("logo.png" in t for t in targets), targets

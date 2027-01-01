@@ -1,4 +1,4 @@
-"""Tests for the multi-API SearchRouter (J6 of sprint-searchrouter).
+"""Tests for the multi-API SearchRouter.
 
 Uses a small in-process FakeProvider so the strategies can be exercised
 without HTTP. The router itself opens an ``aiohttp.ClientSession`` even
@@ -265,7 +265,7 @@ class _NumProvider(BaseProvider):
 
 
 class TestLimitIsPerProvider:
-    """R03 (a) - CONTRACT: `--limit` caps results PER PROVIDER, not in total.
+    """Contract: `--limit` caps results PER PROVIDER, not in total.
 
     `SearchRouter.search` passes `num=limit` to each adapter and does not
     truncate after `merge_results`, so `--limit=5 --strategy=parallel` over two
@@ -276,8 +276,8 @@ class TestLimitIsPerProvider:
     "20 each", not "20 total".
 
     This test exists so the behaviour cannot be "fixed" by accident. If a
-    future sprint decides to cap the total, it must delete this test on
-    purpose and say so in the changelog: it changes what a published corpus
+    future change decides to cap the total, it must delete this test on
+    purpose and say so in the README: it changes what a published corpus
     contains.
     """
 
@@ -302,7 +302,7 @@ class TestLimitIsPerProvider:
 
 
 class TestCancelledErrorIsIsolated:
-    """D01a-1 - `gather(return_exceptions=True)` can hand back a BaseException.
+    """`gather(return_exceptions=True)` can hand back a BaseException.
 
     `asyncio.CancelledError` inherits from BaseException, not Exception, since
     Python 3.8. The parallel strategy filtered outcomes with

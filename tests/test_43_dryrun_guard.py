@@ -1,8 +1,8 @@
-"""A06/D-15 - one simulation flag, read in one place, honoured everywhere.
+"""One simulation flag, read in one place, honoured everywhere.
 
 `core.get_dryrun` was written in June 2026 to accept either spelling, but two
 commands added afterwards never used it and read `args.dry_run` by hand:
-`land delete` (2026-06-27) and `heuristic update` (2026-07-01). Consequences
+`land delete` and `heuristic update`. Consequences
 reproduced with the real argparse shapes:
 
 - `land delete --dryrun`      -> the land was really deleted;
@@ -14,7 +14,7 @@ reproduced with the real argparse shapes:
   dry-run guard, so the next `domain crawl` went out to fetch domains that
   were never validated.
 
-D-15 also removes the glued `--dryrun` from the command line: one official
+The parser also drops the glued `--dryrun` from the command line: one official
 spelling, `--dry-run`. `core.get_dryrun` keeps accepting BOTH attributes on
 purpose -- controllers are called directly with a Namespace all over the test
 suite -- which is why `SIM` below still exercises `dryrun=True`.
@@ -200,7 +200,7 @@ class TestNormalizeSimulation:
 
 
 class TestDryrunSpellingRemoved:
-    """D-15 - the glued `--dryrun` is gone from the command line."""
+    """the glued `--dryrun` is gone from the command line."""
 
     def test_dryrun_is_rejected_by_argparse(self, fresh_db, monkeypatch,
                                             capsys):

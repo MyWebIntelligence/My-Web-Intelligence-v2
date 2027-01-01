@@ -1,17 +1,11 @@
-"""A09 - the process exit code reflects the outcome (decisions D-13/D-17).
+"""The process exit code reflects the outcome.
 
-Every controller already returned 1 (success) / 0 (business failure), but
-`cli.command_run` and `cli.command_input` dropped that value and `mywi.py` had
-no `sys.exit`. So `mywi.py land list --name=does-not-exist` printed
-"No land created" and exited 0, and a refused destructive confirmation exited 0
-too. Anything chaining commands with `&&` kept going as if the step had worked.
+Every controller returns 1 (success) or 0 (business failure). `cli` and
+`mywi.py` must carry that value to the exit code: otherwise a failed command
+exits 0 and whatever chains commands with `&&` goes on as if it had worked.
 
-D-13: a refused confirmation exits 1, like a business failure — the chain stops
-there, on a corpus left intact. No third code (YAGNI).
-
-D-17: no prior inventory of the n8n scenarios, cron jobs and shell wrappers
-that drive mywi.py. The consequence is accepted and written at the top of the
-changelog: a chain that used to ignore failures will now stop.
+A refused confirmation exits 1, like a business failure: the chain stops there,
+on a corpus left intact. No third code is needed for it.
 
 Mapping pinned here: 0 success, 1 business failure / cancelled confirmation /
 closed stdin / unhandled exception / `--db` not found, 2 usage error, from
@@ -375,7 +369,7 @@ class TestRealProcessExitCodes:
 
     def test_cancelled_confirmation_exits_one_and_keeps_the_land(self,
                                                                  fresh_db):
-        """D-13: answering 'n' must stop an `&&` chain, corpus untouched."""
+        """answering 'n' must stop an `&&` chain, corpus untouched."""
         m, controller, core = (fresh_db["model"], fresh_db["controller"],
                                fresh_db["core"])
         controller.LandController.create(

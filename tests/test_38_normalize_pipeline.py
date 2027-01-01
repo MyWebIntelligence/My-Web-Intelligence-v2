@@ -1,6 +1,6 @@
 """land normalize: id mapping, deterministic plan order, --limit semantics.
 
-Sprint body-links, T1'. This ticket is NEUTRAL on the benchmark by design: it
+Merging is NEUTRAL on the benchmark by design: it
 merges duplicate NODES, which the resolution ladder already absorbed at lookup
 time. Its deliverables are graph quality and a migration mapping for consumers
 who reference internal ids.
@@ -103,7 +103,7 @@ class TestDeterministicOrder:
 
     def test_the_plan_is_sorted_by_id(self, fresh_db, dedup_rules):
         """_collect_pairs iterates dicts; without a sort the order is a plan
-        detail of SQLite, which the sprint forbids as an output dependency."""
+        detail of SQLite, which is forbidden as an output dependency."""
         land, _ = _land_with_variants(
             fresh_db, ['http://www.a.eu/p{}'.format(i) for i in range(6)])
 

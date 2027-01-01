@@ -1,4 +1,4 @@
-"""End-to-end (mocked) tests for SearchController (J7).
+"""End-to-end (mocked) tests for SearchController.
 
 The router is monkeypatched at ``SearchController._build_router`` to return
 an in-memory router with a fake provider — no HTTP. We exercise:
@@ -289,7 +289,7 @@ def test_build_router_reads_search_provider_timeout(fresh_db, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# A08 - two SERP results that canonicalize apart but NORMALIZE together
+# Two SERP results that canonicalize apart but NORMALIZE together
 # --------------------------------------------------------------------------
 # `canonicalize_url` (router) keeps the query string; `normalize_url`
 # (add_expression) strips trackers, sorts parameters and unwraps Wayback. Two

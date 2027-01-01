@@ -1,4 +1,4 @@
-"""Migration 015 — one paragraph OCCURRENCE per page (A11 / decision D-1).
+"""Migration 015 — one paragraph OCCURRENCE per page.
 
 `paragraph.text_hash` was UNIQUE across the whole database, so the first page
 vectorised anywhere owned that text: the same paragraph on two pages produced

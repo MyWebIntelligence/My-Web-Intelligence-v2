@@ -1,4 +1,4 @@
-"""Add expression.fetch_method column for cascade audit (sprint-403 Sprint 4).
+"""Add expression.fetch_method column to trace the fetch cascade.
 
 Records which fetch strategy provided the HTML for each expression
 ('aiohttp', 'curl_cffi', 'playwright', 'archive_org'). NULL when the

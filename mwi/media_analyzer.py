@@ -7,7 +7,7 @@ from PIL import Image
 from sklearn.cluster import KMeans
 from typing import Dict, Any, Optional
 
-# Perceptual fingerprint geometry (R02 lot B). dHash compares each pixel with
+# Perceptual fingerprint geometry. dHash compares each pixel with
 # its right-hand neighbour, so the resize is one column WIDER than it is tall:
 # 9x8 pixels give 8 comparisons per row over 8 rows = 64 bits = 16 hex chars.
 _DHASH_SIZE = (9, 8)

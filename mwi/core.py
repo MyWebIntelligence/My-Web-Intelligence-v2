@@ -64,7 +64,7 @@ _CRAWL_LOCK_SINK: contextvars.ContextVar[_LockSink] = contextvars.ContextVar(
 
 
 # The sink of the links a crawl refused because their address was removed
-# from the land or excluded (O13). Bound by `crawl_land` for the length of
+# from the land or excluded. Bound by `crawl_land` for the length of
 # the call, like `_CRAWL_LOCK_SINK`: `link_expression` runs several frames
 # below the batch, inside the save of a page. Outside a crawl, None.
 _REMOVED_LINK_SINK: contextvars.ContextVar[
@@ -86,11 +86,11 @@ def _note_lock_error(exc: BaseException, lock_sink: _LockSink) -> None:
 def _maybe_truncate_html(raw_html: str) -> str:
     """Truncate raw HTML to settings.fullhtml_max_size_kb if needed.
 
-    Sprint-html E, hardened by sprint-multilang D-3: the cap is enforced
+    The cap is enforced
     in UTF-8 **bytes**, not characters — a multi-byte page can exceed the
     byte cap while staying under it in characters. Returns the original
     string when the cap is 0, missing or the body fits within the limit.
-    Logs a one-line warning so operators can audit which URLs hit the cap.
+    Logs a one-line warning so operators can see which URLs hit the cap.
     """
     cap_kb = getattr(settings, 'fullhtml_max_size_kb', 0) or 0
     if cap_kb <= 0 or not raw_html:
@@ -343,9 +343,8 @@ def split_arg(arg: str) -> list:
 def get_dryrun(args: Namespace) -> bool:
     """Read the dry-run flag whichever ATTRIBUTE carries it.
 
-    The command line has exactly one spelling since 2026-09 (decision
-    D-15): `--dry-run` (str 'TRUE', dest `dry_run`). The glued `--dryrun`
-    was removed from the parser and argparse now rejects it.
+    The command line has exactly one spelling: `--dry-run` (str 'TRUE', dest
+    `dry_run`). The glued `--dryrun` was removed from the parser and argparse now rejects it.
 
     This helper nevertheless still accepts a `dryrun` attribute, and that
     is deliberate: controllers are called DIRECTLY with a Namespace all
@@ -373,7 +372,7 @@ def get_issue_mode(args: Namespace) -> Optional[bool]:
     True for the "controversy analysis" prompt (bare flag or TRUE), False
     for the standard one (FALSE), None to let the gate read
     `settings.openrouter_issue_mode` (flag absent). A bool False is read as
-    absent: it is the `store_true` default that callers written before C4f
+    absent: it is the `store_true` default that older callers
     pass in a Namespace.
 
     Raises:
@@ -651,7 +650,7 @@ def fetch_seorank_for_url(url: str, api_key: str) -> Optional[dict]:
         - The key is in the path of the address called: no message prints
           that address nor the text of an exception that may hold it, only
           the type of the exception and the page, the key masked (`***`)
-          wherever it could appear (C4f, Q5).
+          wherever it could appear.
     """
     timeout = getattr(settings, 'seorank_timeout', 30)
     max_retries = getattr(settings, 'seorank_max_retries', 3)
@@ -752,7 +751,7 @@ def update_seorank_for_land(
         - Prints progress updates every 100 URLs with time estimates.
         - Stops after SEORANK_MAX_CONSECUTIVE_FAILURES pages in a row
           without data, with `[seorank] stopped after <k> consecutive
-          failures` before the statistics (C4f, Q9).
+          failures` before the statistics.
         - Displays detailed statistics upon completion.
     """
     expressions = model.Expression.select().where(model.Expression.land == land)
@@ -849,7 +848,7 @@ def update_seorank_for_land(
     return processed, updated
 
 
-# ISO 639-1 -> NLTK Snowball stemmer names (sprint-multilang, D1)
+# ISO 639-1 -> NLTK Snowball stemmer names
 _SNOWBALL_LANGS = {
     'ar': 'arabic',  'da': 'danish',   'de': 'german',    'en': 'english',
     'es': 'spanish', 'fi': 'finnish',  'fr': 'french',    'hu': 'hungarian',
@@ -858,8 +857,8 @@ _SNOWBALL_LANGS = {
 }
 _stemmers: dict = {}
 
-# ISO 639-1 -> punkt model names shipped in nltk_data/tokenizers/punkt_tab
-# (sprint-multilang, D2). Languages without a punkt model (ar, hu, ro, ...)
+# ISO 639-1 -> punkt model names shipped in nltk_data/tokenizers/punkt_tab.
+# Languages without a punkt model (ar, hu, ro, ...)
 # fall back to _simple_word_tokenize, which is unicode-aware.
 _PUNKT_LANGS = {
     'cs': 'czech', 'da': 'danish', 'de': 'german', 'el': 'greek',
@@ -1125,7 +1124,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
         domains_query = domains_query.limit(limit)
     if http is not None:  # If http is specified, we are likely recrawling specific statuses
         if str(http).strip().upper() == 'ERR':
-            # Match every failure status (sprint-multilang, D-2): the real
+            # Match every failure status: the real
             # values are prefixed codes (ERR_TRAFI, ERR_ARCHIVE, ERR_UNKNOWN,
             # ERR_ALL_FAILED, ...) plus ARC_NO_HTML / REQ_NO_HTML / 000.
             domains_query = domains_query.where(
@@ -1187,7 +1186,7 @@ def crawl_domains(limit: int = 0, http: Optional[str] = None):
                         stream=True).raise_for_status()
                     effective_url = domain_url_https
                 except requests.RequestException:
-                    # Narrow, not bare (D01a-3): this is only a probe to pick
+                    # Narrow, not bare: this is only a probe to pick
                     # between the https and http form. A bare except also
                     # caught KeyboardInterrupt, so Ctrl-C on a long
                     # `domain crawl` did nothing visible.
@@ -1646,22 +1645,22 @@ def get_keywords(soup: BeautifulSoup) -> str:
     return ""
 
 
-# Deepest level a crawl of one search query may aim at (C4d, Y2): the
+# Deepest level a crawl of one search query may aim at: the
 # ceiling the corpus crawl applies to the links it follows (`depth < 3`).
 MAX_QUERY_DEPTH = 3
 
 
 def _utc_now() -> datetime:
-    """Now in UTC, naive, as the columns of migration 018 store it (O2)."""
+    """Now in UTC, naive, as the columns of migration 018 store it."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _protected_text():
     """The pages the crawl leaves out: protected (`model.protected`) and
     holding a text. A page coded, marked or assigned before its first fetch
-    has no text to keep: it is fetched, its marks untouched (C4d, Y8).
+    has no text to keep: it is fetched, its marks untouched.
     `land readable` applies the same rule to its selection and its write
-    guard (C4e, Z8). The trash, the annotations and `land normalize` keep
+    guard. The trash, the annotations and `land normalize` keep
     `model.protected` as it is."""
     return model.protected() & model.Expression.readable.is_null(False)
 
@@ -1745,7 +1744,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
         retry_status: Optional list of HTTP status codes to retry. When provided,
             selects expressions whose http_status matches any code in the list,
             ignoring fetched_at. Takes precedence over http. Useful to backfill
-            the cascade fallback (sprint-403 Sprint 5) on previously crawled URLs.
+            the cascade fallback on previously crawled URLs.
         retry_before: With retry_status, leaves out the pages fetched since this
             naive local date (the clock of `fetched_at`): runs chained under
             one date move on instead of retrying the same first pages.
@@ -1755,8 +1754,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
             ``mapping_sink`` of ``normalize_land``: the returned counts do
             not change, a lock error stays in ``total_errors`` when it was
             there.
-        query: Optional search query of the land: crawl its pages only
-            (C4d), level by level from its seeds to `max_depth`, the depth
+        query: Optional search query of the land: crawl its pages only,
+            level by level from its seeds to `max_depth`, the depth
             from the query (`expressionquery.depth`), in one run; with
             `depth`, the pages at that depth from the query alone, which is
             then the depth aimed at. `crawl_depth` is written at launch with
@@ -1861,7 +1860,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
               "(coded, corrected, to review or assigned)")
 
     # `llm` reaches the worker only when given, like `follow_links`: a run
-    # without --llm calls it exactly as before C4f.
+    # without --llm leaves its default in place.
     gate_options: Dict[str, bool] = {} if llm is None else {'llm': llm}
 
     async def _crawl_batches(session, expressions, marker_depth,
@@ -1873,7 +1872,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
         # the very columns _base_filter() selects on (fetched_at,
         # http_status), so each processed row leaves the result set
         # and an OFFSET would skip exactly as many rows as were just
-        # handled (A02: 30 rows in batches of 10 => 20 processed).
+        # handled (30 rows in batches of 10 => 20 processed).
         # `last_id` restarts at 0 for each depth, because a depth-1
         # row can carry a lower id than the last depth-0 row (typical
         # after `land addurl` on an already crawled land).
@@ -1939,7 +1938,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
                 return
 
     async def _relink(target: model.SearchQuery, level: int) -> None:
-        # Y17: a page read at the last level of a crawl, of this query or of
+        # A page read at the last level of a crawl, of this query or of
         # another, or beyond the ceiling of the corpus crawl, stored no link.
         # Reached here above the depth aimed at, its links are rebuilt from
         # its stored text by `land consolidate`, without a fetch, before the
@@ -1999,7 +1998,7 @@ async def crawl_land(land: model.Land, limit: int = 0,
                             .order_by(model.Expression.depth.asc(nulls='first')))
             depths_to_process = [d.depth for d in depths_query]
 
-        # O04: ONE session (and one connector) per crawl_land call, not one
+        # ONE session (and one connector) per crawl_land call, not one
         # per batch. The connector bounds concurrency to parallel_connections
         # exactly as before; what is gained is keep-alive (15 s) and the DNS
         # cache (TTL 10 s) surviving between consecutive batches and depths.
@@ -2044,8 +2043,8 @@ async def crawl_land(land: model.Land, limit: int = 0,
     finally:
         _REMOVED_LINK_SINK.reset(removed_token)
         _CRAWL_LOCK_SINK.reset(lock_token)
-        # Shutdown the shared BrowserPool if it was started during this crawl
-        # (sprint-403 Sprint 3b). Idempotent — does nothing when the pool
+        # Shutdown the shared BrowserPool if it was started during this crawl.
+        # Idempotent — does nothing when the pool
         # was never instantiated.
         try:
             from mwi.browser_pool import BrowserPool, PLAYWRIGHT_AVAILABLE
@@ -2072,7 +2071,7 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
     links, and costs those rows alone. With ``media_writes`` (a list), the
     media rows are not written here: one callable is appended, that the
     crawl runs in the transaction of the save of the page, after its
-    protection check (C4d, K6).
+    protection check.
     """
     if not raw_html:
         return None, []
@@ -2089,8 +2088,8 @@ def _extract_content_and_links(raw_html, expression, source_method: str = "aioht
             raw_html, include_links=True, include_comments=False,
             include_images=True, output_format='markdown', url=page_url,
         )
-        # html leg: already computed for medias, now also read for links
-        # (sprint body-links T2). favor_recall widens the body frontier here
+        # html leg: already computed for medias, now also read for links.
+        # favor_recall widens the body frontier here
         # only: +33 recovered citations on the gold set, -0.002 precision.
         readable_html = trafilatura.extract(
             raw_html, include_links=True, include_comments=False,
@@ -2205,7 +2204,7 @@ def _save_crawled(expression: model.Expression, written: list,
     the transaction of the save. Its fetch columns are still written.
     `writes`, the media rows and the links of the new text, run in the same
     transaction after the check, media first: a page that keeps its text
-    keeps its links and its media (C4d, K6). A page protected with no text
+    keeps its links and its media. A page protected with no text
     yet gets its first one. IMMEDIATE: the base is held from the check on, so
     that a correction sent meanwhile waits instead of failing this save.
     """
@@ -2321,11 +2320,11 @@ async def crawl_expression_with_media_analysis(
     expression.fetch_method = fetch_result.method_used
     raw_html = fetch_result.html
 
-    # Persist raw HTML *before* extraction — invariant set by sprint-html
-    # Sprint A: storage must not depend on the success of Trafilatura/BS4.
+    # Persist raw HTML *before* extraction — on purpose:
+    # storage must not depend on the success of Trafilatura/BS4.
     # If the cascade returned any HTML, archive it, even when extraction
     # later yields no readable content (CF interstitial, JS-only sites).
-    # Sprint E: truncate at settings.fullhtml_max_size_kb (default 5 MB)
+    # Truncate at settings.fullhtml_max_size_kb (default 5 MB)
     # to protect the SQLite WAL cache from pathological oversized pages.
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
@@ -2370,7 +2369,7 @@ async def crawl_expression_with_media_analysis(
             # lexical score.
             verdict = None
             try:
-                # O01: the async variant — the gate is a synchronous
+                # The async variant — the gate is a synchronous
                 # requests.post and this is a coroutine running next to
                 # `parallel_connections` siblings.
                 from .llm_openrouter import is_relevant_via_openrouter_async
@@ -2402,9 +2401,9 @@ async def crawl_expression_with_media_analysis(
                 and follow_links
                 and links):
             print(f"Linking {len(links)} expressions to #{expression.id}")
-            # sprint link-context: locate each link in the raw DOM (soup reused, no re-parse)
+            # Locate each link in the raw DOM (soup reused, no re-parse)
             # rank=dom_rank: when a URL appears both in the menu and in the
-            # body, keep the body occurrence (sprint body-links T3).
+            # body, keep the body occurrence.
             dom_map = link_context.extract_link_dom_map(
                 raw_html, str(expression.url), soup=soup,
                 rank=body_links.dom_rank) if raw_html else {}
@@ -2475,12 +2474,12 @@ async def consolidate_land(
             (``model.is_lock_error``) among the errors counted below. The
             returned counts do not change.
         only: Optional subquery of expression ids: the expressions outside
-            it are left as they are. A query crawl (C4d, Y17) rebuilds so
+            it are left as they are. A query crawl rebuilds so
             the links of the pages it reached that hold none; the land and
             batch lines are not printed then (the progress marker of the
             crawl job stays its own).
-        ids: Optional list of expression ids (`land consolidate --ids`,
-            C4e, Z3): the selection is limited to them, under the same
+        ids: Optional list of expression ids (`land consolidate --ids`): the
+            selection is limited to them, under the same
             filters, with the same treatment and the same lines. The caller
             checks that they belong to the land.
 
@@ -2504,7 +2503,7 @@ async def consolidate_land(
           honoured, None => settings.openrouter_issue_mode) and refreshes
           validllm/validmodel before applying the verdict. A page that the
           language gate rejects is not sent to it.
-        - Atomic per expression (A03): each expression is first prepared
+        - Atomic per expression: each expression is first prepared
           (LLM gate, relevance, extraction, link rows) with NO relational
           mutation, then mutated inside a single short transaction. A lock,
           a disk eviction or a Ctrl-C therefore leaves that expression
@@ -2522,8 +2521,8 @@ async def consolidate_land(
           since the row was loaded.
         - Deletes and recreates all expression links from content.
         - Resolves URL variants (http/https, www, trailing slash) onto the
-          EXISTING corpus expression via the 3-key ladder (sprint
-          dedup-selfloops) instead of creating duplicate rows; a link to a
+          EXISTING corpus expression via the 3-key ladder
+          instead of creating duplicate rows; a link to a
           variant of the page itself never creates a self-loop.
         - Extracts and analyzes media from existing content.
         - Useful for repairing data after manual content edits or dictionary updates.
@@ -2569,7 +2568,7 @@ async def consolidate_land(
     batch_size = settings.parallel_connections
     # Keyset pagination by id, never OFFSET: the loop rewrites `relevance`,
     # which the min_relevance filter selects on, so each recomputed row can
-    # leave the result set and an OFFSET would skip its neighbours (A02).
+    # leave the result set and an OFFSET would skip its neighbours.
     # --limit keeps its meaning: a cap on attempts, not on successes.
     last_id = 0
     attempted = 0
@@ -2594,7 +2593,7 @@ async def consolidate_land(
         for expr in current_expressions:
             try:
                 # ---- PHASE 1 : réseau + CPU, AUCUNE mutation de relation ----
-                # A03 : rien n'est supprimé ni écrit avant que tout le
+                # Rien n'est supprimé ni écrit avant que tout le
                 # travail faillible soit fait. Le DELETE ouvrait la boucle et
                 # un verrou SQLite, une éviction disque ou un Ctrl-C laissait
                 # l'expression sans liens ni médias, readable intact.
@@ -2609,7 +2608,7 @@ async def consolidate_land(
                         not rejected_by_language(expr) and
                         len(str(expr.readable)) >= getattr(
                             settings, 'openrouter_readable_min_chars', 0)):
-                    # O01 exclusion: consolidate_land IS a coroutine, but
+                    # consolidate_land IS a coroutine, but
                     # its loop is sequential — no sibling to starve — and
                     # test_32 patches this synchronous façade.
                     from .llm_openrouter import is_relevant_via_openrouter
@@ -2632,7 +2631,7 @@ async def consolidate_land(
                                else expression_relevance(dictionary, expr))
 
                 # 2. Extraire les liens sortants du contenu lisible
-                # sprint body-links T2: quand le HTML brut est stocké
+                # Quand le HTML brut est stocké
                 # (--fullhtml), on rejoue Trafilatura en sortie HTML pour
                 # récupérer les citations que la sérialisation markdown perd.
                 stored_html = getattr(expr, 'html', None)
@@ -2667,7 +2666,7 @@ async def consolidate_land(
                 nb_links = len(links)
 
                 # 3. Préparer les arêtes — sans en créer aucune.
-                # sprint link-context: backfill context/dom/dom_html depuis le
+                # Backfill context/dom/dom_html depuis le
                 # HTML stocké (--fullhtml) quand il est disponible
                 dom_map = link_context.extract_link_dom_map(
                     stored_html, str(expr.url),
@@ -2743,7 +2742,7 @@ async def consolidate_land(
                         except IntegrityError:
                             pass
 
-                    # A04: reconcile medias by URL instead of purge-and-recreate.
+                    # Reconcile medias by URL instead of purge-and-recreate.
                     # The old DELETE threw away the twelve enrichment columns
                     # (dimensions, EXIF, hashes, colours) on every run and
                     # changed the row id, which breaks external joins on
@@ -2815,7 +2814,7 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
     expression.fetch_method = fetch_result.method_used
     raw_html = fetch_result.html
 
-    # Persist raw HTML *before* extraction (sprint-html Sprint A + E)
+    # Persist raw HTML *before* extraction
     if store_html and raw_html:
         expression.html = _maybe_truncate_html(raw_html)
         written.append(model.Expression.html)
@@ -2861,9 +2860,9 @@ async def crawl_expression(expression: model.Expression, dictionary, session: ai
                 and expression.depth is not None and expression.depth < 3
                 and links):
             print(f"Linking {len(links)} expressions to #{expression.id}")
-            # sprint link-context: locate each link in the raw DOM (soup reused, no re-parse)
+            # Locate each link in the raw DOM (soup reused, no re-parse)
             # rank=dom_rank: when a URL appears both in the menu and in the
-            # body, keep the body occurrence (sprint body-links T3).
+            # body, keep the body occurrence.
             dom_map = link_context.extract_link_dom_map(
                 raw_html, str(expression.url), soup=soup,
                 rank=body_links.dom_rank) if raw_html else {}
@@ -2971,7 +2970,7 @@ def extract_md_links(md_content: str, base_url: Optional[str] = None):
     """Extract hyperlink targets from Markdown content.
 
     Thin backward-compatible wrapper over the unified parser
-    ``link_context.extract_markdown_links`` (sprint EXTRACTLINKS-2026-06).
+    ``link_context.extract_markdown_links``.
     The single parser fixes the legacy greedy regex on every axis: balanced
     parentheses (no overflow/truncation), ``<url>`` autolinks, image
     exclusion, and — via the new optional `base_url` — resolution of
@@ -3221,8 +3220,8 @@ def _removed_from_land(land: model.Land, url: str) -> bool:
 
 def _note_removed_link(land: model.Land, url: str) -> None:
     """Hand `url` to the sink of the crawl when a link towards it was
-    refused because its address was removed from the land or excluded
-    (O13); a link to a non crawlable address is not counted."""
+    refused because its address was removed from the land or excluded;
+    a link to a non crawlable address is not counted."""
     sink = _REMOVED_LINK_SINK.get()
     if sink is None:
         return
@@ -3294,11 +3293,11 @@ def _normalize_entity(entity: str, rule: dict) -> str:
 
 # Backwards-compatible alias: get_domain_name is the historical name that
 # link_expression, update_heuristic, normalize_pipeline and the controller
-# still call. domain_from_url is the canonical name (sprint-heuristique).
+# still call. domain_from_url is the canonical name.
 get_domain_name = domain_from_url
 
 
-# --- Platform heuristics table (sprint-heuristique) --------------------------
+# --- Platform heuristics table --------------------------
 #
 # One unified table, host suffix -> {"url": regex|None, "html": signal}. The URL
 # rule extracts the editorial entity from the path (channel / handle / subreddit
@@ -3344,7 +3343,7 @@ def _opaque_platforms() -> frozenset:
     return frozenset(_platform_heuristics().keys())
 
 
-# --- HTML signal extractors (sprint-heuristique) -----------------------------
+# --- HTML signal extractors -----------------------------
 # Each maps a declarative signal name (the "html" field of a platform rule) to a
 # function that recovers the editorial URL that signal points to, resolved
 # against base_url, or None. domain_from_html applies the ONE signal declared
@@ -3610,15 +3609,15 @@ def link_expression(land: model.Land, source_expression: model.Expression, url: 
         land: The Land object containing both expressions.
         source_expression: The Expression object that contains the link.
         url: The URL of the target expression to link to.
-        context: Markdown paragraph of the source readable containing the link
-            (sprint link-context). Optional, keyword-only.
+        context: Markdown paragraph of the source readable containing the link.
+            Optional, keyword-only.
         dom: CSS-like path from the document root to the parent of the <a> tag.
             Optional, keyword-only.
         dom_html: outerHTML of the closest block ancestor of the <a> tag,
             truncated. Optional, keyword-only.
         kind: structural zone of the link (body/nav/toc/reco/ref), kind_rule
-            the rule that decided, origin the extraction leg that saw it
-            (sprint body-links). All optional, keyword-only; NULL means body.
+            the rule that decided, origin the extraction leg that saw it.
+            All optional, keyword-only; NULL means body.
 
     Returns:
         bool: True if the link was successfully created, False otherwise.
@@ -3629,7 +3628,7 @@ def link_expression(land: model.Land, source_expression: model.Expression, url: 
         - Handles IntegrityError silently (link already exists).
         - Returns False if target URL is not crawlable.
         - A link refused because its address was removed from the land or
-          excluded is counted by the crawl in progress (O13).
+          excluded is counted by the crawl in progress.
         - Builds the directed graph structure for land crawling.
     """
     target_expression = add_expression(land, url, source_expression.depth + 1)
@@ -3823,7 +3822,7 @@ def extract_medias(content, expression: model.Expression) -> set:
 
     markdown_text = raw_representation if raw_representation else soup.get_text(separator='\n')
 
-    # One shared reader (A04): balanced parentheses, CommonMark title dropped,
+    # One shared reader: balanced parentheses, CommonMark title dropped,
     # <url> unwrapped. The previous regex truncated `Paris_(1).jpg` and kept
     # the chevrons of `<...>` destinations.
     for token in link_context.iter_markdown_image_tokens(markdown_text):
@@ -3965,7 +3964,7 @@ def land_relevance(land: model.Land):
         # Pages of ids, each read in full by list() before its first write,
         # as in consolidate_land: a write made while a SELECT was still being
         # stepped failed at once with "database is locked" as soon as another
-        # connection had committed meanwhile (T14, MO1b, PL2a). Never OFFSET:
+        # connection had committed meanwhile. Never OFFSET:
         # the loop rewrites the rows it selects.
         last_id = 0
         while True:
@@ -3994,7 +3993,7 @@ def land_relevance(land: model.Land):
 def _resolve_text_lang(expression: model.Expression) -> str:
     """Resolve the language to use for tokenizing/stemming an expression.
 
-    Sprint-multilang (D4). Returns the expression's detected language when it
+    Returns the expression's detected language when it
     belongs to the land's accepted languages, otherwise the land's primary
     language. Always returns a base ISO 639-1 code (e.g. 'en', never 'en-US').
     """
@@ -4031,11 +4030,11 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
         - Title matches are weighted 10x more than content matches.
         - Tokenization and stemming use the language resolved by
           `_resolve_text_lang` (expression language if accepted by the land,
-          otherwise the land's primary language). Sprint-multilang.
+          otherwise the land's primary language).
         - The text is matched against ALL dictionary lemmas (multilingual
           union, see Word.lang). Each distinct lemma counts once: a term
           stored once per land language, or two cases of one term, share
-          a lemma and must not double its hits (decision W14, 2026-12-17).
+          a lemma and must not double its hits.
         - Matches whole words only (word boundaries).
         - Returns 0 if title or readable content is missing.
         - Falls back to the unicode tokenizer if NLTK or the language's punkt
@@ -4368,7 +4367,7 @@ def _missing_targets(land: Optional[model.Land], limit: Optional[int],
     query = (model.Expression
              .select()
              .where(model.Expression.html.is_null(True))
-             .order_by(model.Expression.id))  # deterministic selection (JOSS)
+             .order_by(model.Expression.id))  # deterministic selection
     if land is not None:
         query = query.where(model.Expression.land == land)
     if minrel is not None:
@@ -4487,7 +4486,7 @@ async def fetch_missing_opaque_html(land: Optional[model.Land] = None,
     write transaction of :func:`update_heuristic`. A per-URL failure is logged
     and skipped (never raises for a single URL). A platform that declares an
     ``oembed`` endpoint is left to :func:`fetch_missing_channels`: reading
-    its pages drew refusals (YouTube, 429, 2026-12-21).
+    its pages drew refusals (YouTube, 429).
     """
     targets = _missing_targets(land, limit, minrel, oembed=False)
     if not targets:
@@ -4673,9 +4672,9 @@ async def medianalyse_land(land: model.Land,
     Args:
         land: The Land object whose images should be analyzed.
         depth: When set, only the images of expressions with
-            Expression.depth <= depth (sprint-multilang, B1).
+            Expression.depth <= depth.
         minrel: When set, only the images of expressions with
-            Expression.relevance >= minrel (sprint-multilang, B1).
+            Expression.relevance >= minrel.
         missing: Only the images never analyzed or whose analysis failed.
         numbers: Only the images of this list.
         limit: At most so many images; 0 takes them all.

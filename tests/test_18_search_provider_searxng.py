@@ -1,4 +1,4 @@
-"""Unit tests for the SearXNG provider adapter (J3 of sprint-searchrouter).
+"""Unit tests for the SearXNG provider adapter.
 
 Mocks all HTTP via ``aioresponses`` — no real network access.
 """
@@ -216,7 +216,7 @@ def test_searxng_usage_snapshot():
 
 
 def test_merge_into_concats_providers_keeps_min_rank_and_backfills():
-    """A08 - nominal contract of the extracted merge_into helper."""
+    """Nominal contract of the extracted merge_into helper."""
     from mwi.search.models import SearchResult
     from mwi.search.utils import merge_into
 

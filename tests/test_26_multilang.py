@@ -1,5 +1,5 @@
 """
-Sprint-multilang test suite (P1, P2, P3).
+Multilingual test suite.
 
 Covers:
 - stem_word(word, lang) multilingual Snowball stemming + retro-compat
@@ -41,7 +41,7 @@ def _load_migration_011():
 
 
 class TestStemWord:
-    """D1 — multilingual Snowball stemming."""
+    """Multilingual Snowball stemming."""
 
     def test_stem_word_english_and_french(self, test_env):
         core = test_env["core"]
@@ -66,7 +66,7 @@ class TestStemWord:
 
 
 class TestTokenizers:
-    """D2 — unicode fallback tokenizer + punkt table."""
+    """Unicode fallback tokenizer + punkt table."""
 
     def test_simple_word_tokenize_keeps_cyrillic_and_arabic(self, test_env):
         core = test_env["core"]
@@ -85,7 +85,7 @@ class TestTokenizers:
 
 
 class TestAddtermMultilang:
-    """D3 — Word.lang + multilingual addterm."""
+    """Word.lang + multilingual addterm."""
 
     def test_addterm_english_land_creates_english_lemma(self, fresh_db):
         m = fresh_db["model"]
@@ -122,7 +122,7 @@ class TestAddtermMultilang:
 
 
 class TestExpressionRelevance:
-    """D4 — language-aware relevance. Discriminating case verified on
+    """Language-aware relevance. Discriminating case verified on
     master @1308306: term 'work' vs page titled 'Working from home
     policies' scores 0 with French-only stemming, >= 10 with English."""
 
@@ -143,7 +143,7 @@ class TestExpressionRelevance:
         score = core.expression_relevance(dictionary, expr)
         assert score >= 10  # title hit alone is worth 10
 
-    # Each distinct lemma counts once (decision W14, 2026-12-17). A page
+    # Each distinct lemma counts once. A page
     # titled "Le climat change" whose text holds "climat" three times
     # scores 10 + 3 = 13, whatever the number of dictionary words that
     # share the lemma "climat".
@@ -396,7 +396,7 @@ class TestExpressionRelevance:
 
 
 class TestMigration011:
-    """A5/D6 — migration adds word.lang and cleans ltr/rtl, idempotent."""
+    """Migration adds word.lang and cleans ltr/rtl, idempotent."""
 
     def test_migration_011_on_old_db_idempotent(self, fresh_db, tmp_path, monkeypatch):
         m = fresh_db["model"]
@@ -456,7 +456,7 @@ class TestMigration011:
 
 
 class TestMercuryLangFix:
-    """A3 — _prepare_expression_update no longer writes Expression.lang."""
+    """_prepare_expression_update no longer writes Expression.lang."""
 
     def test_prepare_expression_update_ignores_direction(self, fresh_db):
         m = fresh_db["model"]
@@ -480,7 +480,7 @@ class TestMercuryLangFix:
 
 
 class TestRelemm:
-    """D5 — land relemm retro-fits pre-sprint lands."""
+    """Land relemm retro-fits older lands."""
 
     def test_relemm_restems_english_land(self, fresh_db):
         m = fresh_db["model"]
@@ -494,7 +494,7 @@ class TestRelemm:
             title="Working from home policies",
             readable="Working from home policies are evolving.",
             lang="en")
-        # Simulate a pre-sprint dictionary: term lemmatized in French
+        # Simulate an older dictionary: term lemmatized in French
         # ('working' is left unchanged by the French stemmer).
         legacy_word = m.Word.create(term="working", lemma="working", lang="fr")
         m.LandDictionary.create(land=land, word=legacy_word)
@@ -537,7 +537,7 @@ class TestRelemm:
 
 
 class TestLlmPromptLanguage:
-    """D7 — prompt by land language + yes/no parser robustness."""
+    """Prompt by land language + yes/no parser robustness."""
 
     def test_normalize_yesno_accepts_english_variants(self, test_env):
         from mwi import llm_openrouter
@@ -556,8 +556,8 @@ class TestLlmPromptLanguage:
         expr = SimpleNamespace(title="T", description="D", url="https://x.example")
         prompt_fr = llm_openrouter.build_relevance_prompt(land_fr, expr, "texte")
         prompt_en = llm_openrouter.build_relevance_prompt(land_en, expr, "text")
-        # sprint validate-update: prompts are now English wrappers that state the
-        # project's working language (supersedes the FR/EN split of D7).
+        # Prompts are now English wrappers that state the
+        # project's working language (no separate FR/EN templates).
         assert '"yes" or "no"' in prompt_fr
         assert '"yes" or "no"' in prompt_en
         assert 'French' in prompt_fr
@@ -565,7 +565,7 @@ class TestLlmPromptLanguage:
 
 
 class TestLanguageInheritance:
-    """A7 — search run / land create language defaults."""
+    """Search run / land create language defaults."""
 
     def test_land_create_without_lang_defaults_to_fr(self, fresh_db):
         m = fresh_db["model"]

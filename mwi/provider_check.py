@@ -1,7 +1,7 @@
 """`settings check`: one real request to one provider, asked for by name.
 
 `search check` and `settings show` say what is configured; this verb says
-whether the provider answers (C4r). It replaces `scripts/test-apis.py` for
+whether the provider answers. It replaces `scripts/test-apis.py` for
 MyWebAPI: one provider per run, one request, no retry, no base opened. The
 request goes through the address, key and model of the treatments, and may be
 billed like one of theirs.

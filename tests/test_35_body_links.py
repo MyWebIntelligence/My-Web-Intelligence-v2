@@ -1,6 +1,6 @@
 """Body links: union of the markdown and HTML legs of Trafilatura.
 
-Sprint body-links, T2. Measured on the gold set: on the 123 citations the
+Measured on the gold set: on the 123 citations the
 extractor misses, the markdown leg recovers 6 and Trafilatura's HTML output --
 already computed for media extraction and never used for links -- recovers 26.
 Widening that leg with favor_recall recovers 33 more, for 0.002 of precision.

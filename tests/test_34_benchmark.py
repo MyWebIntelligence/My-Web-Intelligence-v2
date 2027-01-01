@@ -1,6 +1,6 @@
 """Body-links benchmark: gold loading, stratified estimator, determinism.
 
-Sprint body-links, T0. Everything here runs on synthetic fixtures: no network,
+Everything here runs on synthetic fixtures: no network,
 no MWI database, no API key, so no new pytest marker is needed (pytest.ini uses
 --strict-markers).
 
@@ -168,7 +168,7 @@ class TestGoldLoading:
 
 
 class TestStratifiedEstimator:
-    """The heart of the ticket: ratios of weighted totals, not raw counts."""
+    """The heart of the estimator: ratios of weighted totals, not raw counts."""
 
     @staticmethod
     def _kept(rows):

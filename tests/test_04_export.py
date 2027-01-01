@@ -107,7 +107,7 @@ class TestLandExportCSV:
     def test_export_corpus(self, populated_land):
         """--type=corpus writes one zip of {id}-{slug}.txt files.
 
-        D01c: the only corpus batching test lived in tests/legacy/, returned
+        The only corpus batching test lived in tests/legacy/, returned
         True/False instead of asserting (a PytestReturnNotNoneWarning, i.e. a
         test pytest does not consider to have asserted anything), and never
         called `Export.write_corpus` — it exercised `str.replace` and
@@ -776,7 +776,7 @@ class TestLandExportPagesJSON:
 
 
 class TestPagegexfExcludesIntraDomainEdges:
-    """R03 (b) - CONTRACT: `pagegexf` drops intra-domain edges, the CSV keeps them.
+    """Contract: `pagegexf` drops intra-domain edges, the CSV keeps them.
 
     `export.py` filters `e1.domain_id != e2.domain_id` for the GEXF page graph,
     while `_pageslinks` and `pagesjson` keep every edge. Both are defensible —

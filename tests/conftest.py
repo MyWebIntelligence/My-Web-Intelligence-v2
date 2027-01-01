@@ -177,7 +177,7 @@ def _loopback_host(host):
 
 @pytest.fixture(autouse=True)
 def no_external_requests(request, monkeypatch):
-    """Refuse every `requests` call to a host outside the loopback (C4f, Q18).
+    """Refuse every `requests` call to a host outside the loopback.
 
     `requests.get`, `requests.post` and every session go through
     `Session.send`: the guard sits there, so a test that replaces
@@ -246,13 +246,13 @@ def network_safe_settings(monkeypatch):
     A local settings.py with crawl_fallback_playwright=True makes the fetch
     cascade launch a real Chromium (BrowserPool singleton) inside tests; a
     later crawl_land() running on another event loop then deadlocked in
-    BrowserPool.shutdown() (suite hang observed 2026-06-10, e.g.
+    BrowserPool.shutdown() (the suite hung, e.g.
     test_10_fetcher + test_14_retry_status in the same process).
 
     A local settings.py with openrouter_enabled=True (and a real key) makes
     crawl tests call the live OpenRouter gate: each run spends API credits
     and the LLM verdict flips relevance to 0 nondeterministically (flaky
-    test_28 observed 2026-06-11). Tests for the gate itself mock the HTTP
+    test_28). Tests for the gate itself mock the HTTP
     layer and monkeypatch the flag ON explicitly.
 
     Several `settings` module objects can coexist in a session (test_env
@@ -286,7 +286,7 @@ def test_env(tmp_path, monkeypatch):
     # after the one the code actually looks up.
     monkeypatch.setenv("MYWI_DATA_DIR", str(data_dir))
 
-    # NOTE (2026-06-11): this fixture used to pop settings/mwi.* from
+    # NOTE: this fixture used to pop settings/mwi.* from
     # sys.modules before re-importing. The pop never actually re-imported
     # anything (`from mwi import core` returns the stale attribute of the
     # `mwi` package), but it left sys.modules['mwi.core'] empty — so any

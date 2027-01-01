@@ -1,4 +1,4 @@
-"""Tests for the --retry-status CLI flag (sprint-403 Sprint 5).
+"""Tests for the --retry-status CLI flag.
 
 Locks the contract that crawl_land selects expressions by http_status when
 retry_status is provided, ignoring fetched_at. This is the backfill mode

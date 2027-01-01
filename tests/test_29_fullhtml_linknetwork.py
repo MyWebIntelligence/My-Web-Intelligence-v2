@@ -1,11 +1,11 @@
-"""Tests for the raw-HTML link network export (sprint fullhtml-linknetwork).
+"""Tests for the raw-HTML link network export.
 
 Covers:
 - mwi.link_context.extract_all_links (append-only, duplicates, filtering).
 - The closed-network page/domain link CSVs added to nodelinkcsv under
   --fullhtml=TRUE: the union of the citation (ExpressionLink) graph and the
   raw-only HTML edges — weightbody/weighthtml, Gephi columns, minrel scoping.
-- Same-page '#' anchor filtering (sprint R2.B): absolute URL + fragment to the
+- Same-page '#' anchor filtering: absolute URL + fragment to the
   source page must not create self-loops.
 - Backward compatibility: nodelinkcsv without --fullhtml emits exactly 4 files.
 
@@ -104,7 +104,7 @@ class TestExtractAllLinks:
 
 @pytest.fixture()
 def fullhtml_land(fresh_db):
-    """Build a closed-network test land (sprint R2: union + '#' filtering).
+    """Build a closed-network test land.
 
     Raw html outbound <a href> per expression. E1 footer links to E3 twice
     (UPPER host + trailing slash -> raw-only edge weighthtml=2), to E5 once
@@ -251,7 +251,7 @@ class TestClosedNetworkPageLinks:
         """An absolute URL + fragment to the page itself is not a link.
 
         E1 carries <a href="https://site-a.test/home#sec1"> (its own URL); it
-        must not create an E1->E1 self-loop (sprint R2.B), and no edge at all
+        must not create an E1->E1 self-loop, and no edge at all
         is a self-loop.
         """
         e = fullhtml_land["e"]
@@ -491,7 +491,7 @@ class TestLandWithoutStoredHtml:
         with open(out, encoding="utf-8") as f:
             rows = list(csv.reader(f))
         # `kind` was appended at the END of the header by the body-links
-        # sprint, so consumers selecting columns by name are unaffected.
+        # feature, so consumers selecting columns by name are unaffected.
         assert rows == [['Source', 'Target', 'Weight', 'weightbody',
                          'weighthtml', 'citation',
                          'source_url', 'source_domain_id',
@@ -499,7 +499,7 @@ class TestLandWithoutStoredHtml:
 
 
 class TestHrefResolutionLadder:
-    """Characterisation of the export's href resolution (sprint body-links T1).
+    """Characterisation of the export's href resolution.
 
     The export used to carry its own copy of the 3-key ladder that
     `link_context` already implements. These tests were written and run GREEN
@@ -611,7 +611,7 @@ class TestFullhtmlIndexPerimeter:
 
 
 class TestDomainNamesArePreloadedFromTheCorpusOnly:
-    """O03 - the domain table is no longer loaded whole.
+    """The domain table is no longer loaded whole.
 
     The preload ran `SELECT id, name FROM domain` with no filter: 25 101 rows
     on a land using 1 992 of them. It is now a LEFT JOIN on the corpus

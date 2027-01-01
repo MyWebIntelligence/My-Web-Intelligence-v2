@@ -1,8 +1,8 @@
-"""Query-planner statistics and durability pragmas (sprint-upgrade, D-9 suite).
+"""Query-planner statistics and durability pragmas.
 
 Nothing in MWI ever produced SQLite's planner statistics: `ANALYZE` runs only
 inside migration 013, and `db setup` creates the schema without going through
-the migrations. Measured on a 4 000-page synthetic land (2026-09-19), the edge
+the migrations. Measured on a 4 000-page synthetic land, the edge
 query of the graph exports costs 7.02 s without statistics and 0.27 s with
 them — and is quadratic in the page count instead of linear.
 

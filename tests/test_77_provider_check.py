@@ -1,4 +1,4 @@
-"""`settings check`: one request to one provider, asked for by name (C4r).
+"""`settings check`: one request to one provider, asked for by name.
 
 Every provider is a double on the loopback address: no test calls a real one.
 """
@@ -211,7 +211,7 @@ def test_one_known_name_is_required(capsys, double, names):
 
 
 def test_the_configuration_verbs_ask_no_provider(capsys, double):
-    """Counter-proof of C4r: reading the settings calls nobody."""
+    """Counter-proof: reading the settings calls nobody."""
     from mwi import cli
 
     assert cli.command_run({'object': 'search', 'verb': 'check'}) == 1

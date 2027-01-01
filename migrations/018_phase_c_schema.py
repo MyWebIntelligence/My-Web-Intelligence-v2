@@ -1,4 +1,4 @@
-"""Migration 018: phase C schema (states, provenance, history, trash, search).
+"""Migration 018: schema (states, provenance, history, trash, search).
 
 Additive only: no existing column is dropped, renamed or retyped, and no
 existing table is rebuilt. A table without its cascades keeps none, as
@@ -22,7 +22,7 @@ SQLite cannot change a foreign key in place.
 
 Each step can run again with no effect: a run cut halfway leaves no version
 recorded and the next one completes the schema. The rebuild reads every
-page: about a minute for 100 000 pages (measured in C0b under SQLite 3.47.1).
+page: about a minute for 100 000 pages (measured under SQLite 3.47.1).
 """
 from mwi import model
 
@@ -59,7 +59,7 @@ def _add_column(table: str, definition: str) -> None:
 
 
 def upgrade():
-    print("Starting phase C schema migration (018)...")
+    print("Starting schema migration 018...")
     for table, definition in COLUMNS:
         _add_column(table, definition)
     print("  columns of taggedcontent, tag and searchquery ready")

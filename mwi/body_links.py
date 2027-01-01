@@ -1,6 +1,6 @@
 """Outgoing links of a page body: markdown leg plus Trafilatura's HTML leg.
 
-Sprint body-links, T2. Historically the crawl read links from Trafilatura's
+Historically the crawl read links from Trafilatura's
 *markdown* serialisation only, while the *HTML* output of the very same call --
 already computed for media extraction -- was thrown away. Measured on the gold
 set of a research corpus, of the 123 editorial citations the extractor
@@ -37,8 +37,8 @@ KIND_DEFAULT = 'body'
 KIND_RANK = {'body': 0, 'ref': 1, 'reco': 2, 'toc': 3, 'nav': 4}
 
 # Structural markup tokens looked for in the class/id of an ancestor. These
-# name a REGION OF THE INTERFACE, never a subject: they are the exception the
-# sprint allows explicitly, and the no-vocabulary test guards the boundary.
+# name a REGION OF THE INTERFACE, never a subject: they are the only
+# exception allowed, and the no-vocabulary test guards the boundary.
 # Deliberately absent: related / read-next / further-reading / references /
 # bibliography families. Those are English content words, they do not
 # generalise beyond the anglophone web, and the density rule covers them.
@@ -168,7 +168,7 @@ def from_urls(urls, origin: str = ORIGIN_RAW) -> List[BodyLink]:
 
 
 # ---------------------------------------------------------------------------  #
-# Structural classification (sprint body-links, T3)                            #
+# Structural classification                            #
 # ---------------------------------------------------------------------------  #
 
 def _thresholds() -> dict:
@@ -224,7 +224,7 @@ def classify(info, thresholds: Optional[dict] = None):
         return KIND_DEFAULT, 'r0_default'
     limits = thresholds or _thresholds()
     try:
-        # R1 - the link sits in a sectioning/annex element, or under an ARIA
+        # The link sits in a sectioning/annex element, or under an ARIA
         # landmark, AND that element is prose-poor. The qualifier is not
         # optional: templates routinely wrap a whole article in <header>, and
         # measured on the gold set the unqualified rule exiled 4 genuine
@@ -234,12 +234,12 @@ def classify(info, thresholds: Optional[dict] = None):
                 info.aside_anchor_chars, info.aside_text_len) < limits['cout_min']:
             return 'nav', 'r1_semantic_ancestor'
 
-        # R1b - an ancestor names itself a region of the interface.
+        # An ancestor names itself a region of the interface.
         token = _matched_structure_token(info.ancestor_tokens)
         if token is not None:
             return ('toc' if token == 'toc' else 'nav'), 'r1b_container_token'
 
-        # R2 - a grid of same-site anchors with almost no prose between them.
+        # A grid of same-site anchors with almost no prose between them.
         # Measured on the CONTAINER -- the closest ancestor that groups
         # several links -- and not on the block ancestor: a table of contents
         # routinely wraps each entry in its own <p>, which makes the block

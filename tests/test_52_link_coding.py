@@ -1,18 +1,17 @@
-"""Tests hors-ligne du moteur de recodage des liens (sprint recode-links).
+"""Tests hors-ligne du moteur de recodage des liens.
 
 Miroir de test_28/test_29. Aucun appel réseau : ``ask_openrouter_chat`` est
-monkeypatché pour renvoyer du JSON canné. Couvre les 7 critères GATE du sprint
-§8/§10 :
+monkeypatché pour renvoyer du JSON canné. Vérifie :
 
 1. draw() déterministe (RNG dérivés du seed ; n_ret n'affecte pas les éliminés).
 2. Pureté des strates.
-3. Évidence raw-only : échelle 3 clés + garde-fou host_path (C1) ; html NULL →
+3. Évidence raw-only : échelle 3 clés + garde-fou host_path ; html NULL →
    ctx_source='indet', review=1, ZÉRO appel API.
 4. Roll-up code fin → 6 MACRO.
 5. Agrégation : ≥3/4 consensus ; 2-2 → NOMAJ+review ; juge manquant exclu du
    dénominateur ; cit=INDET exclu de la base 0/1.
 6. Parseur JSON : fences ```json, prose, schéma invalide — sans lever.
-7. Schéma CSV v2 (46 col., 12/09/2026) : 9 colonnes du frame renommées en tête ;
+7. Schéma CSV v2 (46 col.) : 9 colonnes du frame renommées en tête ;
    in_body_mwi / cites_from_place / panel_cites présentes et distinctes ; relecture v1.
 """
 import random
@@ -31,7 +30,7 @@ lc._RETRY_BASE_DELAY = 0  # pas de sleep dans les tests
 
 PROJECT = {"name": "climat", "description": "Climate & governance",
            "keywords": "AI Act, governance"}
-JUDGES = ["j/one", "j/two", "j/three"]     # panel de record = 3 juges (nettoyage 10/07)
+JUDGES = ["j/one", "j/two", "j/three"]     # panel de record = 3 juges
 
 
 def _frame(n_elim=50, n_ret=20):
@@ -79,7 +78,7 @@ def test_02_strata_purity():
 
 
 def test_02b_draw_zero_means_all():
-    # n <= 0 (pas de limite) → TOUTE la strate (demande utilisateur 08/07)
+    # n <= 0 (pas de limite) → TOUTE la strate
     frame = _frame(50, 20)
     s = lc.draw(frame, 42, 0, 0)
     assert sum(1 for r in s if r["stratum"] == "eliminated") == 50
@@ -121,7 +120,7 @@ def test_03a_rawonly_dom_recovery_two_key():
 
 
 def test_03b_rawonly_host_path_guard():
-    # lookup_link_info (exact+relaxed) rate ; SEUL le palier host_path (C1) résout.
+    # lookup_link_info (exact+relaxed) rate ; SEUL le palier host_path résout.
     info = LinkDomInfo(dom="html > body > p", dom_html="<p>x</p>", block_text="ctx")
     dommap = {}  # vide → lookup_link_info renvoie None
     hp_index = {host_path_key(normalize_url("https://example.org/report")): info}
@@ -179,7 +178,7 @@ def test_04_macro_rollup_total():
     assert len(lc.FINE_CODES) == 20
     for code in lc.FINE_CODES:
         assert lc.macro_of(code) in lc.MACRO_CODES
-    # points de contrôle codebook §5.2
+    # points de contrôle de la grille
     checks = {"EDIT_EXT": "EDITORIAL", "REF_BIB": "EDITORIAL", "REF_DATA": "EDITORIAL",
               "NAV": "NAV", "TOC": "NAV", "DATA_LISTING": "NAV", "TAG": "NAV",
               "RECO": "RECO", "ADS": "ADS", "SOCIAL": "SOCIAL", "UGC": "SOCIAL",
@@ -189,9 +188,9 @@ def test_04_macro_rollup_total():
 
 
 def test_04b_cit_derived_regime1():
-    # Régime 1 (codebook §5.7 / B.6 l.866) : M, REF_BIB(actor), REF_DATA → 1 ; A → 0
+    # Régime 1 : M, REF_BIB(actor), REF_DATA → 1 ; A → 0
     assert lc.cit_derived_of("M", "") == 1
-    assert lc.cit_derived_of(lc.status_of("REF_DATA"), "") == 1          # C → 1 (fix revue)
+    assert lc.cit_derived_of(lc.status_of("REF_DATA"), "") == 1          # C → 1
     assert lc.cit_derived_of(lc.status_of("REF_BIB", "actor"), "actor") == 1
     assert lc.cit_derived_of(lc.status_of("REF_BIB", "infra"), "infra") == 0  # infra → A → 0
     assert lc.cit_derived_of(lc.status_of("NAV"), "") == 0
@@ -233,8 +232,8 @@ def test_05b_two_two_split_nomaj():
 
 
 def test_05c_missing_judge_excluded_from_denominator():
-    # 3 présents (1 manquant) : majorité 2/3 suffit → review=0. Depuis le nettoyage
-    # 10/07, un juge manquant ne flagge PLUS review ; seule l'absence de majorité compte.
+    # 3 présents (1 manquant) : majorité 2/3 suffit → review=0.
+    # Un juge manquant ne flagge PAS review ; seule l'absence de majorité compte.
     agg = lc.aggregate([_lv("EDIT_EXT"), _lv("EDIT_EXT"), _lv("NAV"), None],
                        [_cv(1), _cv(1), _cv(0), None])
     assert agg["linkfunc_fine"] == "EDIT_EXT" and agg["loc_agree"] == "2/3"
@@ -243,8 +242,8 @@ def test_05c_missing_judge_excluded_from_denominator():
 
 
 def test_05d_indet_excluded_from_binary_base():
-    # 3×cit=1 + 1×INDET : INDET exclu de la base 0/1, majorité 1 → review=0. Depuis le
-    # nettoyage 10/07, un vote INDET ne flagge plus review (la citation a une majorité).
+    # 3×cit=1 + 1×INDET : INDET exclu de la base 0/1, majorité 1 → review=0.
+    # Un vote INDET ne flagge pas review (la citation a une majorité).
     agg = lc.aggregate([_lv("RECO")] * 4,
                        [_cv(1), _cv(1), _cv(1), _cv("INDET")])
     assert agg["citation_consensus"] == 1
@@ -266,7 +265,7 @@ def test_06_json_parser_robust():
 # --- 7. schéma CSV -----------------------------------------------------------
 def test_07_schema_header():
     h = lc.csv_header()
-    # schéma v2 (12/09/2026) : 9 colonnes du frame RENOMMÉES en tête, Weight retirée
+    # schéma v2 : 9 colonnes du frame RENOMMÉES en tête, Weight retirée
     assert h[:9] == [lc.FRAME_OUT[c] for c in lc.FRAME_COLS if c in lc.FRAME_OUT]
     assert h[:3] == ["source_page_id", "target_page_id", "count_in_body"]
     for c in ("in_body_mwi", "cites_from_place", "panel_cites"):
@@ -274,8 +273,8 @@ def test_07_schema_header():
     # trois opérationnalisations distinctes de la citation (positions différentes)
     assert h.index("in_body_mwi") != h.index("cites_from_place") != h.index("panel_cites")
     assert len(h) == len(set(h)), "pas de doublon de colonne"
-    # v2 : 46 colonnes, 3 juges ; ni ref_target/cit_type/slot j4 (10/07), ni Weight,
-    # source_id, target_id (12/09), ni aucun nom du schéma v1
+    # v2 : 46 colonnes, 3 juges ; ni ref_target/cit_type/slot j4, ni Weight,
+    # source_id, target_id, ni aucun nom du schéma v1
     assert len(h) == 46
     for c in ("ref_target", "cit_type", "loc_fine_j4", "ref_target_j1", "cit_type_j2",
               "conf_cit_j4", "Weight", "source_id", "target_id", "citation", "stratum",
@@ -313,7 +312,7 @@ def test_07_schema_header():
 def test_08_judge_location_validates_code_only(monkeypatch):
     ev = {"source_url": "", "target_url": "", "dom": "", "dom_html": "", "context": "",
           "target_title": "", "is_external": True, "target_typeactor": "", "source_actor": ""}
-    # status hors {M,C,A} (P-LOC purgé de M/C/A, C6) mais code valide → accepté
+    # status hors {M,C,A} (P-LOC purgé de M/C/A) mais code valide → accepté
     monkeypatch.setattr(lc.llm_openrouter, "ask_openrouter_chat", lambda *a, **k:
         '{"status":"APPARATUS","code":"NAV","ref_target":null,"confidence":0.95}')
     v = lc.judge_location(ev, "m", None, retries=1)
@@ -388,13 +387,13 @@ def test_08c_judges_are_not_asked_for_review(build):
     assert "review" not in prompt
 
 
-# --- 9. code_links de bout en bout (orchestration : Phase A/B, tri, manifeste, stats) ---
+# --- 9. code_links de bout en bout (orchestration : deux passes, tri, manifeste, stats) ---
 def test_09_code_links_end_to_end(monkeypatch, tmp_path):
     import csv as _csv
     import json as _json
     import os as _os
     # DB neutralisée → toutes les arêtes tombent en INDET (0 appel LLM) : on exerce
-    # TOUTE la chaîne code_links (draw, évidence, Phase B, tri, manifeste, stats)
+    # TOUTE la chaîne code_links (draw, évidence, appels, tri, manifeste, stats)
     # sans base ni réseau. Aurait attrapé le NameError 'stopped' du manifeste.
     monkeypatch.setattr(lc, "_preload", lambda sample: ({}, {}, {}))
     monkeypatch.setattr(lc, "_body_dom_row", lambda sid, tid: None)   # body dom NULL → INDET
@@ -406,8 +405,7 @@ def test_09_code_links_end_to_end(monkeypatch, tmp_path):
     out = str(tmp_path / "coded.csv")
     n = lc.code_links("ignored.csv", out, judges=JUDGES, project_meta=PROJECT,
                       seed=42, n_elim=3, n_ret=2, frame_rows=_frame(3, 2))
-    # tout INDET → aucun appel LLM ET aucune ligne écrite (INDET hors table livrée,
-    # nettoyage 10/07) ; elles restent comptées dans misses_indet.
+    # tout INDET → aucun appel LLM ET aucune ligne écrite (INDET hors table livrée) ; elles restent comptées dans misses_indet.
     assert n == 0 and called == []
     assert _os.path.exists(out) and _os.path.exists(out + ".manifest.json") \
         and _os.path.exists(out + ".stats.txt")
@@ -415,7 +413,7 @@ def test_09_code_links_end_to_end(monkeypatch, tmp_path):
     assert m["rows"] == 0 and m["misses_indet"] == 5 and m["budget_stopped"] is False
     rows = list(_csv.DictReader(open(out, encoding="utf-8")))
     assert len(rows) == 0, "les lignes INDET ne sont pas écrites dans la table livrée"
-    # l'en-tête (schéma §6) est tout de même présent
+    # l'en-tête est tout de même présent
     with open(out, encoding="utf-8") as _f:
         assert _f.readline().strip().split(",")[:9] == \
             [lc.FRAME_OUT[c] for c in lc.FRAME_COLS if c in lc.FRAME_OUT]
@@ -533,7 +531,7 @@ def test_11_resume_skips_only_coded(tmp_path):
     assert lc._row_is_coded(row(9, 9, "rawhtml", "")) is False
 
 
-# --- 13. --resume relit un CSV partiel écrit au schéma v1 (49 colonnes, 10/07/2026) ---
+# --- 13. --resume relit un CSV partiel écrit au schéma v1 (49 colonnes) ---
 def test_13_resume_reads_legacy_v1_csv(tmp_path):
     import csv as _csv
     v1_header = ["Source", "Target", "Weight", "weightbody", "weighthtml", "citation",
@@ -588,7 +586,7 @@ def test_13b_resume_never_appends_v2_rows_under_a_v1_header(monkeypatch, tmp_pat
         w.writerow(r)                            # une arête déjà codée, au schéma v1
 
     # Même échafaudage que test_10 : sans lui les arêtes sortent toutes INDET
-    # (pas de HTML) et Phase B ne code rien.
+    # (pas de HTML) et la seconde passe ne code rien.
     base = {"ctx_source": "rawhtml", "is_external": True, "leaf_tag": "p",
             "anchor_text": "x", "target_typeactor": "", "dom": "d", "context": "c",
             "precode": {"status": "A", "code": "NAV"}, "source_url": "",

@@ -1,7 +1,7 @@
 """URL canonicalisation and merge helpers for the multi-API search router.
 
 The canonicalisation rules are intentionally conservative — only the
-transforms documented in ``SearchRouter.md`` §5.2 are applied. More
+transforms implemented here are applied. More
 aggressive normalisation (UTM stripping, query-param sorting) lives in
 ``mwi.url_normalizer`` and is invoked separately at the
 ``Expression``-insertion boundary.
@@ -58,7 +58,7 @@ def merge_into(existing: SearchResult, incoming: SearchResult) -> None:
     lowest non-None rank wins, and title/snippet are backfilled only when the
     existing value is empty.
 
-    Extracted from :func:`merge_results` (A08) because the same fold is needed
+    Extracted from :func:`merge_results` because the same fold is needed
     one layer down, at persistence time: two results that survive the router's
     `canonicalize_url` dedup can still collapse onto a single Expression once
     `normalize_url` has stripped trackers, sorted parameters or unwrapped a

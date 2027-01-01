@@ -1,4 +1,4 @@
-"""Add expressionlink.context/dom/dom_html columns (sprint link-context)."""
+"""Add expressionlink.context/dom/dom_html columns."""
 
 from mwi import model
 

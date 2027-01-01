@@ -283,7 +283,7 @@ _nli_predictor: Optional[Callable[[List[Tuple[str, str]]], List[Tuple[int, float
 _nli_backend: str = ""
 
 # The commit each proposed model is loaded at, read on
-# https://huggingface.co/api/models/<name> on 2026-12-22. A name alone follows
+# https://huggingface.co/api/models/<name>. A name alone follows
 # the repository: whoever publishes there would change the relations of a
 # corpus, or the files the libraries open.
 NLI_MODEL_REVISIONS = {
@@ -566,7 +566,7 @@ def run_semantic_similarity(
             if (a, b) not in seen:
                 seen.add((a, b))
                 if text_i == text_j:
-                    # D-2: rigorously identical text. Feeding it to the
+                    # Rigorously identical text. Feeding it to the
                     # Cross-Encoder buys a trivial entailment at full price,
                     # and folding it into 'nli' would hide what it really is.
                     verbatim_rows.append({

@@ -308,7 +308,7 @@ class TestRedomain:
 
     def test_the_channel_the_page_named_is_kept(self, land, capsys):
         # The crawl reads the channel of a video in its page, not in its
-        # address (2026-12-21): a recompute from the address keeps it.
+        # address NOTE: a recompute from the address keeps it.
         m, lnd = land
         page(m, lnd, 'https://www.youtube.com/watch?v=1', 'youtube.com/@Ana')
         values = preview(capsys, upkeep.redomain)

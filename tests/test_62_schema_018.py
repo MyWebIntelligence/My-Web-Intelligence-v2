@@ -1,6 +1,6 @@
 """Schema 018: one function builds it, a new base and a migrated one agree.
 
-Migration 018 adds the phase C schema: nine columns on `taggedcontent`, one
+Migration 018 adds to the schema: nine columns on `taggedcontent`, one
 on `tag`, five on `searchquery`, seven tables (`expressionstate`,
 `landstate`, `expressiontext`, `expressionquery`, `journal`,
 `removedexpression`, `removedlink`), the list and cover indexes, the full

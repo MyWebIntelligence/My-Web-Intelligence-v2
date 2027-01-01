@@ -1,19 +1,11 @@
 # ============================================================================
-# PROPOSITION NON ADOPTÉE — NE PAS APPLIQUER TEL QUEL
+# EXEMPLE NON APPLIQUÉ — NE PAS COPIER TEL QUEL
 # ============================================================================
-# Ce fichier est une proposition d'outillage restée orpheline. Il prescrit
-# **Ruff**, alors que le projet a tranché l'inverse le 2026-06-24 : « Ruff
-# écarté, garde flake8 ». C'est cette contradiction qui a produit le défaut A12
-# (le workflow CI appelait `ruff`, absent de `uv.lock`, donc la CI n'aurait
-# jamais pu être verte).
+# Ce fichier prescrit **Ruff**, alors que le projet utilise flake8 : `ruff` n'est
+# pas dans `uv.lock`.
 #
-# Ce qui fait foi aujourd'hui : `pyproject.toml`, `.flake8`, `Makefile`
-# (`make lint` bloquant, `make lint-all` / `make typecheck` informatifs) et
-# `.github/workflows/ci.yml`.
-#
-# À supprimer du dépôt (décision d'Amar) ou à réécrire sans Ruff si l'outillage
-# décrit redevient d'actualité. Laissé en place pour ne pas effacer un travail
-# sans son accord.
+# Ce qui fait foi : `pyproject.toml`, `.flake8`, `Makefile` (`make lint`,
+# `make lint-all`, `make typecheck`) et `.github/workflows/ci.yml`.
 # ============================================================================
 
 # pyproject.toml — MyWebIntelligence (MWI)
@@ -41,7 +33,7 @@ version = "2.0.0"
 description = "Reproducible web-mining toolkit for digital methods in the social sciences and humanities (MyWebIntelligence / MWI)."
 readme = "README.md"
 license = { file = "LICENSE" }
-# Plancher réel du projet (relevé à 3.10 le 2026-09-19). Si tu le montes encore,
+# Plancher réel du projet (3.10). Si tu le montes encore,
 # et, en miroir, `target-version` (Ruff) et `python_version` (mypy) ci-dessous.
 requires-python = ">=3.10"
 authors = [

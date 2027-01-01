@@ -1,4 +1,4 @@
-"""Migration 016 — perceptual fingerprint on media (R02 lot B, decision D-6).
+"""Migration 016 — perceptual fingerprint on media.
 
 Adds `media.perceptual_hash`: a 64-bit dHash stored as 16 hex characters.
 `media.image_hash` (SHA-256 of the bytes) is NOT replaced — it stays the proof

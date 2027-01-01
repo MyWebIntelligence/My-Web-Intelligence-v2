@@ -188,7 +188,7 @@ class SearchRouter:
             # BaseException, not Exception: asyncio.CancelledError has
             # inherited from BaseException since 3.8, so a cancelled task
             # slipped through this filter and reached merge_results as if it
-            # were a list of results (D01a-1).
+            # were a list of results.
             if isinstance(outcome, BaseException):
                 _LOG.warning(
                     "router: provider %s raised in parallel: %s",

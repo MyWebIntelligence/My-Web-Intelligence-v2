@@ -1,4 +1,4 @@
-"""Unit tests for the curl_cffi fallback strategy (sprint-403, Sprint 2).
+"""Unit tests for the curl_cffi fallback strategy.
 
 These tests mock ``curl_cffi.requests.AsyncSession`` so the suite stays
 fast and offline. A live integration test (skipped by default) is

@@ -1,8 +1,8 @@
 """Structural classification of body links: ExpressionLink.kind.
 
-Sprint body-links, T3. Measured on the gold set after T2, the 82 remaining
-false positives are TOC 27, RECO 21, X_OTHER 9, NAV 8, META_REFTOOL 7,
-NOMAJ 4, DATA_LISTING 3, EDIT 2, META_BOILER 1. This ticket targets the 35
+Measured on the gold set, with links read from both the markdown and the HTML
+output, the 82 remaining false positives are TOC 27, RECO 21, X_OTHER 9, NAV 8, META_REFTOOL 7,
+NOMAJ 4, DATA_LISTING 3, EDIT 2, META_BOILER 1. The classification targets the 35
 table-of-contents and navigation links.
 
 Two invariants matter more than the rules themselves:
@@ -157,12 +157,12 @@ ALLOWED_TOKENS = frozenset(
     ('body', 'nav', 'toc', 'reco', 'ref')
     # origin values -- which extraction leg saw the link
     + ('md', 'html', 'both', 'raw')
-    # words appearing in rule identifiers (audit trail, never matched against
+    # words appearing in rule identifiers (a trace, never matched against
     # page content)
     + ('default', 'semantic', 'ancestor', 'container', 'token', 'anchor',
        'grid', 'terminal', 'density')
     # UI structure tokens matched against class/id: they name a REGION OF THE
-    # INTERFACE, never a subject. This is the exception the sprint allows.
+    # INTERFACE, never a subject. This is the only exception allowed.
     + ('navbar', 'navigation', 'menu', 'submenu', 'breadcrumb', 'crumb',
        'sidebar')
     # HTML attribute and bs4 parser names

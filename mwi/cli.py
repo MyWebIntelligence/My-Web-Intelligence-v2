@@ -35,7 +35,7 @@ def command_run(args: Any):
     Returns:
         int: the controller's return code, 1 (success) or 0 (business
         failure). It used to be dropped, which is how `mywi.py` ended up
-        exiting 0 on every failure (A09).
+        exiting 0 on every failure.
 
     Notes:
         This is the programmatic entry point for running commands without
@@ -56,7 +56,7 @@ def command_input():
 
     Returns:
         int: the controller's return code, 1 (success) or 0 (business
-        failure). `mywi.main()` turns it into the process exit code (A09).
+        failure). `mywi.main()` turns it into the process exit code.
 
     Notes:
         This is the main entry point for command-line usage. It supports
@@ -158,7 +158,7 @@ def command_input():
                         dest='retry_status',
                         help='Comma-separated HTTP status codes to retry, ignoring fetched_at. '
                              'Example: "403,429,406". Useful to backfill the cascade '
-                             'fallback (sprint-403) on previously crawled URLs.',
+                             'fallback on previously crawled URLs.',
                         default=None,
                         nargs='?')
     parser.add_argument('--retry-before',
@@ -296,7 +296,7 @@ def command_input():
                         default='smart_merge',
                         nargs='?')
     # Absent (None) is not false for `land crawl`: its gate then follows the
-    # settings, as before C4f; `land readable` and `land consolidate` read
+    # settings alone; `land readable` and `land consolidate` read
     # absent as false.
     parser.add_argument('--llm',
                         type=str,
@@ -423,7 +423,7 @@ def command_input():
                         help='For land reanalyze: delete non-conforming media after '
                              'confirmation, asked after the re-analysis '
                              '(--force: no confirmation)')
-    # Simulation flag. ONE official spelling since 2026-09 (decision D-15):
+    # Simulation flag. ONE official spelling:
     # the glued `--dryrun` was removed, argparse now rejects it with exit
     # code 2. Do not touch nargs/const/type: `--dry-run=FALSE` must stay a
     # real run, and a bare `--dry-run` must not swallow the next flag.
@@ -582,7 +582,7 @@ def _refresh_planner_statistics() -> None:
     013, and `db setup` builds the schema without going through migrations.
     A database that has never been analysed leaves the planner on its
     defaults, and the graph exports pay for it — measured on a 4 000-page
-    land (2026-09-19): the edge query costs 7.02 s without statistics and
+    land: the edge query costs 7.02 s without statistics and
     0.27 s with them, and grows quadratically with the page count instead of
     linearly.
 

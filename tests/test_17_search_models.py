@@ -1,4 +1,4 @@
-"""Tests for the search router data models (J2 of sprint-searchrouter).
+"""Tests for the search router data models.
 
 Covers:
 - Persistent Peewee classes ``SearchQuery`` and ``SearchResultLog``: insertion,

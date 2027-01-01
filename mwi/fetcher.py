@@ -4,9 +4,9 @@ Single entry point for all HTML retrieval. The crawl loop in
 :mod:`mwi.core` calls :func:`fetch_html`, which orchestrates a chain of
 strategies: a primary `aiohttp` request, and (when nothing else worked) an
 archive.org Wayback fallback. New strategies (curl_cffi, Playwright HTML)
-will plug into the same chain in upcoming sprints.
+plug into the same chain.
 
-Sprint 1 scope: refactor only — the cascade behavior is identical to the
+The cascade behaves like the
 inline logic that lived in :func:`mwi.core.crawl_expression*`.
 """
 
@@ -102,8 +102,8 @@ class FetchResult:
             errors, ``"ERR"`` for unhandled exceptions.
         html: Raw HTML body, or ``None`` if no body was retrieved.
         method_used: Identifier of the strategy that produced this result.
-            One of ``"aiohttp"`` / ``"archive_org"`` for now; future
-            sprints add ``"curl_cffi"``, ``"playwright"``.
+            One of ``"aiohttp"`` / ``"archive_org"`` for now; other
+            strategies add ``"curl_cffi"``, ``"playwright"``.
         error: Human-readable error message when ``html is None``.
     """
     url: str

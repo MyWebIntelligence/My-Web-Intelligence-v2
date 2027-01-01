@@ -817,7 +817,7 @@ class TestLevelCheck:
     it was and failed on the first column it lacked; an empty file ended on
     `no such table: land`."""
 
-    # The levels of the two databases read on 2026-11-26.
+    # The levels of the two databases.
     @pytest.mark.parametrize('level', ['014', '016'])
     def test_a_lagging_database_is_refused(self, fresh_db, monkeypatch,
                                            capsys, level):

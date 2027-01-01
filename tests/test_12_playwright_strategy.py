@@ -1,4 +1,4 @@
-"""Unit tests for the Playwright HTML fallback (sprint-403, Sprint 3).
+"""Unit tests for the Playwright HTML fallback.
 
 The real Chromium isn't launched — every test injects a fake
 :class:`BrowserPool` whose ``page()`` context manager yields a stub
@@ -310,7 +310,7 @@ class TestThreeTierCascade:
 @pytest.mark.skipif(True, reason="live network test, run manually")
 class TestPlaywrightLive:
     def test_passes_cultura_dot_com(self):
-        """The site that resisted curl_cffi during the Sprint 2 test
+        """The site that resisted curl_cffi during a test
         run. Manual check that Playwright unblocks it."""
         from mwi.browser_pool import BrowserPool
         url = 'https://www.cultura.com/p-titre-a-venir-politique-9782221271377.html'

@@ -1,4 +1,4 @@
-"""Add expressionlink.kind/kind_rule/origin columns (sprint body-links)."""
+"""Add expressionlink.kind/kind_rule/origin columns."""
 
 from mwi import model
 

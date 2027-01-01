@@ -1,11 +1,11 @@
-"""What the relevance gate sends of a page, and what a crawl says of its calls (D6b)."""
+"""What the relevance gate sends of a page, and what a crawl says of its calls."""
 import re
 
 import pytest
 
 from mwi import llm_openrouter
 
-# The harness of C4f: a land `e`, OpenRouter on, its transport replaced.
+# The harness: a land `e`, OpenRouter on, its transport replaced.
 from tests.test_71_enrichments import (  # noqa: F401
     _argv, _Fetched, _page, _settings_objects, eland, gate_on)
 

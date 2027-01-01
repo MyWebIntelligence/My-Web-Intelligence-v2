@@ -153,7 +153,7 @@ class MercuryReadablePipeline:
                 lock failure (``model.is_lock_error``), as ``core.crawl_land``
                 does. The page stays counted in ``errors``.
             failure_sink: Optional callable handed the URL of every page
-                marked read without a text obtained (C4e, Z5). Such a page
+                marked read without a text obtained. Such a page
                 is counted in ``processed``, not in ``errors``.
 
         Notes:
@@ -211,7 +211,7 @@ class MercuryReadablePipeline:
         # Récupération du dictionnaire du land pour le calcul de pertinence
         dictionary = get_land_dictionary(land)
 
-        # O02: the selection is frozen as a list of IDS, and rows are loaded
+        # The selection is frozen as a list of IDS, and rows are loaded
         # one batch at a time. Holding the full models kept every `html` blob
         # (up to fullhtml_max_size_kb each) resident for the whole run.
         # At most two batches are alive at any moment.
@@ -252,17 +252,17 @@ class MercuryReadablePipeline:
             Only returns expressions that have been fetched (fetched_at not null) but
             not yet processed through the readable pipeline (readable_at is null).
 
-            IDS, not models (O02): the rows carry `html` blobs of up to
+            IDS, not models: the rows carry `html` blobs of up to
             fullhtml_max_size_kb each, and the caller used to hold every one of
             them for the whole run. Freezing the id list also keeps the
             selection stable while the run rewrites `readable_at` — the very
             column this WHERE clause filters on, so a LIMIT/OFFSET walk would
-            skip rows exactly like A02 did on the crawl.
+            skip rows exactly as the crawl once did.
         """
         # A protected page (coded, corrected, to review, assigned) that
         # holds a text keeps it: no merge policy may write over it. One
         # marked or assigned before any text has none to keep: it is
-        # extracted, its marks untouched, the rule of the crawl (C4e, Z8).
+        # extracted, its marks untouched, the rule of the crawl.
         query = model.Expression.select(model.Expression.id).where(
             (model.Expression.land == land) &
             (model.Expression.fetched_at.is_null(False)) &
@@ -412,7 +412,7 @@ class MercuryReadablePipeline:
             if (written and not expression.readable
                     and self.failure_sink is not None):
                 # Marked read and still without a text: an extraction that
-                # answered nothing is a failure too (Z5), as `text-status`
+                # answered nothing is a failure too, as `text-status`
                 # of the API counts it.
                 self.failure_sink(str(expression.url))
 
@@ -440,7 +440,7 @@ class MercuryReadablePipeline:
             - Adds metadata to result indicating Wayback source and snapshot details
             - Updates wayback_used counter in statistics when fallback is successful
             - No Wayback lookup when ``settings.crawl_fallback_archive_org``
-              is False (C4e, Z15): the setting of the crawl covers the
+              is False: the setting of the crawl covers the
               extraction too; the failure of Mercury is returned as it is
         """
         # Said here for the host itself, so that archive.org does not learn it.
@@ -456,9 +456,8 @@ class MercuryReadablePipeline:
         self.logger.warning(f"Mercury extraction failed for {url}: {error_message}")
         print(f"⚠️ Mercury failed for {redact_url(url)}: {redact_text(error_message)}")
 
-        # The archive.org setting of the crawl covers this lookup too (C4e,
-        # Z15): turned off, no request leaves for a host other than the
-        # page's own.
+        # The archive.org setting of the crawl covers this lookup too: turned off,
+        # no request leaves for a host other than the page's own.
         import settings
         if not getattr(settings, 'crawl_fallback_archive_org', True):
             return primary_result
@@ -517,7 +516,7 @@ class MercuryReadablePipeline:
             drift apart — when they do, every --fullhtml expression comes back
             "updated" at each `land readable` and replays the LLM gate.
 
-            ``markdown=`` matters (A07): ``_prepare_expression_update`` reads
+            ``markdown=`` matters: ``_prepare_expression_update`` reads
             ``MercuryResult.markdown``, and the content->markdown fallback only
             exists inside ``_run_mercury``. Filling ``content`` alone dated the
             expression `readable_at`, reported "Updated: 1" because the title
@@ -626,7 +625,7 @@ class MercuryReadablePipeline:
                 # mercury-parser answers a page it cannot read (a 404, a
                 # refused status) with exit code 0 and {"error": true,
                 # "message": ...}: a failure, not a page without a text.
-                # Not retried: the same page gives the same answer (C4e, Z5).
+                # Not retried: the same page gives the same answer.
                 if isinstance(data, dict) and data.get('error'):
                     result.error = str(data.get('message') or 'Mercury error')
                     break
@@ -808,7 +807,7 @@ class MercuryReadablePipeline:
         )
 
         # Mapping des champs à vérifier
-        # Note (sprint-multilang, P2 fix): Mercury's `direction` is a text
+        # Note: Mercury's `direction` is a text
         # direction ('ltr'/'rtl'), NOT a language code. It used to be written
         # into Expression.lang, polluting the data. Language detection at
         # crawl time (detect_content_language) is authoritative for `lang`.
@@ -819,7 +818,7 @@ class MercuryReadablePipeline:
             'published_at': self._parse_date(mercury_result.date_published)
         }
 
-        # D-14: a non-empty readable is NEVER replaced by a shorter one.
+        # A non-empty readable is NEVER replaced by a shorter one.
         # expression.html is capped by settings.fullhtml_max_size_kb, so a
         # re-extraction from a truncated archive can only lose text — while
         # the crawl built the current readable from the full response.
@@ -966,7 +965,7 @@ class MercuryReadablePipeline:
             - Currently only extracts images (video extraction can be added)
             - Empty or None markdown returns empty list
             - Shares the single markdown image reader with the crawl and
-              consolidate paths (A04): three divergent regexes lived here,
+              consolidate paths: three divergent regexes lived here,
               in core.extract_medias and in the crawl, each with its own
               corruption mode (truncated `Paris_(1).jpg`, chevrons kept).
         """
@@ -1016,7 +1015,7 @@ class MercuryReadablePipeline:
         if not markdown:
             return []
 
-        # Single source of truth (sprint EXTRACTLINKS-2026-06): the unified
+        # Single source of truth: the unified
         # token iterator yields raw markdown link targets (relatives included,
         # images excluded, autolinks recognized, parentheses balanced). We keep
         # raw_url (the literal href) so extract_md_paragraph can locate the
@@ -1092,7 +1091,7 @@ class MercuryReadablePipeline:
                         and getattr(settings, 'openrouter_enabled', False)
                         and settings.openrouter_api_key
                         and settings.openrouter_model):
-                    # O01: awaited, off the loop. The await sits BEFORE
+                    # Awaited, off the loop. The await sits BEFORE
                     # the transaction opened by _persist_updates — never hold
                     # a write transaction across a network call.
                     from .llm_openrouter import is_relevant_via_openrouter_async
@@ -1133,7 +1132,7 @@ class MercuryReadablePipeline:
         holds a text (`core._keeps_its_text`, read here, in the transaction):
         a run selects its pages at the start and may last hours, and a page
         coded or corrected meanwhile keeps its text. A page protected with
-        no text is written, its marks untouched (C4e, Z8). True otherwise.
+        no text is written, its marks untouched. True otherwise.
 
         The expression is saved on the columns `_apply_updates` assigned and
         no other: the fields of the update, `readable_at`, `relevance` with
@@ -1151,7 +1150,7 @@ class MercuryReadablePipeline:
         written += verdict_columns or []
         expression.save(only=written)
 
-        # Réconciliation des médias par URL (A04). Le purge-puis-recrée
+        # Réconciliation des médias par URL. Le purge-puis-recrée
         # d'avant tournait à CHAQUE `land readable`, y compris sans aucune
         # mise à jour et sous preserve_existing : les douze colonnes
         # d'enrichissement (dimensions, EXIF, empreintes, couleurs) repartaient
@@ -1203,7 +1202,7 @@ class MercuryReadablePipeline:
             - Deletes all existing outgoing links from this expression
             - Creates target expressions for new links (one depth level deeper)
             - Creates ExpressionLink records connecting source to targets
-            - Populates context/dom/dom_html (sprint link-context): context
+            - Populates context/dom/dom_html: context
               from the final readable markdown, dom/dom_html from the stored
               raw HTML (expression.html) when available
             - Silently ignores link creation failures (duplicate constraints)
@@ -1215,8 +1214,8 @@ class MercuryReadablePipeline:
             model.ExpressionLink.source == expression
         ).execute()
 
-        # sprint link-context: map href -> dom info depuis le HTML stocké
-        # sprint body-links T3: rank=dom_rank -> quand une URL figure a la fois
+        # Map href -> dom info depuis le HTML stocké
+        # rank=dom_rank -> quand une URL figure a la fois
         # dans le menu et dans le corps, on garde l'occurrence du corps.
         stored_html = getattr(expression, 'html', None)
         dom_map = link_context.extract_link_dom_map(
@@ -1311,7 +1310,7 @@ class MercuryReadablePipeline:
                     continue
             return None
         except TypeError:
-            # Narrow (D01a): strptime raises TypeError when date_str is not a
+            # Narrow: strptime raises TypeError when date_str is not a
             # string. ValueError is already handled per-format above, and a
             # bare except here would swallow KeyboardInterrupt too.
             return None
@@ -1447,10 +1446,10 @@ async def run_readable_pipeline(land: model.Land,
         - Creates and configures a MercuryReadablePipeline instance
         - Prints progress messages to console during execution
         - Maps merge strategy strings to MergeStrategy enum values
-        - Raises ValueError for any other name, before any work (C4e, Z4):
+        - Raises ValueError for any other name, before any work:
           it used to fall back on SMART_MERGE in silence
         - ``failure_sink`` is handed the URL of every page marked read
-          without a text obtained (C4e, Z5); the returned counts do not
+          without a text obtained; the returned counts do not
           change
         - Returns statistics about expressions processed, updated, and errors
         - When at least one page was updated, ends on a line that names

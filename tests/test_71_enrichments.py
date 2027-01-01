@@ -1,22 +1,21 @@
-"""Paid enrichments steered under an explicit budget (C4f, Q4 to Q13, Q18).
+"""Paid enrichments steered under an explicit budget.
 
 `land llm validate` and `land seorank` call paid services. Each test below
 replaces the transport (`requests.post` of the OpenRouter gate, `requests.get`
 of the SEO Rank call) and no test reaches a service: the suite guard of
 `conftest.py` (`no_external_requests`) would fail it.
 
-- the guard itself (Q18);
+- the guard itself;
 - `land crawl --llm`: absent keeps the gate as the settings say, `false`
-  turns it off for the run, `true` allows it under the same settings (Q4);
+  turns it off for the run, `true` allows it under the same settings;
 - `--issuecrawl` takes a value: bare or `true` forces the strict prompt,
-  `false` the standard one, absent leaves the setting (Q12);
-- the SEO Rank key never reaches the output (Q5);
+  `false` the standard one, absent leaves the setting;
+- the SEO Rank key never reaches the output;
 - `land llm validate`: the added summary line, the stop at the run cap,
-  the exit code when every page tried failed, `--dry-run` refused (Q6 to Q8,
-  Q11);
+  the exit code when every page tried failed, `--dry-run` refused;
 - `land seorank`: no retry on 401, 402, 403, stop after five consecutive
-  failures, the exit code, `--dry-run` refused (Q8, Q9, Q11);
-- `openrouter_base_url` read by both gates, printed by `settings show` (Q13).
+  failures, the exit code, `--dry-run` refused;
+- `openrouter_base_url` read by both gates, printed by `settings show`.
 """
 import asyncio
 import json
@@ -34,7 +33,7 @@ SEORANK_KEY = 'sr-key-Q7w0123456789Z9x'
 SEORANK_BASE = 'https://seo-rank.example/api2/sr+fb'
 TEXT = "Le climat change vite. " * 10
 
-# The line `land llm validate` adds after its summary (Q6), as the service
+# The line `land llm validate` adds after its summary, as the service
 # reads it.
 LLM_VALIDATE_LINE = re.compile(
     r"^\[llm validate\] calls=(\d+) yes=(\d+) no=(\d+) unreadable=(\d+) "
@@ -140,7 +139,7 @@ def openrouter(gate_on, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Q18: the guard of the suite
+# The guard of the suite
 # ---------------------------------------------------------------------------
 
 class TestNetworkGuard:
@@ -172,7 +171,7 @@ class TestNetworkGuard:
 
 
 # ---------------------------------------------------------------------------
-# Q4: `land crawl --llm`
+# `land crawl --llm`
 # ---------------------------------------------------------------------------
 
 class _Fetched:
@@ -259,7 +258,7 @@ class TestCrawlLlmFlag:
 
 
 # ---------------------------------------------------------------------------
-# Q12: `--issuecrawl` takes a value
+# `--issuecrawl` takes a value
 # ---------------------------------------------------------------------------
 
 class TestIssueCrawlValue:
@@ -268,7 +267,7 @@ class TestIssueCrawlValue:
         (None, None), (True, True), ('true', True), ('TRUE', True),
         ('false', False), ('False', False),
         # A bool False is the absent `store_true` flag of the callers written
-        # before C4f (tests call the controllers with a Namespace): the setting.
+        # before the flag existed (tests call the controllers with a Namespace): the setting.
         (False, None),
     ])
     def test_get_issue_mode(self, value, expected):
@@ -376,7 +375,7 @@ class TestIssueCrawlValue:
 
 
 # ---------------------------------------------------------------------------
-# Q5: the SEO Rank key never reaches the output
+# The SEO Rank key never reaches the output
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -459,7 +458,7 @@ class TestSeorankKey:
 
 
 # ---------------------------------------------------------------------------
-# Q8, Q9, Q11: `land seorank`
+# `land seorank`
 # ---------------------------------------------------------------------------
 
 def _seorank(env, monkeypatch, *extra):
@@ -559,7 +558,7 @@ class TestSeorank:
 
 
 # ---------------------------------------------------------------------------
-# Q6, Q7, Q8, Q11: `land llm validate`
+# `land llm validate`
 # ---------------------------------------------------------------------------
 
 def _validate(env, monkeypatch, *extra):
@@ -684,7 +683,7 @@ class TestLlmValidate:
 
 
 # ---------------------------------------------------------------------------
-# Q13: the address of OpenRouter
+# The address of OpenRouter
 # ---------------------------------------------------------------------------
 
 class TestOpenRouterBaseUrl:

@@ -1,4 +1,4 @@
-"""A02/O04 - batch selection must not use OFFSET on a shrinking result set.
+"""Batch selection must not use OFFSET on a shrinking result set.
 
 `crawl_land` and `consolidate_land` paginate with LIMIT/OFFSET over a query
 whose WHERE clause the workers themselves rewrite (`fetched_at`,
@@ -18,7 +18,7 @@ The worker double mutates the row exactly as the real one does (sets
 `fetch_html` patched was measured at ~1.3 s per expression, i.e. 30 s per
 test, for no extra coverage of the selection logic.
 
-O04 (`TestCrawlLandSingleSession`) rides along in the same file because it is
+`TestCrawlLandSingleSession` rides along in the same file because it is
 the same loop: the session and connector were rebuilt inside it.
 """
 
@@ -278,7 +278,7 @@ def _sync_boom(*args, **kwargs):
 
 
 class TestCrawlLandSingleSession:
-    """O04 - one aiohttp session per crawl_land call, closed on every path."""
+    """One aiohttp session per crawl_land call, closed on every path."""
 
     def test_crawl_land_opens_single_session_for_three_batches(
             self, crawl_env, monkeypatch):

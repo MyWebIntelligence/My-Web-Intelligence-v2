@@ -1,4 +1,4 @@
-"""O01 - the OpenRouter gate must not block the event loop.
+"""The OpenRouter gate must not block the event loop.
 
 `ask_openrouter_yesno` is a synchronous `requests.post` with a 15 s timeout,
 and it was called straight from coroutines: `crawl_expression_with_media_analysis`

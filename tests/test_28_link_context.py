@@ -1,4 +1,4 @@
-"""Tests for the link-context feature (sprint link-context, migration 012).
+"""Tests for the link-context feature.
 
 Locks the contract:
 - mwi.link_context pure helpers (dom path, block ancestor, dom map, markdown
@@ -387,7 +387,7 @@ class TestReadablePipelineLinkContext:
         assert len(link.dom_html) <= 50
 
     def test_readable_pipeline_balanced_parens_not_truncated(self, fresh_db):
-        # sprint EXTRACTLINKS-2026-06 (A2): the unified iterator keeps balanced
+        # The unified iterator keeps balanced
         # parentheses; the legacy [^)\s]+ regex truncated at the first ')'.
         from mwi.readable_pipeline import MercuryReadablePipeline
 
@@ -401,7 +401,7 @@ class TestReadablePipelineLinkContext:
         assert "https://en.wikipedia.org/wiki/Runaround_(story)" in urls
 
     def test_readable_pipeline_relative_link_resolved(self, fresh_db):
-        # sprint EXTRACTLINKS-2026-06 (Family B): relative links resolved.
+        # Relative links resolved.
         from mwi.readable_pipeline import MercuryReadablePipeline
 
         pipeline = MercuryReadablePipeline()
@@ -421,7 +421,7 @@ class TestUrlIndexFrozenRules:
     the same answer on every machine. ``normalize_url`` reads
     ``settings.url_normalization`` when no rules are passed, so without an
     explicit ``rules`` parameter the index — and therefore the measured
-    metrics — depend on the local ``settings.py`` (sprint body-links, T0).
+    metrics — depend on the local ``settings.py``.
     """
 
     # Rules the bench freezes; deliberately different from the disabled

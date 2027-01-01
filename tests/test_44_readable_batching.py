@@ -1,4 +1,4 @@
-"""O02 - the readable pipeline holds ids, not whole rows, in memory.
+"""The readable pipeline holds ids, not whole rows, in memory.
 
 `_get_expressions_to_process` ran `Expression.select()` (every column,
 including `html`, capped at 5 MB per row) and materialised the result with
@@ -9,7 +9,7 @@ on 200 pages of 200 KB, against 4.0 MB for the ids-then-batches shape.
 Selecting fewer columns is not an option: `html` is read downstream by
 `_process_single_expression` and `_update_expression_links`. Paginating with
 LIMIT/OFFSET is not one either -- the pipeline rewrites `readable_at`, which
-the WHERE clause filters on, so OFFSET would reproduce A02. Freezing the id
+the WHERE clause filters on, so OFFSET would skip rows. Freezing the id
 list up front keeps the selection stable AND the footprint flat.
 """
 

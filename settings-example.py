@@ -35,7 +35,7 @@ parallel_connections = 10  # Async HTTP concurrency for crawling
 user_agent = ""  # Optionally set a custom UA
 
 # ─────────────────────────────────────────────────────────────────────────
-# Languages (sprint-multilang)
+# Languages
 # ─────────────────────────────────────────────────────────────────────────
 # Lands are created with `land create --lang=fr` (comma-separated list for
 # multilingual lands, e.g. --lang=fr,en). Tokenization and stemming follow
@@ -47,12 +47,12 @@ user_agent = ""  # Optionally set a custom UA
 #   python mywi.py db migrate && python mywi.py land relemm --name=LAND
 
 # ─────────────────────────────────────────────────────────────────────────
-# Crawl fallback cascade (sprint-403)
+# Crawl fallback cascade
 # ─────────────────────────────────────────────────────────────────────────
 # When the primary aiohttp fetch returns a status that suggests TLS/JS
 # bot detection (Cloudflare 403/429/etc.), MWI retries with progressively
 # heavier strategies. The orchestrator preserves the original status code
-# in expression.http_status — only `expression.fetch_method` (Sprint 4)
+# in expression.http_status — only `expression.fetch_method`
 # tells you which strategy provided the body.
 #
 # crawl_fallback_curl_cffi: enable retry with curl_cffi (TLS-impersonating
@@ -101,7 +101,7 @@ crawl_retry_status_codes = [
 ]
 
 # fullhtml_max_size_kb: maximum size (in KB) of the raw HTML stored in
-# expression.html when --fullhtml is active (sprint-html E). Pages above
+# expression.html when --fullhtml is active. Pages above
 # this threshold are truncated at the cap to protect the SQLite WAL cache
 # from pathological pages (single-page-apps with embedded base64 PDFs,
 # >50 MB JSON dumps, etc.). Set to 0 to disable the cap entirely.
@@ -109,13 +109,13 @@ crawl_retry_status_codes = [
 # URL Land under ~500 GB worst case.
 fullhtml_max_size_kb = 5120
 
-# Link-context (sprint link-context): tailles max des métadonnées de lien
+# Link-context: tailles max des métadonnées de lien
 # stockées dans expressionlink (migration 012). context = paragraphe markdown
 # du readable contenant le lien ; dom_html = outerHTML du bloc ancêtre du <a>.
 link_context_max_chars = 1000  # troncature de expressionlink.context
 link_dom_html_max_chars = 4000  # troncature de expressionlink.dom_html
 
-# Body-links (sprint body-links T2) : les liens du corps sont l'union de la
+# Body-links : les liens du corps sont l'union de la
 # sortie markdown de Trafilatura et de sa sortie HTML — cette derniere etait
 # deja calculee pour les medias et n'etait jamais lue pour les liens.
 # favor_recall elargit la frontiere du corps sur la SEULE jambe HTML : mesure
@@ -123,10 +123,10 @@ link_dom_html_max_chars = 4000  # troncature de expressionlink.dom_html
 # precision. Jamais applique a la jambe markdown, qui alimente
 # expression.readable (pertinence, gate LLM, embeddings, export corpus) :
 # l'y appliquer injecterait du boilerplate dans tous les corpus existants.
-# Mettre a False pour retrouver le comportement d'avant le sprint.
+# Mettre a False pour ne pas elargir la jambe HTML.
 link_favor_recall = True
 
-# Classification structurelle des liens (sprint body-links T3). Deux seuils,
+# Classification structurelle des liens. Deux seuils,
 # tous deux SANS DIMENSION : un seuil sur une longueur absolue encoderait la
 # longueur moyenne d'une phrase dans une langue donnee, un ratio non.
 # - link_kind_grid_anchors : nombre d'ancres a partir duquel un conteneur est
@@ -140,7 +140,7 @@ link_favor_recall = True
 link_kind_grid_anchors = 8
 link_kind_cout_min = 0.50
 
-# Profils de liens a l export (sprint body-links T4). Quelles natures
+# Profils de liens a l export. Quelles natures
 # structurelles appartiennent au reseau exporte. `citation` est le defaut :
 # corps + blocs de references, soit les liens attribuables a l auteur du texte.
 # Les references restent DEDANS : le jeu de verite les compte comme des
@@ -148,7 +148,7 @@ link_kind_cout_min = 0.50
 # (rappel 0,92 -> 0,76 mesure).
 # Natures connues : body, nav, toc, reco, ref ; tout autre nom est refuse a l export.
 # `None` = aucun filtre. Le fichier page entiere (*pageslinksfullhtml.csv)
-# n est JAMAIS filtre : c est le comparateur qui valide le sprint.
+# n est JAMAIS filtre : c est le comparateur de reference.
 link_profiles = {
     "citation": ("body", "ref"),
     "citation+reco": ("body", "ref", "reco"),
@@ -156,7 +156,7 @@ link_profiles = {
 }
 
 # ─────────────────────────────────────────────────────────────────────────
-# Media fingerprints (sprint-upgrade R02 lot B)
+# Media fingerprints
 # ─────────────────────────────────────────────────────────────────────────
 # Two fingerprints, two questions. `media.image_hash` is a SHA-256 of the
 # downloaded bytes: "is this the SAME FILE?". `media.perceptual_hash` is a
@@ -264,7 +264,7 @@ heuristics = {
     "fandom.com": r"([a-z0-9\-_]+\.fandom\.com)",
 }
 
-# Platform heuristics (sprint-heuristique) — UNIFIED table superseding the flat
+# Platform heuristics — UNIFIED table superseding the flat
 # `heuristics` dict above. Domain resolution now reads a per-platform rule
 #     {host: {"url": <regex|None>, "html": <signal>}}
 # where "url" extracts the editorial entity from the path (channel/handle/...)
@@ -460,7 +460,7 @@ nli_contradiction_threshold = float(_env("MWI_NLI_CONTRADICTION_THRESHOLD", "0.8
 
 
 # ────────────────────────────────────────────────────────────────────────
-# URL normalization (sprint-normalise)
+# URL normalization
 # ────────────────────────────────────────────────────────────────────────
 # Configures the canonicalization pipeline applied to every URL ingested
 # into MWI (seeds, SerpAPI results, links extracted at crawl time, etc.).
@@ -473,7 +473,7 @@ url_normalization = {
     "unwrap_archive": True,
     # Unwrap linkedin.com/redir?url=… and cold-join?session_redirect=…
     # wrappers to their real target. Off by default (may diverge existing
-    # lands, like force_https/strip_www). See sprint-extractlinks LINK-6.
+    # lands, like force_https/strip_www).
     "unwrap_linkedin_redirect": os.getenv("MWI_URL_UNWRAP_LINKEDIN", "false").lower()
     == "true",
     "lowercase_host": True,
@@ -496,7 +496,7 @@ url_normalization = {
         "spm",
     ],
     "normalize_query_order": True,
-    # sprint body-links T1 : seule regle d URL sans variable d env, ce
+    # Seule regle d URL sans variable d env, ce
     # qui rendait la policy strip inatteignable sans editer ce fichier.
     "trailing_slash": _env("MWI_URL_TRAILING_SLASH", "preserve"),
     # Trackers par hote (suffixe, frontiere de label). Scopes parce que
@@ -516,7 +516,7 @@ url_normalization = {
 
 
 # ────────────────────────────────────────────────────────────────────────
-# Multi-API search router (sprint-searchrouter)
+# Multi-API search router
 # ────────────────────────────────────────────────────────────────────────
 # Configuration for `python mywi.py search …` — a multi-provider URL
 # collector independent from the historical `land urlist` SerpAPI path.

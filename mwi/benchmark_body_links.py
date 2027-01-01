@@ -1,6 +1,6 @@
 """Body-links benchmark: replay the extractor against a frozen gold set.
 
-Sprint body-links, T0. Read-only and offline by construction: the benchmark
+Read-only and offline by construction: the benchmark
 opens a *bench corpus* (a small SQLite file), never an MWI database, and never
 imports the ORM. Two runs on the same inputs produce byte-identical outputs.
 
@@ -18,7 +18,7 @@ Precision and recall are therefore ratios of Horvitz-Thompson totals::
 At the baseline every prediction lives in one stratum, so the weight cancels
 and precision degenerates to the raw count. It stops being true as soon as the
 extractor keeps edges from the eliminated stratum, which is exactly what the
-recall tickets do -- hence the general ratio from day one.
+recall changes do -- hence the general ratio from day one.
 
 The stratum is a property of the SAMPLING DESIGN, frozen with the frame. It
 stays valid when the extractor changes: changing the extractor changes the
@@ -241,7 +241,7 @@ def _trafilatura(raw_html: str, output_format: str, counters: Counters,
         'include_images': True, 'output_format': output_format}
     if favor_recall:
         # Widens Trafilatura's notion of "body". Diagnostic only here; the
-        # extraction tickets decide whether to ship it, and on which leg.
+        # caller decides whether to use it, and on which leg.
         kwargs['favor_recall'] = True
     return trafilatura.extract(raw_html, **kwargs)
 
@@ -300,7 +300,7 @@ def extract_links(raw_html: str, base_url: str, *, variant: str,
         links = body_links.extract_body_links(body, readable_html, base_url)
 
     # The classification reads the RAW DOM: Trafilatura's HTML output carries
-    # no class, no id and no sectioning element (sprint body-links T3).
+    # no class, no id and no sectioning element.
     counters.soup_parses += 1
     dom_map = link_context.extract_link_dom_map(raw_html, base_url,
                                                 rank=body_links.dom_rank)
