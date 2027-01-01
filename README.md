@@ -11,76 +11,21 @@ MyWebIntelligence (MWI) is a reproducible research tool for digital methods in s
 
 For browsing the database, a tool like [SQLiteBrowser](https://sqlitebrowser.org/) can be very helpful.
 
-This README is also available in French: [README_fr.md](README_fr.md)
-
-## Table of Contents
+## Contents
 
 - [Features](#features)
-- [Tutorials](#tutorials)
 - [Installation](#installation)
-  - [Quick Start: Docker Compose (Recommended)](#quick-start-docker-compose-recommended)
-  - [Manual Docker (Advanced)](#manual-docker-advanced)
-  - [Local Installation](#local-installation)
-  - [Helper Scripts](#helper-scripts)
-- [Usage](#usage)
-  - [General Notes](#general-notes)
-  - [Land Management](#land-management)
-    - [1. Create a New Land](#1-create-a-new-land)
-    - [2. List Created Lands](#2-list-created-lands)
-    - [3. Add Terms to a Land](#3-add-terms-to-a-land)
-    - [4. Add URLs to a Land](#4-add-urls-to-a-land)
-    - [5. Gather URLs from SerpAPI (Google)](#5-gather-urls-from-serpapi-google)
-    - [6. Multi-API Search Router](#6-multi-api-search-router)
-    - [7. Delete a Land or Expressions](#7-delete-a-land-or-expressions)
-  - [Multilingual Lands](#multilingual-lands)
-  - [Data Collection](#data-collection)
-    - [1. Crawl Land URLs](#1-crawl-land-urls)
-    - [2. Fetch Readable Content (Mercury Parser Pipeline)](#2-fetch-readable-content-mercury-parser-pipeline)
-    - [3. Capture SEO Rank Metrics](#3-capture-seo-rank-metrics)
-    - [4. Media Analysis](#4-media-analysis)
-    - [5. Crawl Domains](#5-crawl-domains)
-  - [Exporting Data](#exporting-data)
-    - [1. Export Land Data](#1-export-land-data)
-    - [2. Export Tag Data](#2-export-tag-data)
-  - [Update Domains from Heuristic Settings](#update-domains-from-heuristic-settings)
-  - [Land Consolidation Pipeline](#land-consolidation-pipeline)
-  - [URL Normalization Pipeline](#url-normalization-pipeline)
-  - [Testing](#testing)
-- [Embeddings & Pseudolinks (User Guide)](#embeddings--pseudolinks-user-guide)
-  - [Purpose](#purpose)
-  - [Prerequisites & Install](#prerequisites--install)
-  - [Models](#models)
-  - [Settings (Key Reference)](#settings-key-reference)
-  - [Commands & Parameters](#commands--parameters)
-  - [Troubleshooting & Caution](#troubleshooting--caution)
-  - [Best Practices — Performance](#best-practices--performance)
-  - [Model Choice and Fallbacks](#model-choice-and-fallbacks)
-  - [Progress & Logs](#progress--logs)
-  - [Similarity Methods](#similarity-methods)
-  - [ANN Backend Selection (FAISS)](#ann-backend-selection-faiss)
-  - [Scalable Similarity (Large Lands)](#scalable-similarity-large-lands)
-  - [NLI Relations (ANN + Cross‑Encoder)](#nli-relations-ann--crossencoder)
+- [Usage](#usage): [lands](#land-management), [data collection](#data-collection), [exports](#exporting-data), [maintenance](#land-consolidation-pipeline)
+- [Embeddings & Pseudolinks](#embeddings--pseudolinks-user-guide)
 - [Troubleshooting & repairing](#troubleshooting--repairing)
-  - [Keep the database schema current](#keep-the-database-schema-current)
-  - [Repair archive.org domain attributions](#repair-archiveorg-domain-attributions)
-  - [PostgreSQL corpora](#postgresql-corpora)
-  - [SQLite Recovery](#sqlite-recovery)
 - [For Developers](#for-developers)
-  - [Architecture & Internals](#architecture--internals)
-    - [File Structure & Flow](#file-structure--flow)
-    - [Database Schema (via Peewee)](#database-schema-via-peewee)
-    - [Main Workflows](#main-workflows)
-    - [Implementation Notes](#implementation-notes)
-    - [Settings](#settings)
-    - [Testing (developer view)](#testing-developer-view)
-    - [Extending](#extending)
-  - [Subprocess call contract](#subprocess-call-contract)
+- [Known limits](#known-limits)
 - [License](#license)
 
 ## Features
 
 *   **Land Creation & Management**: Organize your research into "lands," which are thematic collections of terms and URLs.
-*   **Multi-API Search Router**: Collect URL seeds from up to five providers (SearXNG self-hosted, Brave, Serper, SerpAPI, Tavily) with `fallback` or `parallel` strategies, full per-query journal for reproducibility (JOSS). See [`docs/search_router.md`](docs/search_router.md).
+*   **Multi-API Search Router**: Collect URL seeds from up to five providers (SearXNG self-hosted, Brave, Serper, SerpAPI, Tavily) with `fallback` or `parallel` strategies, full per-query journal for reproducibility ([Multi-API Search Router](#6-multi-api-search-router)).
 *   **Web Crawling**: Crawl URLs associated with your lands to gather web page content.
 *   **Content Extraction**: Process crawled pages to extract readable content.
 *   **SEO Rank Enrichment**: Query the SEO Rank API for each expression and keep the raw JSON payload alongside the URL.
@@ -92,12 +37,6 @@ This README is also available in French: [README_fr.md](README_fr.md)
 *   **Data Export**: Export collected data in various formats (CSV, GEXF, raw corpus) for further analysis.
 *   **Tag-based Analysis**: Export tag matrices and content for deeper insights.
 
-## Tutorials
-
-*   [`docs/mwi_tutorial.ipynb`](docs/mwi_tutorial.ipynb) — a complete research project from A to Z (land creation, multi-engine seeding, depth-bounded crawl, URL normalization, readable extraction, qualification, enrichments, exports), with an SQL audit after every step. Open it with `uv run --with jupyter --with pandas jupyter lab docs/mwi_tutorial.ipynb` (notebook-only dependencies, not installed by `uv sync`).
-*   [`docs/mwi_tutorial_install.md`](docs/mwi_tutorial_install.md) — step-by-step installation walkthrough.
-*   [`docs/mwi_tutorial_crawl.md`](docs/mwi_tutorial_crawl.md) — corpus-building tutorial on a French-language case study.
-
 ---
 
 # Installation
@@ -105,7 +44,7 @@ This README is also available in French: [README_fr.md](README_fr.md)
 **Three installation options:** Docker Compose (recommended), Docker manual, or Local Python.  
 Run every command from the repository root unless stated otherwise. On Windows, use a Bash-capable terminal (Git Bash or WSL) for shell scripts; for Python commands use `python` or `py -3`.
 
-> 📘 **Detailed guide:** See [docs/mwi_tutorial_install.md](docs/mwi_tutorial_install.md) for complete installation instructions with interactive setup scripts.
+You need git and, for the Docker routes, Docker with Compose v2 (on Windows and macOS, Docker Desktop must be running).
 
 ## Quick Start: Docker Compose (Recommended)
 
@@ -125,8 +64,8 @@ Double-clicking the `.sh` file will not execute it.
 
 1. Clone the project:
    ```bash
-   git clone https://github.com/MyWebIntelligence/mwi.git
-   cd mwi
+   git clone https://github.com/MyWebIntelligence/My-Web-Intelligence-v2.git
+   cd My-Web-Intelligence-v2
    ```
 2. Generate `.env` for Docker Compose (interactive wizard):
    ```bash
@@ -210,8 +149,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh        # macOS / Linux
 **Quick setup:**
 ```bash
 # 1. Clone
-git clone https://github.com/MyWebIntelligence/mwi.git
-cd mwi
+git clone https://github.com/MyWebIntelligence/My-Web-Intelligence-v2.git
+cd My-Web-Intelligence-v2
 
 # 2. Create the environment from the lockfile (base + dev tooling).
 #    uv reads .python-version (3.11) and downloads that interpreter if missing.
@@ -265,17 +204,47 @@ python mywi.py db setup
     `settings.py`): a single Chromium instance is launched per crawl regardless
     of how many pages need it.
 
-**Cascade fetch dependency (sprint-403):** `requirements.txt` now includes
-`curl_cffi>=0.15.0`. It enables TLS impersonation (Chrome 120) so that pages
-returning `403`/`429` to plain `aiohttp` due to Cloudflare fingerprinting can
-still be retrieved without launching a full browser. Enabled by default; can be
-turned off with `crawl_fallback_curl_cffi = False` in `settings.py`.
+**Cascade fetch:** `curl_cffi` (installed with the base dependencies) impersonates
+the TLS of Chrome so that pages answering `403`/`429` to `aiohttp` can still be
+read without a browser. Turn it off with `crawl_fallback_curl_cffi = False` in
+`settings.py`.
 
-**Troubleshooting NLTK (Windows/macOS):**
+## Installation problems
+
+| Symptom | What to do |
+|---|---|
+| `docker: command not found` | Install Docker, or start Docker Desktop and wait for it to be ready |
+| Permission denied on `./scripts/docker-compose-setup.sh` | `chmod +x scripts/docker-compose-setup.sh` |
+| SSL error while downloading dependencies | `uv sync --system-certs` (company proxy, antivirus); with pip, `python -m pip install --upgrade certifi`; on macOS, run `Install Certificates.command` of your Python |
+| NLTK `LookupError: Resource punkt not found` | `uv run python -m nltk.downloader punkt punkt_tab` |
+| PowerShell refuses to activate `.venv` | `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` |
+| The container stops at once | `docker compose logs mwi`; check that a mounted `settings.py` imports and that the data folder is writable by uid `10001` (or `MYWI_UID`) |
+| `mercury-parser: command not found` at `land readable` | `sudo npm install -g @postlight/mercury-parser` (already in the Docker image) |
+
+## Update and uninstall
+
+After `git pull`, bring the dependencies and the database schema up to date.
+Always `db migrate`, never `db setup`, on an existing database.
+
 ```bash
-uv run python -m nltk.downloader punkt punkt_tab
-# If SSL errors: uv pip install certifi
+# Docker Compose
+docker compose down
+docker compose up -d --build
+docker compose exec mwi python mywi.py db migrate
+
+# uv
+uv sync
+uv run python mywi.py db migrate
+
+# pip, with the venv activated
+python -m pip install -r requirements.txt --upgrade
+python mywi.py db migrate
 ```
+
+To uninstall, remove the containers and images (`docker compose down --rmi all --volumes`,
+or `docker rm -f mwi` then `docker rmi mwi:latest`), then delete the repository
+folder. Your corpora stay in the data folder (`./data` by default) until you
+delete it yourself.
 
 ---
 
@@ -321,10 +290,7 @@ attempted failed: `land crawl`, `land readable`, `land consolidate` and
 `db fix_archive_domains` (expressions tried, none processed or updated),
 `land normalize` (changes skipped on an error, none renamed or merged) and
 `land addurl` (URLs given, none added, every one refused as not
-crawlable). Until 2026-09 every run exited `0`, so a chain like
-`mywi.py land crawl ... && mywi.py land export ...` carried on after a step
-that had failed. If a script of yours relied on that, it will now stop
-where it should have stopped all along.
+crawlable).
 
 **Standard output.** Each line is written out as soon as it is printed,
 into a pipe as on a terminal: a program that reads the output of
@@ -361,8 +327,6 @@ python mywi.py land list
 ```
 
 *   Arguments like `LAND_NAME` or `TERMS` are placeholders; replace them with your actual values.
-*   The tutorial notebook (`docs/mwi_tutorial.ipynb`) additionally needs `jupyter` and `pandas` — intentionally **not** project dependencies (notebook-only). Let uv provide them for the session only: `uv run --with jupyter --with pandas jupyter lab docs/mwi_tutorial.ipynb`.
-
 If you prefer an activated venv to the `uv run` prefix:
 
 ```bash
@@ -378,6 +342,23 @@ source .venv/bin/activate
 # Then run any application command, without `uv run`
 python mywi.py land list
 ```
+
+## Typical workflow
+
+```bash
+uv run python mywi.py land create --name="MyTopic" --desc="My research question" --lang=en
+uv run python mywi.py land addterm --land="MyTopic" --terms="word A, word B, a phrase"
+uv run python mywi.py land addurl --land="MyTopic" --path=seeds.txt      # or: search run, land urlist
+uv run python mywi.py land crawl --name="MyTopic" --limit=500            # repeat in batches
+uv run python mywi.py land readable --name="MyTopic"                     # clean text
+uv run python mywi.py land medianalyse --name="MyTopic" --minrel=1       # optional, as land seorank
+uv run python mywi.py land export --name="MyTopic" --type=pagecsv --minrel=1
+```
+
+Exports open in Gephi (GEXF) or in R ([mwiR](https://github.com/MyWebIntelligence/mwiR)).
+For a study others can replay, record the version (`mywi.py --version` and the
+git commit), the commands and their dates, the queries, and the thresholds
+(`--minrel`, `--threshold`).
 
 ## Land Management
 
@@ -444,12 +425,12 @@ The detailed view shows, for each land:
 - Number of dictionary terms.
 - Total expressions (and how many remain to crawl).
 - HTTP status distribution.
-- **Fetch methods distribution** (sprint-403): which strategy provided the HTML
+- **Fetch methods distribution**: which strategy provided the HTML
   for each crawled page — `aiohttp`, `curl_cffi`, `playwright`, `archive_org`,
   or `unknown` for pages crawled before the migration.
-- **Full HTML storage** (sprint-html): policy `ON|OFF` and the count + cumulative
+- **Full HTML storage**: policy `ON|OFF` and the count + cumulative
   size of expressions whose raw HTML is archived in `expression.html`. Only
-  shown when the policy is on or some legacy data exists. Example:
+  shown when the policy is on or some stored HTML exists. Example:
   `Full HTML: policy=ON — 156544 expressions stored (3812.7 MB)`.
 - Embedding pipeline summary (paragraphs / embeddings / pseudolinks).
 
@@ -561,11 +542,13 @@ arrival order; providers `serpapi:<engine>`) and one `expressionquery` row
 next one: an interruption only costs the window under way. `completed_at`
 stays empty when a window was abandoned or the command was stopped. The
 command prints `[urlist] query id=<n>` once. An URL the land already holds
-under its normalized form counts as skipped, not new. No term enters the dictionary. Exit codes are unchanged.
+under its normalized form counts as skipped, not new. No term enters the
+dictionary.
 
-> **See also**: the new **Multi-API Search Router** (next section) is the
-> recommended way to seed Lands in MWI v2. `land urlist` is preserved for
-> compatibility and one-shot Google date-filtered scrapes.
+`serpapi_base_url` (default `https://serpapi.com/search`) and `serpapi_timeout`
+(seconds) can be set in `settings.py`. Set `--sleep=0` for tests and mocks only.
+`search run` is the recommended way to seed a land; `land urlist` is the route
+for date-filtered collections.
 
 ---
 
@@ -575,7 +558,7 @@ Collect URL seeds from up to **five providers** in one shot — SearXNG
 (self-hosted), Brave, Serper, SerpAPI, Tavily — with two orchestration
 strategies (`fallback` to preserve quotas, `parallel` for triangulation).
 Every collection is journaled in the `searchquery` and `searchresultlog`
-tables for reproducibility (JOSS).
+tables for reproducibility.
 
 #### Quick start (SearXNG only — no API key required)
 
@@ -637,10 +620,40 @@ SEARCH_PROVIDER_TIMEOUT=30              # seconds
 A missing key silently disables the corresponding provider — the router
 never errors on unconfigured backends.
 
-> 📘 **Full documentation**:
-> - User guide: [`docs/search_router.md`](docs/search_router.md) (commands, legal framework, JOSS reproducibility).
-> - Developer guide: [`docs/search_router_architecture.md`](docs/search_router_architecture.md) (sequence diagram, recipe to add a new provider).
-> - SearXNG setup: [`docs/searxng_setup.md`](docs/searxng_setup.md).
+`--language` defaults to the primary language of the land. Providers are tried
+in this order: SearXNG, Brave, Serper, SerpAPI, Tavily. Each commercial provider
+has its own quota and terms of use. `search run` takes no date filter: use
+`land urlist` for one.
+
+To replay or audit a collection:
+
+```sql
+SELECT id, query, strategy, language, num_requested, created_at, completed_at, usage_report
+  FROM searchquery WHERE land_id = ? ORDER BY created_at;
+SELECT url, providers, rank_min FROM searchresultlog
+ WHERE search_query_id = ? ORDER BY rank_min;
+```
+
+#### Running SearXNG
+
+The instance of `docker/searxng/` listens on `127.0.0.1:8888` only, with
+`google`, `duckduckgo`, `qwant`, `brave`, `mojeek` and `startpage` enabled
+(`settings.yml`; `limiter.toml` lets the local machine through the rate limiter).
+
+```bash
+curl -s "http://127.0.0.1:8888/search?q=test&format=json&language=fr"   # JSON with "results"
+cd docker/searxng
+docker compose logs searxng      # diagnosis
+docker compose down              # stop
+docker compose pull && docker compose up -d   # after changing the image: line
+```
+
+- The compose stops on a message naming `SEARXNG_SECRET`: the key is missing from `docker/searxng/.env` (first command of the quick start).
+- `429 Too Many Requests`: check that the container reads `/etc/searxng/limiter.toml`.
+- HTML instead of JSON: `search.formats` of `settings.yml` must list `json`.
+- An engine gives nothing: it may have banned the instance for a while; wait, or rely on `qwant` or `mojeek`.
+- To change the key, replace the `SEARXNG_SECRET` line, then `docker compose up -d`.
+- Outside this machine, put the instance behind an HTTPS reverse proxy: over `http` the queries travel in clear.
 
 ---
 
@@ -661,8 +674,7 @@ Delete an entire land or only expressions below a relevance threshold.
   (`relevance < maxrel`), so the smallest useful value is `1`. A value below 1
   is **refused**: relevance is either NULL or a non-negative integer, so
   `relevance < 0` would match nothing, and a bare `--maxrel` (which argparse
-  reads as `0`) used to be taken for "no threshold" and deleted the entire
-  land. Omit the option entirely if that is what you want.
+  reads as `0`) is not taken for "no threshold". Omit the option entirely if that is what you want.
 
   Before deleting, the command states exactly what it is about to remove and
   waits for a `Y`:
@@ -674,8 +686,7 @@ Delete an entire land or only expressions below a relevance threshold.
 
   With `--maxrel`, protected pages are kept and counted: a page that is
   coded (it carries a tagged excerpt), corrected, marked to review or
-  assigned is never deleted by the threshold (since migration 018; it used
-  to go with its excerpts). Deleting the whole land spares nothing; its
+  assigned is never deleted by the threshold. Deleting the whole land spares nothing; its
   announcement adds `of which N protected, N tagged content(s), N assigned
   page(s), N page(s) in the trash` when one of those counts is not zero.
   `--prune-orphans` spares a protected orphan. `--dry-run` prints the same
@@ -714,7 +725,6 @@ Delete an entire land or only expressions below a relevance threshold.
 | --expect       | int  | No       |         | Count printed by `--dry-run`: delete nothing when it changed since |
 | --vacuum       | flag | No       |         | Run VACUUM after deletion to reclaim disk space (slow on large databases) |
 
-
 ## Multilingual Lands
 
 Relevance scoring is language-aware: tokenization and stemming use the
@@ -745,14 +755,12 @@ Key facts:
   detected language is not rejected.
 - `search run` and `land urlist` inherit the land's primary language when
   `--language` / `--lang` is not given.
-- **Existing non-French lands** created before this feature were lemmatized
-  with the French stemmer. Fix them with:
+- **A land whose terms were stemmed in the wrong language** is repaired with:
 
   ```bash
-  uv run python mywi.py db migrate                      # adds word.lang (migration 011)
+  uv run python mywi.py db migrate                      # brings the schema up to date
   uv run python mywi.py land relemm --name="EnglishTopic"  # re-stems terms + recomputes relevance
   ```
-
 
 ## Data Collection
 
@@ -848,7 +856,7 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > key and a model), a paid call per page. `--llm=false` turns it off for this
 > run, whatever the settings (the crawl prints `OpenRouter gate: off for this
 > run (--llm=false)`); without the option, or with `--llm=true`, the settings
-> decide, as before. A page costs one call at most, so `--limit` bounds the
+> decide. A page costs one call at most, so `--limit` bounds the
 > calls of the run; the cap `openrouter_max_calls_per_run` bounds them too, and
 > the pages beyond it are fetched without a verdict. With `--llm=true`, or as
 > soon as the gate was asked, the crawl ends with one line:
@@ -906,7 +914,7 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > the `curl_cffi` fallback) does verify certificates. Re-enable verification
 > if you ever collect from a network you do not control.
 
-> **Full HTML archiving (`--fullhtml`, sprint-html)** — when active,
+> **Full HTML archiving (`--fullhtml`)** — when active,
 > the raw HTML returned by the cascade is persisted in `expression.html`
 > **before** any extraction step. This means a page that successfully
 > downloaded but failed Trafilatura/BeautifulSoup parsing (Cloudflare
@@ -930,12 +938,8 @@ uv run python mywi.py land crawl --name="AsthmaResearch" --query-id=12 --depth=1
 > ```bash
 > for i in {1..100}; do uv run python mywi.py land crawl --name="melenchon" --depth=0 --limit=100; done
 > ```
-> The loop is a **throughput** option, not a completeness one. Until
-> 2026-09 it was silently load-bearing: batching used `OFFSET` over a
-> selection the crawler itself shrinks, so a single run reached only about
-> half of the pending URLs and you had to re-run it. That is fixed — one
-> `land crawl` now visits every pending expression. If an older land still
-> reports "remaining to crawl" after a clean run, just crawl it once more.
+> The loop is a **throughput** option: one `land crawl` already visits every
+> pending page.
 
 ---
 
@@ -951,22 +955,9 @@ sudo npm install -g @postlight/mercury-parser
 ```
 
 > **Stored HTML path.** When `expression.html` is available, the pipeline extracts
-> from it with the exact same Trafilatura call as the crawl, so the two paths cannot
-> drift apart and re-running `land readable` on a `--fullhtml` land does not
-> needlessly rewrite every page (which would also replay the LLM gate). Until 2026-09
-> this path filled an internal field the pipeline never read: pages came out dated as
-> "read" with an empty body. A non-empty `readable` is also never replaced by a
-> **shorter** one — stored HTML is capped by `settings.fullhtml_max_size_kb`, so
-> re-extracting from a truncated archive could only lose text.
->
-> If a land was affected, reset the marker on the empty ones and re-run (back up
-> first, see [Keep the database schema current](#keep-the-database-schema-current)):
-> ```sql
-> UPDATE expression SET readable_at = NULL
->  WHERE land_id = <id> AND html IS NOT NULL
->    AND (readable IS NULL OR readable = '');
-> ```
-> then `land readable`, then `land consolidate`.
+> from it with the same Trafilatura call as the crawl. A non-empty `readable` is
+> never replaced by a **shorter** one: stored HTML is capped by
+> `settings.fullhtml_max_size_kb`.
 
 **Command:**
 ```bash
@@ -1061,8 +1052,6 @@ uv run python mywi.py land readable --name="AsthmaResearch" --llm=true --issuecr
 - Update counts per field type
 - Performance metrics
 
-**Note:** This pipeline replaces the legacy readable functionality, providing better content quality, robustness, and flexible merge strategies for different use cases.
-
 ---
 
 ### 3. Capture SEO Rank Metrics
@@ -1124,6 +1113,14 @@ uv run python mywi.py land seorank --name="AsthmaResearch" --force
 - `fb_shares` – Facebook share events recorded for the URL.
 - `fb_reac` – Facebook reactions (likes, etc.) recorded for the URL.
 
+**Settings:** `seorank_api_base_url` (`MWI_SEORANK_API_BASE_URL`; the template ships
+`https://seo-rank.my-addr.com/api2/sr+fb`; absent or empty,
+`https://seo-rank.my-addr.com/api2/moz+sr+fb`), `seorank_timeout` (15 s in the
+template, 30 when absent), `seorank_request_delay`, `seorank_max_retries` (3) and
+`seorank_retry_backoff` (2.0, multiplier of the wait after a timeout or a network
+error). The service takes the key in the path of the address (`BASE/KEY/URL`):
+the engine masks it in every line it prints, but a proxy that logs addresses
+would record it. Without a key the command exits early.
 
 ### 4. Media Analysis
 
@@ -1153,10 +1150,10 @@ Every option narrows the others. The images are chosen once, at the start; `Imag
 - This process downloads media files to perform detailed analysis.
 - Configuration for media analysis (e.g., `media_min_width`, `media_max_file_size`) can be found in `settings.py`.
 - The results, including dimensions, file size, format, dominant colors, EXIF data, and hashes, are stored in the database.
-- **Two fingerprints, two questions.** `image_hash` is a SHA-256 of the downloaded bytes and answers *"is this the same FILE?"* — re-encode a PNG at another compression level and the hash is unrelated. `perceptual_hash` is a 64-bit dHash and answers *"is this the same IMAGE?"* — a photo reprinted by another outlet after a recompression or a resize keeps a close fingerprint, which is how you measure image circulation across a corpus. Until 2026-09 only the first existed, under a comment and a documentation that called it "perceptual".
-- **`perceptual_hash` is NULL on everything analysed before migration 016.** It cannot be backfilled from the database — the bytes are not stored. Run `uv run python mywi.py db migrate`, then `uv run python mywi.py land reanalyze --name=LAND` to fill it. That re-downloads one file per media, so go in steps with `--limit` on a large land.
-- **Your measurements survive `land consolidate`.** Since 2026-09 consolidation reconciles media rows by URL instead of deleting and recreating them, so analysed media keep their `id` and their enrichment columns.
-- `land readable` (Mercury) sees **markdown images only**. Video, audio and HTML `<img>` media discovered by the crawl are still dropped on that path — this predates the reconciliation work and is unchanged. Run `land consolidate` after `land readable` if you need them back.
+- **Two fingerprints, two questions.** `image_hash` is a SHA-256 of the downloaded bytes and answers *"is this the same FILE?"* — re-encode a PNG at another compression level and the hash is unrelated. `perceptual_hash` is a 64-bit dHash and answers *"is this the same IMAGE?"* — a photo reprinted by another outlet after a recompression or a resize keeps a close fingerprint, which is how you measure image circulation across a corpus. 
+- **`perceptual_hash` is NULL on the media analysed by an earlier version.** It cannot be backfilled from the database — the bytes are not stored. Run `uv run python mywi.py db migrate`, then `uv run python mywi.py land reanalyze --name=LAND` to fill it. That re-downloads one file per media, so go in steps with `--limit` on a large land.
+- **Your measurements survive `land consolidate`.** Consolidation reconciles media rows by URL, so analysed media keep their `id` and their enrichment columns.
+- `land readable` (Mercury) sees **markdown images only**. Video, audio and HTML `<img>` media discovered by the crawl are still dropped on that path. Run `land consolidate` after `land readable` if you need them back.
 
 **Media maintenance verbs:**
 
@@ -1234,7 +1231,6 @@ Export data from a land in various formats.
 
 `pagecsv` and `pagegexf` include any SEO Rank fields stored in `expression.seorank`; missing or `unknown` values are exported as `na`.
 
-
 ```bash
 uv run python mywi.py land export --name="MyResearchTopic" --type=EXPORT_TYPE [--minrel=MINIMUM_RELEVANCE]
 ```
@@ -1274,14 +1270,14 @@ followed by the pattern of these names, `<base>_*.csv` or `<base>_*.zip`.
 - `pseudolinksdomain`: CSV of domain‑level aggregated pseudolinks (domain↔domain). Columns: Source_DomainID, Source_Domain, Target_DomainID, Target_Domain, PairCount, EntailCount, NeutralCount, ContradictCount, AvgRelationScore, AvgConfidence. Intra-domain pairs (self-loops in the domain graph) are excluded.
 - `nodelinkcsv`: Generates 4 CSV files for complete network analysis:
   - `*_pagesnodes.csv`: Expression nodes with all fields (id, url, domain_id, domain_name, title, description, keywords, lang, relevance, depth, http_status, created_at, published_at, fetched_at, approved_at, readable_at, validllm, validmodel) + dynamic SEO rank columns (sr_rank, sr_traffic, fb_shares, etc.)
-  - `*_pageslinks.csv`: All expression links (source_id, source_url, source_domain_id, target_id, target_url, target_domain_id, context, dom, **kind**). Self-loops (source = target) are never exported. `kind` is the structural zone of the link (`body`, `nav`, `toc`, `reco`, `ref`) — see **Link profiles** below; rows written before migration 014 have no kind and are exported as `body`.
+  - `*_pageslinks.csv`: All expression links (source_id, source_url, source_domain_id, target_id, target_url, target_domain_id, context, dom, **kind**). Self-loops (source = target) are never exported. `kind` is the structural zone of the link (`body`, `nav`, `toc`, `reco`, `ref`) — see **Link profiles** below; links stored by an earlier version have no kind and are exported as `body`.
   - `*_domainnodes.csv`: Domain nodes with aggregations (id, name, title, description, http_status, nbexpressions, average_relevance, first_expression_date, last_expression_date)
   - `*_domainlinks.csv`: Aggregated inter-domain links (source_domain_id, source_domain_name, target_domain_id, target_domain_name, link_count)
   - With `--fullhtml=TRUE` (requires a land crawled with `--fullhtml`), emits the 4 `*fullhtml.csv` files **instead of** the base 4 — the flag *switches* which network is exported (not additive), so run a separate export without it to also get the MyWI network. These are the **raw link network** rebuilt from *every* `<a href>` in `expression.html` (closed network — targets restricted to corpus pages qualified by `--minrel`). `*_pageslinksfullhtml.csv` uses Gephi columns `Source,Target,Weight` (Weight left empty) plus `weightbody` (`1` if the edge exists in `ExpressionLink`), `weighthtml` (raw anchor multiplicity for edges found only in the stored HTML) and `citation` (`1` if the link appears in the source page's `readable` markdown — a citation written in the text by the author; `0` for nav/footer/raw-only links or when the readable is missing); `*_domainlinksfullhtml.csv` uses `in_mwi` + `out_mwi`. This lets you compare MyWI's *citation* link network (`ExpressionLink`, from the readable content) to a classic crawler's *whole-page* network. The export prints a 3-way coverage report (raw∩mywi / raw\mywi / mywi\raw). Without stored HTML the files are emitted empty (header only) with a warning.
-- `nodesjson`: **Domain** graph as a force-graph `{nodes, links}` JSON file (for `react-force-graph`, D3, Sigma). One node per domain carrying at least one expression with `relevance >= minrel`, with 9 analytical fields (`id, name, title, description, keywords, nbexpressions, average_relevance, first_expression_date, last_expression_date`) **plus** `corpus` — a sorted array of that domain's expressions, each a nested object `{title, urlarticle, description, published_at}`. Links are directed inter-domain edges with `value` = page-to-page link count. Output is deterministic. Conforms to `docs/graph.schema.json`.
-- `pagesjson`: **Page** graph as a force-graph `{nodes, links}` JSON file. One node per `Expression` with the `pagecsv` fields (minus `depth`/`readable`), `tags` as a sorted array, and `seorank` as a nested object (`{}` when absent). Absent values are JSON `null` (not the CSV `na` sentinel). Links are page-to-page edges of the closed `minrel` network (intra-domain kept, no aggregation, self-loops excluded). Output is deterministic. Conforms to `docs/graph.schema.json`.
+- `nodesjson`: **Domain** graph as a force-graph `{nodes, links}` JSON file (for `react-force-graph`, D3, Sigma). One node per domain carrying at least one expression with `relevance >= minrel`, with 9 analytical fields (`id, name, title, description, keywords, nbexpressions, average_relevance, first_expression_date, last_expression_date`) **plus** `corpus` — a sorted array of that domain's expressions, each a nested object `{title, urlarticle, description, published_at}`. Links are directed inter-domain edges with `value` = page-to-page link count. Output is deterministic. See [Graph JSON files](#graph-json-files).
+- `pagesjson`: **Page** graph as a force-graph `{nodes, links}` JSON file. One node per `Expression` with the `pagecsv` fields (minus `depth`/`readable`), `tags` as a sorted array, and `seorank` as a nested object (`{}` when absent). Absent values are JSON `null` (not the CSV `na` sentinel). Links are page-to-page edges of the closed `minrel` network (intra-domain kept, no aggregation, self-loops excluded). Output is deterministic. See [Graph JSON files](#graph-json-files).
 - `selectioncsv`, `fullselectioncsv`: the columns of `pagecsv` and `fullpagecsv` for chosen pages only. `--path=FILE` is required and gives their numbers, one per line. `--minrel` does not apply: a chosen page is exported whatever its relevance, absent included. The command prints `Selection: <n> asked, <k> exported, <m> not in the land`. A missing, empty or malformed file exports nothing and exits `1`; the other types refuse `--path`.
-- `htmldump` (sprint-html E): Zip archive of the raw HTML stored via
+- `htmldump`: Zip archive of the raw HTML stored via
   `--fullhtml`. Contains one `{expression_id}.html` per expression where
   `html IS NOT NULL` plus a `manifest.csv` listing
   `id, url, http_status, fetch_method, fetched_at, relevance, size_bytes`
@@ -1291,7 +1287,7 @@ followed by the pattern of these names, `<base>_*.csv` or `<base>_*.zip`.
 **Examples:**
 ```bash
 uv run python mywi.py land export --name="AsthmaResearch" --type=pagecsv
-uv run python mywi.py land export --name="AsthmaResearch" --type=corpus --minrel=0.7
+uv run python mywi.py land export --name="AsthmaResearch" --type=corpus --minrel=1
 uv run python mywi.py land export --name="AsthmaResearch" --type=pseudolinks
 uv run python mywi.py land export --name="AsthmaResearch" --type=pseudolinkspage
 uv run python mywi.py land export --name="AsthmaResearch" --type=pseudolinksdomain
@@ -1319,8 +1315,8 @@ by the words on the page, so they transfer to any language.
 Reference blocks are **kept** by default: they are citations, and excluding
 them costs far more in lost citations than it gains in noise removed.
 
-Two things never change with the profile: rows with no kind (written before
-migration 014) are always treated as `body`, and the **whole-page network**
+Two things never change with the profile: rows with no kind (stored by an
+earlier version) are always treated as `body`, and the **whole-page network**
 (`*pageslinksfullhtml.csv`) is **never filtered** — it is the comparator you
 use to judge the body network, so filtering it would remove the measurement.
 
@@ -1357,8 +1353,8 @@ body links, on the same perimeter:
   `*_domainlinks.csv`; `*_pageslinksfullhtml.csv` is still never filtered;
 - node files are unchanged: the perimeter of the closed network is the same.
 
-The option reads the database and never writes to it. Without it (default
-`FALSE`), the output is the historical one, byte for byte. The export prints
+The option reads the database and never writes to it. The default is
+`FALSE`. The export prints
 the number of re-attached edges. On a land exported with `--fullhtml`, a
 residual `weightbody = 0` edge with `citation = 1` is the signature of an
 unresolved twin; with the option there should be none.
@@ -1375,6 +1371,17 @@ uv run python mywi.py land export --name="AsthmaArchive"  --type=htmldump --minr
 ```
 
 ---
+
+### Graph JSON files
+
+`nodesjson` and `pagesjson` write one JSON object, `{"nodes": [...], "links": [...]}`,
+with no other top-level key.
+
+- A node has an `id` (integer or string). Other fields are the ones listed above for each type.
+- `corpus` (domain graph) is an array of `{title, urlarticle, description, published_at}`;
+  `urlarticle` is a string, the three others a string or `null`.
+- `tags` (page graph) is an array of strings and `seorank` an object.
+- A link has `source` and `target`, the `id` of two nodes, and on the domain graph a numeric `value`.
 
 ### 2. Export Tag Data
 
@@ -1428,7 +1435,7 @@ uv run python mywi.py tag export --name="AsthmaResearch" --type=content --minrel
 ## Update Domains from Heuristic Settings
 
 Re-group each expression's domain using the unified **platform heuristics
-table** (`mwi/platform_heuristics.py`, 144 **host** entries — publishers
+table** (`mwi/platform_heuristics.py`, **host** entries, publishers
 excluded; `{host: {"url", "html"}}`;
 override via `settings.platform_heuristics`). It supersedes the flat
 `settings.heuristics` dict. **Only listed platforms are ever re-grouped**; every
@@ -1462,13 +1469,11 @@ Options:
   the run prints how many were read, refused (429), without author or in
   error. `--limit` bounds the oEmbed requests and the page fetches each.
 
-No database migration is required.
-
 ### Full-corpus reconstruction (recovery / rebaseline)
 
 `heuristic update` only touches listed platforms. To recompute **every**
-expression's domain from its URL (e.g. to clean section-path garbage left by an
-older heuristic state), use the standalone reconstruction tool — dry-run by
+expression's domain from its URL (e.g. to clean section paths left by
+earlier rules), use the standalone reconstruction tool — dry-run by
 default, `--apply` to write, chunked and URL-only (no network):
 
 ```bash
@@ -1483,7 +1488,7 @@ The `land consolidate` pipeline is designed to re-compute and repair the interna
 **Purpose:**  
 - Recalculates the relevance score for each crawled page (expressions with a non-null `fetched_at`).
 - Re-extracts and rebuilds all outgoing links (ExpressionLink) for these pages.
-- **Reconciles** media (Media) by URL rather than rebuilding them: a media still referenced by the page keeps its row — same `id`, same measurements (dimensions, EXIF, hashes, dominant colours) — one that disappeared from the content is removed, and a new one is added. Before 2026-09 every consolidation wiped and recreated these rows, so the twelve enrichment columns went back to NULL and the `id` changed, which silently broke external joins on `mediacsv.id` (mwiR). If your measurements were lost that way, `land medianalyse` (or `land reanalyze`) recomputes them.
+- **Reconciles** media (Media) by URL rather than rebuilding them: a media still referenced by the page keeps its row — same `id`, same measurements (dimensions, EXIF, hashes, dominant colours) — one that disappeared from the content is removed, and a new one is added. External joins on `mediacsv.id` (mwiR) therefore hold.
 - Adds any missing documents referenced by links.
 - Rebuilds the link graph, replacing any outdated or inconsistent data.
 - **Respects stored LLM verdicts**: after the lexical recompute, any expression with `validllm='non'` keeps `relevance=0` — consolidation never resurrects a page the LLM previously rejected (`validllm='oui'` or NULL applies the lexical score as before). Without `--llm=true`, the verdict is read again when the page is written: a verdict stored by another process during the run (a `land llm validate`, say) is the one that decides the score. The language gate of the crawl holds too: a page whose detected language is outside the land's languages keeps `relevance=0`, and `--llm=true` does not send it to the LLM.
@@ -1529,7 +1534,7 @@ description nor its dates.
 
 **Notes:**
 - Only pages that have already been crawled (`fetched_at` is set) are affected.
-- **All-or-nothing per page.** Each expression is fully prepared first (relevance, link extraction, optional LLM gate) and only then rewritten inside a single short transaction. If anything fails mid-way — a locked database, a disk hiccup, a Ctrl-C — that page keeps its previous links, media and metadata instead of being left stripped. Consolidation is also exhaustive in one pass now, including with `--minrel` (it used to skip roughly a quarter of the pages it filtered on).
+- **All-or-nothing per page.** Each expression is fully prepared first (relevance, link extraction, optional LLM gate) and only then rewritten inside a single short transaction. If anything fails mid-way — a locked database, a disk hiccup, a Ctrl-C — that page keeps its previous links, media and metadata instead of being left stripped. One pass covers every selected page, `--minrel` included.
 - Consolidation does **not** call the LLM by default; it only respects already-stored verdicts unless `--llm=true` is passed.
 - For each page, the number of extracted links and media is displayed.
 - This pipeline is especially useful after bulk imports, migrations, or when using third-party clients that may not maintain all MyWI invariants.
@@ -1555,8 +1560,7 @@ Conservative defaults: `unwrap_archive`, `lowercase_host`, `strip_trackers`,
 preserved in `Expression.original_url` (NULL otherwise). Allows retroactive
 auditing without re-crawling.
 
-**Retroactive normalization** — Lands created before this pipeline can be
-brought up to date with:
+**Retroactive normalization** — Lands filled before a rule was enabled can be brought up to date with:
 
 ```bash
 # Always backup first!
@@ -1594,8 +1598,7 @@ under the lock: if it is another one by then, the run writes nothing, prints
 `Refused: the plan is not the one expected` and exits `1`. Interrupted (Ctrl-C,
 a full disk), it leaves the land as it was; a Ctrl-C during the final save comes
 too late, the run is saved and the file of `--mapping-out` is there. No other
-program can write to the database meanwhile, about four seconds for a thousand
-changes and six minutes for a hundred thousand; `--limit` cuts a large land into
+program can write to the database meanwhile, which is long on a large land; `--limit` cuts a large land into
 shorter runs.
 
 `--force` skips the question; each change is then a transaction of its own, and
@@ -1623,7 +1626,7 @@ group (every variant converging on the same target belongs to one group):
   its Media and Paragraph).
 - **A protected duplicate is not merged.** A duplicate is protected when
   it carries tagged snippets, was corrected, is marked to review or is
-  assigned (since migration 018; before it, tagged snippets only). Tagged
+  assigned. Tagged
   snippets (`TaggedContent`) are manual annotations: nothing can recompute
   them, and their offsets point into the duplicate's own readable text.
   Such a duplicate keeps its URL, its links and its snippets, and is left
@@ -1639,9 +1642,7 @@ group (every variant converging on the same target belongs to one group):
 - **What the cascade destroys, and what brings it back.** `Media` comes back
   with `land consolidate` (and `land medianalyse` for the measurements);
   `Paragraph` / embeddings / similarities come back with `embedding generate`
-  then `embedding similarity`. (Until 2026-09 this page claimed that
-  consolidation also rebuilt Paragraph and TaggedContent; it never touched
-  either.)
+  then `embedding similarity`. 
 - **An address of the trash is taken by no page.** A rename towards an
   address removed from the land or excluded from it (`land remove`,
   `land purge`) is refused, and so is a promotion with the merges of its
@@ -1672,15 +1673,11 @@ group (every variant converging on the same target belongs to one group):
   the merged pages. Link remapping and backfill are not simulated: one line
   says so in place of the four link counts.
 
-**Deduplication runbook** (variant duplicates: http/https, www, trailing
+**Deduplication steps** (variant duplicates: http/https, www, trailing
 slash) — to collapse an existing corpus polluted by URL-variant rows:
 
 ```bash
-# 1. Backup (checkpoint the WAL first)
-sqlite3 data/mwi.db "PRAGMA wal_checkpoint(TRUNCATE);"
-# WAL-safe backup. A plain `cp data/mwi.db` is NOT enough: the database
-# runs in WAL mode, so committed transactions live in data/mwi.db-wal
-# until a checkpoint — copying the main file alone can lose them.
+# 1. Back up (see above)
 sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 
 # 2. Enable the strict rules (also harden them in settings.py so future
@@ -1701,7 +1698,7 @@ uv run python mywi.py land normalize --name=LAND_NAME --expect=FINGERPRINT
 uv run python mywi.py land consolidate --name=LAND_NAME
 ```
 
-Legacy exact duplicates (several rows already sharing the same canonical
+Exact duplicates (several rows already sharing the same canonical
 URL) are also collapsed: the richest row survives, its siblings are merged
 into it. Known limits: `https://site.com` and `https://site.com/` converge only
 under the `strip` policy (the default `preserve` keeps them as two nodes);
@@ -1709,10 +1706,9 @@ under the `strip` policy (the default `preserve` keeps them as two nodes);
 prefer running on a local copy (SQLite I/O on cloud-synced drives is
 slow), then move the file back.
 
-**Archive.org circuit breaker** — when archive.org is unreachable (a frequent
-occurrence since 2024), the readable pipeline's Wayback fallback opens a
+**Archive.org circuit breaker** — when archive.org is unreachable (it happens often), the readable pipeline's Wayback fallback opens a
 process-wide breaker after 5 consecutive failures and skips the fallback for
-5 minutes. Saves up to ~10s per expression during outages.
+5 minutes. 
 
 **Working on databases other than `data/mwi.db`** — every CLI command
 accepts a global `--db PATH` flag that overrides the SQLite file location.
@@ -1740,75 +1736,20 @@ installers do).
 
 ## Testing
 
-MyWI ships with a JOSS-grade test suite. Run `make test`: its last line gives the
-current figures. Expect **2 skips** — the two live-network tests (curl_cffi,
-Playwright), skipped by design — and a few **deselected** tests: those that need an
-API key (`make test-apis`) or a live SearXNG instance (`make test-integration`).
-Coverage was ~87% when last measured on 10 June 2026.
-
-### Quick start
-
 ```bash
-# Install test dependencies (uv installs the dev group — pytest, pytest-asyncio,
-# aioresponses, pytest-cov — automatically). pip fallback: pip install -r requirements.txt
-uv sync
-
-# Basic tests, no API keys, no network (about a minute). Make targets call `uv run` internally.
-make test
-
-# Same, with coverage report (open htmlcov/index.html)
-make test-cov
+uv sync           # installs the dev group: pytest, pytest-asyncio, aioresponses, pytest-cov
+make test         # no API key, no network; the live-network tests are skipped
+make test-cov     # same, with a coverage report (htmlcov/index.html)
 ```
 
-### Test structure
+The suite is flat and numbered, `tests/test_NN_*.py`, one file per behaviour
+area (`make list-tests` prints every test); `make test` also runs the older
+smoke tests of `tests/legacy/`. `tests/conftest.py` gives each test its own
+corpus: a SQLite file in a temporary folder or, with
+`MWI_TEST_ENGINE=postgresql`, a schema dropped afterwards. Markers are declared
+in `pytest.ini`.
 
-The suite is flat and numbered, `tests/test_NN_*.py`, one file per behaviour area.
-`make list-tests` prints every test; the per-file counts move too often to be
-worth copying here.
-
-| Files | Area |
-|-------|------|
-| `test_01` – `test_08` | Core: installation and migrations, land management, crawl and extraction, exports, media analysis, embeddings, end-to-end workflows, raw HTML storage (`--fullhtml`) |
-| `test_09` | URL normalization |
-| `test_10` – `test_14` | Fetch cascade (aiohttp → curl_cffi → Playwright → archive.org), `fetch_method`, `--retry-status`, shared browser pool |
-| `test_16` | SerpAPI router (`land urlist`) |
-| `test_17` – `test_25` | Multi-API search router: models, the five providers, router, controller, integration |
-| `test_26` | Multilingual lands |
-| `test_27` | CLI fixes (confirmations, `--http=ERR`, truncation, dry-run) |
-| `test_28` – `test_31` | Link context, raw-HTML link network, markdown link parser, link consolidation |
-| `test_32` | LLM verdicts honoured by `consolidate`, controversy mode |
-| `test_33` | Domain heuristics |
-| `test_34` – `test_38` | Body links: offline benchmark, extraction, `kind` classification, `--link-profile` export, normalize pipeline |
-| `test_39` – `test_50` | Robustness and reproducibility: Mercury subprocess, perceptual hash, keyset pagination, atomic consolidate, dry-run guards, readable batching, exit codes, paragraph occurrences, CI workflow, async LLM gate, export determinism, README links |
-| `test_51` | SQLite planner statistics and pragmas |
-| `test_52` | Four-judge LLM coding of links |
-| `test_53` | Twin re-attachment at export (`--resolve-twins`) |
-| `test_55` | One version: declarations, `--version`, dated changelog, citation metadata |
-| `test_56` | Write lock: declared busy timeout, lock errors counted apart |
-| `test_57` | Schema level: declared table names, migrations 001, 013 and 017, history written by `db setup`, level check before a command, cascade guard |
-| `test_58` | Scoped saves: a command writes the columns it changes, an edit made meanwhile by another connection survives |
-| `test_59` | Output contract: progress markers, export count and result lines that MyWebAPI reads, summary lines |
-| `test_60` | Packaging, without Docker: the build context, the image and the files that build or start it |
-| `test_61` | Maintenance scripts: what `prune_malformed_links.py` deletes and from which file, the backup of `sqlite_recover.sh`, the arguments of `crawl_robuste.sh` |
-| `test_62` | Schema 018: a base migrated from 017 and a new one agree, replay and resume, full text and revision triggers, cascades, writers without foreign keys, exclusion of removed addresses, backup copy |
-| `test_63` | Protected pages: one predicate, kept by the crawl, `land readable`, `land normalize`, `land delete --maxrel` and `--prune-orphans`; relevance marked fresh |
-| `test_64` | `db reindex`: an index out of step or absent is rebuilt with its triggers, replay without effect, a failed check exits `0` |
-| `test_65` | Trash: removal all or nothing on the preview fingerprint, restoration with renumbering and waiting links, expiry, refusals that keep the archive, purge and exclusion |
-| `test_66` | `settings show`: one JSON line, a key set in the environment never printed, booleans and numbers as strings, an address without its credentials, a missing attribute listed absent, the environment read first where the engine reads it first, no level check and no database opened |
-| `test_67` | Feeding a land: `split_arg` drops blank pieces, `land addterm` without a term recomputes nothing, `land addurl` lines and counts for created, present and refused URLs, a URL with a comma kept whole by `--path`, `land_relevance` by pages of ids through a commit of another connection |
-| `test_68` | Search provenance: providers asked for, launch time, one provenance row per stored result of `search run` and none for a refused one, its query id and refused lines; one query per `land urlist` whatever its windows, with its period, usage, ranks and provenance, not completed when a window is abandoned or the command interrupted, an URL known under its normalized form skipped; no term added by either route |
-| `test_69` | Crawl of one search query: the options and their refusals, the closure of its results over the stored links (chain, cycle, shortest path, other land, shared page), the counter-proof (the crawl of one query never reads a page of another alone), a page already fetched tied without a new fetch, one run to the depth aimed at, a page read at the last level relinked from its text by a deeper crawl, its links kept when read again there, the lines printed, `--limit`, `crawl_depth` and `crawled_at` (interruption, UTC), the corpus crawl that extends a crawled query; a page protected during its fetch keeps its links and media, a page marked before its first fetch is fetched; links to removed addresses counted |
-| `test_70` | Text treatments: `land consolidate --ids` (exact selection, refusals, relevance and its stale flag), `--merge` closed, extraction failures counted (an error answer of Mercury included), a page marked before any text extracted and a protected page with a text never rewritten under the three strategies, the mapping of `land normalize` written after the operation, renames towards the trash refused, the Wayback lookup off with `crawl_fallback_archive_org`, texts and excerpt positions kept through the three verbs |
-| `test_88` | PostgreSQL adapter: values, errors, locks, SQL translation, corpus creation, full text; nothing without `MWI_TEST_PG_DSN` |
-| `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports, progress to the last row |
-| `test_90` | Four commands at once in one PostgreSQL corpus: domains and words created once, collection of four lands together |
-| `test_91` | Vectors: the comparison by blocks gives the pairs and scores of the one by one; on PostgreSQL the derived table follows, is made again, and is done without when pgvector is missing |
-| `test_92` | PostgreSQL: the phrases of long pages give the pages of SQLite; a corpus made before receives them by `db migrate`, no page read again |
-| `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
-
-Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
-
-### All Make targets
+### Make targets
 
 | Command | Purpose |
 |---------|---------|
@@ -1823,8 +1764,7 @@ Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` 
 | `make audit` | Compare the lock with the published security advisories (network) |
 | `make image` / `make image-check` | Build the container image, then check it (uid, content of `/app`, settings, CLI, SQLite, Mercury); both need Docker |
 | `make test-01` … `make test-05` | Single file shortcuts |
-| `make check` | `test-quick` + `test-cov` (recommended for CI) |
-| `make joss-test` | Replays the JOSS evaluation flow |
+| `make check` | `test-quick` + `test-cov` (before a pull request) |
 | `make list-tests` / `make list-markers` | Discovery helpers |
 | `make clean` | Remove `.pytest_cache`, `htmlcov`, `__pycache__` |
 
@@ -1839,11 +1779,9 @@ export MWI_OPENROUTER_API_KEY="your_key"
 make test-apis
 ```
 
-### Further reading
-
 **`--db PATH`** rebinds the SQLite file and **nothing else**: the file must already exist, and exports plus `lands/<id>/` still go to `settings.data_location`. Pointing `--db` at another project's database therefore writes that project's exports into the *current* data directory.
 
-For pytest marker definitions, see `pytest.ini`. For CI configuration, see `.github/workflows/ci.yml`; `.github/workflows/security.yml` runs `make audit` and builds the image every week and when the lock or the `Dockerfile` changes, without holding back a merge.
+For CI configuration, see `.github/workflows/ci.yml`; `.github/workflows/security.yml` runs `make audit` and builds the image every week and when the lock or the `Dockerfile` changes, without holding back a merge.
 
 CI blocks on three checks: `make lint` (the flake8 bug class: syntax errors,
 undefined names, impossible comparisons), `make lint-all` (full flake8) and
@@ -1885,7 +1823,6 @@ Typical flow
   uv run python mywi.py embedding check
   ```
 
-
 ## Models
 - Multilingual (recommended):
   - MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7
@@ -1894,6 +1831,8 @@ Typical flow
 - Set in `settings.py:nli_model_name` (both examples are documented there).
 - These two are loaded at a fixed commit of their Hugging Face repository. For another model, name its commit in
   `settings.py:nli_model_revisions`; without one, its latest state is loaded and the command says so.
+
+- If no model can be loaded, the `nli` method exits with `1` and stores no relation.
 
 ## Settings (Key Reference)
 - Embeddings (bi‑encoder):
@@ -1912,6 +1851,14 @@ Typical flow
 - CPU env vars (export in your shell):
   - `OMP_NUM_THREADS=N` (FAISS/Torch/NumPy OpenMP threads)
   - Optional: `MKL_NUM_THREADS=N`, `OPENBLAS_NUM_THREADS=N`, `TOKENIZERS_PARALLELISM=false`
+
+- Provider: `embed_api_url` (generic HTTP, `POST {"model": name, "input": [texts...]}`); `embed_timeout` defaults to 120 s, the loading of a local model included.
+- Provider keys and addresses:
+  - OpenAI: `embed_openai_base_url` (default `https://api.openai.com/v1`), `embed_openai_api_key`
+  - Mistral: `embed_mistral_base_url` (default `https://api.mistral.ai/v1`), `embed_mistral_api_key`
+  - Gemini: `embed_gemini_base_url` (default `https://generativelanguage.googleapis.com/v1beta`), `embed_gemini_api_key` (sent in the `x-goog-api-key` header)
+  - Hugging Face: `embed_hf_base_url` (default `https://api-inference.huggingface.co/models`), `embed_hf_api_key`
+  - Ollama: `embed_ollama_base_url` (default `http://localhost:11434`), one call per paragraph
 
 ## Commands & Parameters
 - Generate embeddings:
@@ -1955,7 +1902,7 @@ Typical flow
   - Reset embeddings for a land: `uv run python mywi.py embedding reset --name=LAND` (asks for `Y` confirmation; `--force` skips it)
 
 ## Troubleshooting & Caution
-- “no NLI model” → the method `nli` stores nothing without a model, and keeps the former relations; install ML extras or switch to the safe EN model. Relations that are all `score=0`, `score_raw=0.5` come from an earlier version, which stored every pair as neutral in that case: compute them again.
+- “no NLI model” → the method `nli` stores nothing without a model, and keeps the former relations; install ML extras or switch to the safe EN model. Relations that are all `score=0`, `score_raw=0.5` were computed without a model: compute them again.
 - “vectors of several models” → the embedding model changed between two `embedding generate`: run `embedding reset`, then `embedding generate`.
 - “a vector of the answer …” → the answer of the provider cannot be kept, and is refused whole: a boolean or another value that is no number, a number outside what PostgreSQL stores (32 bits), more than 16,000 numbers, or another length than the latest vector kept for this model. In the last case, if the model really changed under the same name, run `embedding reset` on each land that holds its former vectors, then `embedding generate`.
 - “no vector received, N passage(s) without one” → passages wait and the provider gave none: exit code `1`. Check the provider and the model, then run `embedding generate` again.
@@ -1964,169 +1911,37 @@ Typical flow
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.
 - Too many pairs: raise `threshold`, increase `lshbits`, lower `topk`, or use `--minrel`.
-- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references. A page that an earlier version stored without its text in that case is still skipped: `land crawl --name=LAND --http=200` gives it its text back, at a cost: it fetches again every page of the land stored with status 200 and replaces their readable text, except on protected pages (coded, corrected, to review or assigned), which it skips since migration 018. Back up the database first.
-
-## Best Practices — Performance
-
-Quick guidelines for speed vs. quality:
-
-- Small/medium size (≤ ~50k paragraphs)
-  - Simple and fast method: `cosine` with `--threshold=0.85` and `--minrel=1`.
-  - Example:
-    ```bash
-    uv run python mywi.py embedding similarity --name=LAND --method=cosine \
-      --threshold=0.85 --minrel=1
-    ```
-
-- Large size (≥ ~100k paragraphs)
-  - Prefer `cosine_lsh` (approx) and bound the fan-out and output:
-    - `--lshbits=18–22` (20 default)
-    - `--topk=10–20`
-    - `--threshold=0.85–0.90`
-    - `--minrel=1–2`
-    - `--maxpairs` to cap the total number of pairs (e.g., 5–10M)
-  - Example:
-    ```bash
-    uv run python mywi.py embedding similarity --name=LAND --method=cosine_lsh \
-      --lshbits=20 --topk=15 --threshold=0.88 --minrel=1 --maxpairs=8000000
-    ```
-
-- NLI (ANN + Cross‑Encoder)
-  - Use FAISS for recall if available: `--backend=faiss`.
-  - Start small: `--topk=6–10`, `--minrel=1–2`, `--maxpairs=20k–200k`.
-  - Choose the model:
-    - Smoke test/quick CPU: DistilBERT MNLI (EN) → `typeform/distilbert-base-uncased-mnli`.
-    - Multilingual quality: DeBERTa XNLI → `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` (requires `sentencepiece`).
-  - Tune:
-    - `nli_batch_size=32–96` depending on RAM.
-    - `nli_max_tokens=384–512` if you want to truncate a bit more for speed.
-  - Example:
-    ```bash
-    uv run python mywi.py embedding similarity --name=LAND --method=nli \
-      --backend=faiss --topk=8 --minrel=2 --maxpairs=20000
-    ```
-
-- CPU & threads (in your venv)
-  - Set threads: `export OMP_NUM_THREADS=N` (FAISS/Torch/NumPy),
-    and `settings.py:nli_torch_num_threads = N` (Torch intra‑op).
-  - Rule of thumb: N = (available cores − 1) to keep system headroom.
-  - Keep `TOKENIZERS_PARALLELISM=false` to avoid unnecessary overhead.
-
-- Throughput & logs
-  - Track progress every `nli_progress_every_pairs` pairs, with throughput (pairs/s) and ETA.
-  - If throughput is low, lower `nli_max_tokens` or `nli_batch_size`, and/or raise `--minrel`.
-
-## Model Choice and Fallbacks
-
-- Default NLI model can be multilingual (DeBERTa‑based) and may require `sentencepiece`.
-- Safe alternative (English): `typeform/distilbert-base-uncased-mnli`.
-- Configure in `settings.py:nli_model_name`.
-- If no model can be loaded, the command exits with `1` and stores no relation.
-
-## Progress & Logs
-
-- Recall logs every few hundred paragraphs (candidate pairs count).
-- NLI scoring logs progress every `settings.nli_progress_every_pairs` pairs with throughput and ETA.
-- Final summary prints total pairs, elapsed time, and pairs/s.
+- “database is locked” → another process is writing to the same SQLite file. A write waits up to 5 seconds for it (`busy_timeout`, set in `mwi/model.py`), then fails. `land crawl`, `land readable`, `land consolidate` and `land normalize` carry on with the rest of the land, print `Lock errors (database is locked): N` after their summary and exit with code `1`. As long as the other writer holds the lock, each write of the command waits the full delay and the command goes on: a command that ends on lock errors lasts longer as the land grows. The statistics refresh that closes every command does not wait for the lock: it prints `PRAGMA optimize skipped (database is locked)` at once, and the next command refreshes them. Wait for the other writer to finish, then run the command again. One case is not repaired by running `land crawl` again: when the lock was met while the media rows of a page were written, that page is counted as processed, not as an error; it keeps its readable text, its relevance and its links, misses those media rows, and the next `land crawl` skips it as already fetched. `land consolidate --name=LAND` writes back the media rows that the readable text references.
 
 ## Similarity Methods
 
-Pick a method with `--method` when running `embedding similarity`:
+| `--method` | What it does | Options |
+|---|---|---|
+| `cosine` | Exact pairwise cosine, O(n²), compared by blocks; no FAISS | `--threshold`, `--topk`, `--minrel`, `--maxpairs` |
+| `cosine_lsh` | Approximate: random hyperplane buckets, then local brute force; no external library | `--lshbits`, `--topk`, `--threshold`, `--minrel`, `--maxpairs` |
+| `nli` (aliases `ann+nli`, `semantic`) | ANN top-k per paragraph (FAISS if installed, else brute force), then a Cross-Encoder gives RelationScore (1 entailment, 0 neutral, -1 contradiction) and ConfidenceScore | `--backend`, `--topk`, `--minrel`, `--maxpairs` |
 
-- `cosine`: exact pairwise cosine (O(n²)) on embeddings.
-  - Compared by blocks of vectors: 20,000 paragraphs of 1,536 dimensions take about half a minute, four times more for twice as many. Uses `--threshold` and optional `--minrel`.
-  - Does not use FAISS.
-- `cosine_lsh`: approximate, LSH hyperplane bucketing + local brute-force.
-  - Scales well without external libs. Uses `--lshbits`, `--topk`, `--threshold`, `--minrel`, `--maxpairs`.
-  - Does not use FAISS.
-- `nli` (aliases: `ann+nli`, `semantic`): two-step ANN + Cross‑Encoder NLI.
-  - Step 1 (Recall): ANN top‑k per paragraph using FAISS if available, otherwise brute‑force.
-  - Step 2 (Precision): Cross‑Encoder NLI returns RelationScore ∈ {-1, 0, 1} and ConfidenceScore.
-  - Uses `--backend`, `--topk`, `--minrel`, `--maxpairs`. See below for FAISS.
+- `--lshbits`: number of hyperplanes (higher, finer buckets; 16 by default).
+- `--topk`: neighbors kept per paragraph.
+- `--minrel`: paragraphs of pages below this relevance are left out.
+- `--maxpairs`: cap on the pairs written. The best are kept (identical paragraphs, then the highest scores for `cosine` and `cosine_lsh`, the closest for `nli`), held in memory until the end.
+- FAISS is optional (`uv sync --extra ml`); `--backend=faiss` or `similarity_backend = 'faiss'` asks for it, and `bruteforce` takes over when it cannot be imported. `embedding check` says whether it is detected.
+- Other `nli` settings: `nli_model_name` (default `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, needs `sentencepiece`), `nli_batch_size` (default 64), `similarity_top_k` (default 50). Progress is printed every `nli_progress_every_pairs` pairs with throughput and ETA.
 
-## ANN Backend Selection (FAISS)
+Choosing:
 
-- Install FAISS (optional): `uv sync --extra ml` (pip fallback: `python -m pip install -r requirements-ml.txt`).
-- CLI override: `--backend=faiss` to force FAISS recall for `--method=nli`.
-- Settings default: `similarity_backend = 'faiss'` to prefer FAISS when no `--backend` is specified.
-- Fallback: if FAISS is not installed or import fails, recall uses `bruteforce` automatically.
-- Verify: `uv run python mywi.py embedding check` prints `FAISS: available` when detected.
-
-## Scalable Similarity (Large Lands)
-
-For large collections (hundreds of thousands to millions of paragraphs), prefer the LSH-based method and constrain search/output:
+- Up to about 50,000 paragraphs: `--method=cosine --threshold=0.85 --minrel=1`.
+- Beyond 100,000: `cosine_lsh` with `--lshbits=18–22`, `--topk=10–20`, `--threshold=0.85–0.90`, `--minrel=1–2`, `--maxpairs` of a few millions. Too many pairs: raise `--threshold` or `--lshbits`, lower `--topk`.
+- NLI: start with `--topk=6–10 --minrel=2 --maxpairs=20000`; tune `nli_batch_size` (32 to 96) and `nli_max_tokens` (384 to 512). For speed on CPU set `OMP_NUM_THREADS` and `nli_torch_num_threads` to the number of cores minus one.
 
 ```bash
-# LSH buckets + per-paragraph top-k + hard cap of total pairs
-uv run python mywi.py embedding similarity \
-  --name=MyResearchTopic \
-  --method=cosine_lsh \
-  --threshold=0.85 \
-  --lshbits=20 \
-  --topk=15 \
-  --minrel=1 \
-  --maxpairs=5000000
+uv run python mywi.py embedding similarity --name=LAND --method=cosine_lsh \
+  --lshbits=20 --topk=15 --threshold=0.88 --minrel=1 --maxpairs=5000000
+uv run python mywi.py embedding similarity --name=LAND --method=nli \
+  --backend=faiss --topk=8 --minrel=2 --maxpairs=20000
 ```
 
-- `--method=cosine_lsh`: Approximate search using random hyperplanes; reduces candidate pairs drastically.
-- `--lshbits`: Number of hyperplanes/bits (higher → finer buckets, e.g., 18–22).
-- `--topk`: Keep only the top-K neighbors per paragraph (limits per-source fanout).
-- `--threshold`: Cosine threshold; raising it reduces pair count.
-- `--minrel`: Filter paragraphs by expression relevance (skip low-value content).
-- `--maxpairs`: Hard cap on pairs written to DB. The best pairs are kept (identical paragraphs, then the highest scores for `cosine_lsh`, the closest pairs for `nli`), held in memory until the end of the run.
-
-Tuning suggestions:
-- Start with `--lshbits=20`, `--topk=10–20`, `--threshold=0.85`, `--minrel=1`.
-- If too many pairs, increase `lshbits`, raise `threshold`, or lower `topk`.
-
-## NLI Relations (ANN + Cross‑Encoder)
-
-Classify logical relations between paragraphs (entailment/paraphrase = 1, neutral = 0, contradiction = -1) using a two‑step pipeline: ANN recall then Cross‑Encoder NLI.
-
-Prerequisites (optional, installed only if you need NLI or faster ANN):
-```bash
-uv sync --extra ml   # Cross-Encoder NLI (sentence-transformers, transformers) + FAISS for faster ANN recall
-# pip fallback: python -m pip install -r requirements-ml.txt
-```
-
-Command example:
-```bash
-# --backend: bruteforce, or faiss if installed · --topk: candidates per paragraph from ANN
-# --minrel: optional relevance filter · --maxpairs: optional safety cap
-uv run python mywi.py embedding similarity --name=MyResearchTopic --method=nli --backend=bruteforce --topk=50 --minrel=1 --maxpairs=2000000
-```
-
-Settings touch-points:
-- `nli_model_name` (default: MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7)
-- `nli_batch_size` (default: 64)
-- `similarity_backend` ('bruteforce' | 'faiss')
-- `similarity_top_k` (default: 50)
-
-Quick recipes:
-- Exact cosine (small set):
-  ```bash
-  uv run python mywi.py embedding similarity --name=MyResearchTopic --method=cosine --threshold=0.85 --minrel=1
-  ```
-- Approx cosine (large set, no deps):
-  ```bash
-  uv run python mywi.py embedding similarity --name=MyResearchTopic --method=cosine_lsh --lshbits=20 --topk=15 --threshold=0.85 --minrel=1 --maxpairs=5000000
-  ```
-- ANN + NLI with FAISS:
-  ```bash
-  uv sync --extra ml
-  uv run python mywi.py embedding similarity --name=MyResearchTopic --method=nli --backend=faiss --topk=50 --minrel=1 --maxpairs=2000000
-  ```
-
-CSV export (pseudolinks):
-- `uv run python mywi.py land export --name=MyResearchTopic --type=pseudolinks`
-- Columns: `Source_ParagraphID, Target_ParagraphID, RelationScore, ConfidenceScore, Source_Text, Target_Text, Source_ExpressionID, Target_ExpressionID`
-
-Quick environment check:
-```bash
-uv run python mywi.py embedding check
-```
-
-Shows provider config, optional libs (faiss/sentence-transformers/transformers), and DB tables availability.
+Columns of the `pseudolinks` CSV: `Source_ParagraphID, Target_ParagraphID, RelationScore, ConfidenceScore, Method, Source_Text, Target_Text, Source_ExpressionID, Target_ExpressionID`.
 
 # Troubleshooting & repairing
 
@@ -2159,7 +1974,7 @@ sqlite3 data/mwi.db ".backup data/mwi.db.bak_$(date +%Y%m%d_%H%M%S)"
 
 ## Repair archive.org domain attributions
 
-Older crawls sometimes attached `archive.org` (or `web.archive.org`) as the `domain` of an `Expression` even when the actual content came from another host (the Wayback Machine fallback). Run the maintenance command below to re-attribute those expressions to the correct domain by re-parsing the archived URL:
+A crawl by an earlier version may have attached `archive.org` (or `web.archive.org`) as the `domain` of an `Expression` even when the actual content came from another host (the Wayback Machine fallback). Run the maintenance command below to re-attribute those expressions to the correct domain by re-parsing the archived URL:
 
 ```bash
 # Preview only — list affected expressions, write nothing
@@ -2179,7 +1994,7 @@ The full text index of the pages (`expression_fts`, migration 018) follows `expr
 uv run python mywi.py db reindex
 ```
 
-The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `0` when the check fails. Replaying it changes nothing. It reads every page: about a minute for 100 000 pages, as for the migration. On PostgreSQL it also makes the table of the vectors again (see *PostgreSQL corpora*).
+The verb recreates the table and its triggers when they are missing, rebuilds the index from title, standfirst and text of every page, checks it against the pages and prints their count; it exits `1` when the check fails. Replaying it changes nothing. It reads every page. On PostgreSQL it also makes the table of the vectors again (see *PostgreSQL corpora*).
 
 ## Remove, restore and purge pages
 
@@ -2365,8 +2180,7 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   column where SQLite reads a number (`2020.10`), a row whose page is gone. A table
   or a column that is not of this program is named there with its number of rows;
   its values stay in the source. Views, indexes and triggers you added are not
-  copied. Two gigabytes took four minutes one way and
-  two the other on a laptop.
+  copied. 
 - **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file,
   which also takes a corpus that waits for `db migrate`. The copy of the
   `.mwipg` file alone saves nothing. A `pg_dump` of one schema carries the table of the
@@ -2438,28 +2252,15 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 - **Word**: Normalized vocabulary.
 - **LandDictionary**: Many-to-many Land/Word.
 - **Domain**: Unique website/domain.
-- **Expression**: Individual URL/page. Extra columns added by recent migrations:
-  - `html` (TEXT, nullable) — raw HTML preserved when `--fullhtml=TRUE` is in effect (migration `007`).
-  - `seorank` (TEXT, nullable) — raw SEO Rank API JSON payload (migration `006`).
-  - `validllm` (`oui`/`non`/null) and `validmodel` (OpenRouter model slug) — bulk LLM verdict (migration `005`).
+- **Expression**: Individual URL/page. Notable columns:
+  - `html` (TEXT, nullable) — raw HTML preserved when `--fullhtml=TRUE` is in effect.
+  - `seorank` (TEXT, nullable) — raw SEO Rank API JSON payload.
+  - `validllm` (`oui`/`non`/null) and `validmodel` (OpenRouter model slug) — bulk LLM verdict.
 - **ExpressionLink**: Directed link between Expressions.
 - **Media**: Images, videos, audio in Expressions.
 - **Paragraph / ParagraphEmbedding / ParagraphSimilarity**: Paragraph store, embeddings, and semantic links (pseudolinks).
 - **Tag**: Hierarchical tags.
 - **TaggedContent**: Snippets tagged in Expressions.
-
-### Main Workflows
-
-- **Project Bootstrap**: `uv run python mywi.py db setup`
-- **Media Analysis**: `uv run python mywi.py land medianalyse --name=LAND_NAME [--depth=DEPTH] [--minrel=MIN_RELEVANCE] [--missing] [--limit=N] [--path=NUMBERS_FILE]`
-- **Land Life-Cycle**: Create, add terms, add URLs, crawl, extract readable, export, clean/delete.
-- **SEO Rank Enrichment**: `uv run python mywi.py land seorank --name=LAND [--limit N] [--depth D] [--force]`
-- **Domain Processing**: `uv run python mywi.py domain crawl`
-- **Tag Export**: `uv run python mywi.py tag export`
-- **Heuristics Update**: `uv run python mywi.py heuristic update [--land=X] [--html] [--fetch-missing --limit=N]`
-- **Embeddings & Similarity**:
-  - Generate: `uv run python mywi.py embedding generate --name=LAND [--limit N] [--maxtexts N]`
-  - Similarity: `uv run python mywi.py embedding similarity --name=LAND [--threshold 0.85] [--method cosine]`
 
 ### Implementation Notes
 
@@ -2473,29 +2274,6 @@ mywi.py  →  mwi/cli.py  →  mwi/controller.py  →  mwi/core.py & mwi/export.
 
 Key variables in `settings.py`:
 - `data_location`, `user_agent`, `parallel_connections`, `default_timeout`, `archive`, `heuristics`.
-
-#### Embeddings configuration
-- `embed_provider`: 'fake' (local deterministic) or 'http'
-- Providers supported: `fake`, `http`, `openai`, `mistral`, `gemini`, `huggingface`, `ollama`
-- `embed_api_url`: URL for generic HTTP provider (POST {"model": name, "input": [texts...]})
-- `embed_model_name`: model label stored alongside vectors
-- `embed_batch_size`: batch size when calling the provider
-- `embed_timeout`: seconds the provider has to answer one request (default 120), the loading of a local model included
-- `embed_min_paragraph_chars` / `embed_max_paragraph_chars`: paragraph length bounds
-- `embed_similarity_threshold` / `embed_similarity_method`: similarity gate and method
-  
-Provider-specific keys:
-- OpenAI: `embed_openai_base_url` (default `https://api.openai.com/v1`), `embed_openai_api_key`
-- Mistral: `embed_mistral_base_url` (default `https://api.mistral.ai/v1`), `embed_mistral_api_key`
-- Gemini: `embed_gemini_base_url` (default `https://generativelanguage.googleapis.com/v1beta`), `embed_gemini_api_key` (sent in the `x-goog-api-key` header)
-- Hugging Face: `embed_hf_base_url` (default `https://api-inference.huggingface.co/models`), `embed_hf_api_key`
-- Ollama: `embed_ollama_base_url` (default `http://localhost:11434`)
-  
-Notes:
-- OpenAI/Mistral expect payload `{ "model": name, "input": [texts...] }` and return `{ "data": [{"embedding": [...]}, ...] }`.
-- Gemini uses `:batchEmbedContents` and returns `{ "embeddings": [{"values": [...]}, ...] }`.
-- Hugging Face accepts `{ "inputs": [texts...] }` and typically returns a list of vectors.
-- Ollama (local) does not batch: sequential calls to `/api/embeddings` with `{ "model": name, "prompt": text }`.
 
 #### Optional: OpenRouter Relevance Gate (AI yes/no filter)
 
@@ -2537,7 +2315,7 @@ Environment-configurable variables:
 - `MWI_OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`) — address of the API, read by every gate call; change it only for a compatible service or a local test double
 - `MWI_OPENROUTER_ISSUE_MODE` (default `false`) — global controversy-analysis mode for every gate call (`openrouter_issue_mode` in `settings.py`)
 
-Note: When disabled or not configured, the system behaves exactly as before.
+Disabled or not configured, no call is made.
 
 #### Bulk LLM Validation (yes/no)
 Validate relevance in bulk via OpenRouter and record the verdict in DB (`expression.validllm`, `expression.validmodel`).
@@ -2549,7 +2327,7 @@ uv run python mywi.py land llm validate --name=LAND [--limit N] [--force] [--iss
 
 Requirements:
 - In `settings.py`: set `openrouter_enabled=True`, and provide `openrouter_api_key` and `openrouter_model`.
-- If your DB is old: `uv run python mywi.py db migrate` (applies the pending migrations).
+- On a database of an earlier version: `uv run python mywi.py db migrate` (applies the pending migrations).
 
 `--issuecrawl` option:
 - `TRUE` (or bare) forces the gate into controversy-analysis mode for this run, `FALSE` into the standard prompt (both override the `openrouter_issue_mode` setting default). See [OpenRouter Relevance Gate](#optional-openrouter-relevance-gate-ai-yesno-filter).
@@ -2572,53 +2350,19 @@ Behavior:
 `--force` option:
 - Also includes expressions with an existing `"non"` verdict in the selection (does not include `"oui"`).
 
-#### SEO Rank enrichment
-
-The `land seorank` command enriches each expression with the raw SEO Rank API payload. Configure these keys in `settings.py` (or via environment variables):
-
-- `seorank_api_base_url`: Base endpoint (`MWI_SEORANK_API_BASE_URL`; `settings-example.py` ships `https://seo-rank.my-addr.com/api2/sr+fb`; absent or empty, `https://seo-rank.my-addr.com/api2/moz+sr+fb`).
-- `seorank_api_key`: Required API key (`MWI_SEORANK_API_KEY` overrides the default).
-- `seorank_timeout`: Request timeout in seconds (15 in the example; 30 when absent).
-- `seorank_request_delay`: Pause between calls to stay polite with the provider.
-- `seorank_max_retries` (3) and `seorank_retry_backoff` (2.0): tries per page and the backoff multiplier of the wait after a timeout or a network error; a `401`, `402` or `403` is never retried, and a run stops after 5 pages in a row without data.
-
-By default the command only targets expressions with `http_status = 200` and `relevance ≥ 1`; pass `--http=all` or `--minrel=0` to broaden the selection.
-
-Without a valid API key the command exits early. Use `--force` to refresh entries that already contain data in `expression.seorank`.
-
-The service takes the key in the path of the address it is asked (`BASE/KEY/URL`), and offers no other way. The engine masks it in every line and every error it prints; a proxy that logs addresses would still record it.
-
-#### SerpAPI bootstrap (`land urlist`)
-
-The `land urlist` command queries a SerpAPI search engine (Google by default;
-override with `--engine=bing|duckduckgo`) and pushes new URLs to a land.
-Configure the following values in `settings.py` or via environment
-variables:
-
-- `serpapi_api_key`: Required API key (`MWI_SERPAPI_API_KEY` overrides the default).
-- `serpapi_base_url`: Base endpoint (defaults to `https://serpapi.com/search`).
-- `serpapi_timeout`: HTTP timeout in seconds.
-
-Date filters (`--datestart`, `--dateend`, `--timestep`) are optional but must be
-provided as valid `YYYY-MM-DD` strings when used, and they require
-`--engine=google` or `--engine=duckduckgo`. The command sleeps between
-pages (`--sleep`) to avoid rate limits; set it to `0` for tests/mocks only.
-When a date range is provided (or when you add `--progress`), the CLI prints one
-line per window indicating the covered dates and how many URLs SerpAPI returned.
-
-### Testing (developer view)
-
-- Active suite: the numbered files `tests/test_NN_*.py` (inventory in [Test structure](#test-structure)).
-- Legacy smokes (`test_cli.py`, `test_core.py`, etc.) live under `tests/legacy/`. They **are** run by `make test`: `pytest.ini` sets `testpaths = tests` and pytest recurses. (This line claimed the opposite until 2026-09.)
-- Conftest in `tests/conftest.py` sets up an isolated corpus per test: a SQLite file in a temp directory or, with `MWI_TEST_ENGINE=postgresql`, a schema dropped afterwards.
-- See the full Make-target table in the [Testing](#testing) section above for entry points.
-
 ### Extending
 
-- Add export: implement `Export.write_<type>`, update controller.
-- Change language: pass `--lang` at land creation.
-- Add headers/proxy: edit `settings` or patch session logic.
-- Custom tags: use tag hierarchy, export flattens to paths.
+- Add an export type: implement `Export.write_<type>` in `mwi/export.py`, then list it in the controller.
+- Add a search provider: one module in `mwi/search/providers/` with a subclass of `BaseProvider` (`base.py`) that sets `name` and `monthly_quota`, reads its key from the environment then `settings.py` in `is_configured()`, and implements `async search(session, query, num, language)` returning `SearchResult` rows. On a quota or network failure it returns an empty list and sets `last_status` instead of raising; it does not follow a redirection that would carry the key. Register the class in `mwi/controller.py` (the two provider lists of the search controller) and test it with `aioresponses`.
+- Add headers or a proxy: edit `settings.py` or the session logic.
+
+### Contributing
+
+- Bugs and ideas: open an issue with the steps, the expected and observed result, your system and versions, and the full error.
+- Pull requests: fork, branch from the default branch, `uv sync`, add a test in `tests/test_NN_topic.py` for each change of behaviour.
+- Before sending: `make test`, `make lint`, `make lint-all` and `make typecheck`; CI blocks on all of them.
+- Dependencies: edit `pyproject.toml`, run `make lock`, and commit it with `uv.lock`, `requirements.txt` and `requirements-ml.txt`.
+- Style: PEP 8, lines of 100 characters at most, docstrings on public functions; update this README when a command changes.
 
 ## Subprocess call contract
 
@@ -2638,6 +2382,18 @@ that no test guards says so.
 | 8. Import effects, for every command but `--version`: the engine loads `settings.py`, creates `<data folder>/nltk_data` and adds it to the NLTK search path, downloads `punkt` and `punkt_tab` when they are missing (network), sets `SSL_CERT_FILE` when unset and replaces the default HTTPS context of the process with one built on `certifi`. Without the tokenizers it prints a warning and uses a fallback tokenizer. `--version` is answered before that import. | `mwi/core.py`, `mywi.py` | `tests/test_55_version.py::TestVersionOption::test_loads_neither_the_cli_nor_settings`; the other effects: not guarded |
 | 9. Every option is declared for every command: an option that the command does not read is accepted without an error and ignored (`land list --minrel=3` runs as `land list`). Only a name that no command declares is a usage error. | `mwi/cli.py` (`command_input`) | not guarded |
 | 10. Scripts outside the dispatch. `scripts/prune_malformed_links.py` and `scripts/reconstruct_domains.py` write a database without going through `mwi.py`: no cascade guard, no `PRAGMA optimize`, and for the first one no schema level check. `scripts/sqlite_recover.sh` forces a WAL checkpoint on its input. Run them by hand, on a copy, with no other writer. | `scripts/` | `tests/test_61_maintenance_scripts.py::TestPruneMalformedLinks::test_db_option_targets_the_given_file`; the rule itself: not guarded |
+
+---
+
+## Known limits
+
+- PostgreSQL is slower than a local SQLite file for some reads.
+- When a site serves the consent screen of YouTube in place of the video, that screen is what is kept as the text of the page.
+- Some anti-bot protections (Cloudflare Enterprise, for instance) resist the whole fetch cascade and the search engines.
+- Search providers may answer `429` after a few quick calls: the router records `quota_exceeded` and goes on with the others. It reads one page of results per provider, without pagination.
+- `search run` has no date filter.
+- The guard against local addresses and the certificate checks of the crawl have the limits described under [Crawl Land URLs](#1-crawl-land-urls).
+- Video and audio files are recorded but not measured.
 
 ---
 
