@@ -42,6 +42,13 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **On PostgreSQL, a phrase of a long page is found, as on SQLite.** The index
+  keeps 255 places of a word and counts none past 16 383: a phrase holding a word
+  repeated more often, or standing further, went unfound without a word. Its
+  pages are now read where the index cannot tell. **Every base needs `db migrate`**
+  (migration 019): on PostgreSQL it rewrites the table of the index from what it
+  holds, no page being read again, and searches wait meanwhile; on SQLite it
+  changes nothing.
 - **The prompt sent to the language model lists the terms of the land in a
   fixed order**, that of the dictionary. The query had none: a new index could
   have changed the prompt of a corpus.

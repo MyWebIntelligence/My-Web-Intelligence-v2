@@ -2329,8 +2329,9 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   carries one is stored with `U+FFFD` in its place, and a line says so.
 - **Search**: words in the Latin alphabet are cut and folded as in SQLite; Greek
   and Cyrillic lose more accents here, so a search finds a little more. A phrase
-  is not found past the 16,383rd word of a page. A page of more than a million
-  bytes of distinct words is findable by its start only, and a line says how much.
+  is found wherever it stands: where the index cannot tell, in a long page, its
+  text is read, which takes longer. A page of more than a million bytes of
+  distinct words is findable by its start only, and a line says how much.
 - **Vectors**: `embedding generate` keeps each vector as text on both engines. On a
   server that has [pgvector](https://github.com/pgvector/pgvector), a second table,
   `paragraph_vector`, follows them for the search of near passages, with an index

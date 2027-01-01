@@ -272,7 +272,8 @@ _TOKEN = re.compile(
     r"""|(?P<mark>\?)|:(?P<name>[A-Za-z_]\w*)|(?P<percent>%)"""
     r"""|(?P<same>(?i:\bIS(?P<other>\s+NOT)?)\s+(?=\?|:[A-Za-z_]))"""
     r"""|(?P<catalog>\bsqlite_master\b)|(?P<own>\b(?:json_each|lower)(?=\s*\())"""
-    r"""|(?P<match>\bexpression_fts\s+MATCH\s+(?P<query>\?|:[A-Za-z_]\w*))""",
+    r"""|(?P<match>\bexpression_fts\s+WHERE\s+expression_fts\s+MATCH\s+"""
+    r"""(?P<query>\?|:[A-Za-z_]\w*))""",
     re.DOTALL,
 )
 
@@ -300,7 +301,7 @@ def translate(statement: str, bound: bool) -> str:
             return match["text"].replace("%", "%%") if bound else match["text"]
         if match["match"]:
             mark = "%s" if match["query"] == "?" else f"%({match['query'][1:]})s"
-            return f"document @@ mwi_query({mark})"
+            return f"mwi_fts_search({mark}) AS expression_fts WHERE TRUE"
         if match["mark"]:
             return "%s"
         if match["name"]:

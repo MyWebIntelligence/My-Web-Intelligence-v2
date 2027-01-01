@@ -139,7 +139,7 @@ class TestRemove:
             'https://x.org/A', p['A'].id, 'Titre A')
         assert (entry.removed_by, entry.removed_by_name) == ('7', 'Ana')
         assert entry.expires_at - entry.removed_at == datetime.timedelta(30)
-        assert entry.schema_level.startswith('018')
+        assert entry.schema_level.startswith('019')
         # The three links of A wait for their other end, by address.
         assert m.RemovedLink.select().count() == 4  # 3 links + 1 similarity
         assert m.SearchResultLog.get().expression_id is None

@@ -2258,9 +2258,10 @@ uv run python mywi.py land list --db data/gilets_jaunes.mwipg
   qui en porte un est enregistrée avec `U+FFFD` à sa place, et une ligne le dit.
 - **Recherche** : les mots en alphabet latin sont coupés et ramenés sans accent
   comme sur SQLite ; le grec et le cyrillique perdent ici plus d'accents, et une
-  recherche trouve un peu plus. Une expression n'est plus trouvée après le
-  16 383e mot d'une page. Une page de plus d'un million d'octets de mots distincts
-  n'est trouvable que par son début, et une ligne dit combien.
+  recherche trouve un peu plus. Une expression est trouvée où qu'elle soit :
+  quand l'index ne peut pas le dire, dans une longue page, son texte est lu, ce
+  qui prend plus de temps. Une page de plus d'un million d'octets de mots
+  distincts n'est trouvable que par son début, et une ligne dit combien.
 - **Déplacer un corpus** : `db copy` crée un corpus neuf sur l'autre moteur, dans un
   sens comme dans l'autre, et laisse le premier tel quel :
 

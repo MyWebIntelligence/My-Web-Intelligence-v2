@@ -300,7 +300,7 @@ class TestMigratedData:
         _build_017(path, seed)
         _migrate(m, path)
 
-        assert _versions(path)[-1].startswith('018')
+        assert _versions(path)[-1].startswith('019')
         rows = m.DB.execute_sql(
             "SELECT expression_id, searchquery_id FROM expressionquery"
         ).fetchall()
