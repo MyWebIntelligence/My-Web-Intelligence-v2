@@ -1803,6 +1803,7 @@ worth copying here.
 | `test_89` | `db copy` between the engines: round trip of every table, rejected values written down, nothing left by a copy that fails, same exports, progress to the last row |
 | `test_90` | Four commands at once in one PostgreSQL corpus: domains and words created once, collection of four lands together |
 | `test_91` | Vectors: the comparison by blocks gives the pairs and scores of the one by one; on PostgreSQL the derived table follows, is made again, and is done without when pgvector is missing |
+| `test_92` | PostgreSQL: the phrases of long pages give the pages of SQLite; a corpus made before receives them by `db migrate`, no page read again |
 | `test_77` | `settings check`: each provider as a double on the loopback address, one request per check, refusals, limits, silence, closed port and unreadable answers named, no key printed, no database opened, nobody asked by `settings show` and `search check` |
 
 Older smoke tests (`test_cli.py`, `test_core.py`, etc.) live in `tests/legacy/` and are kept for reference; `make test` runs them too.
@@ -2330,8 +2331,10 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
 - **Search**: words in the Latin alphabet are cut and folded as in SQLite; Greek
   and Cyrillic lose more accents here, so a search finds a little more. A phrase
   is found wherever it stands: where the index cannot tell, in a long page, its
-  text is read, which takes longer. A page of more than a million bytes of
-  distinct words is findable by its start only, and a line says how much.
+  text is read, which takes longer. A word of more than 2,047 bytes is not
+  indexed: the words on each side of it may pass for a phrase. A page of more
+  than a million bytes of distinct words is findable by its start only, and a
+  line says how much.
 - **Vectors**: `embedding generate` keeps each vector as text on both engines. On a
   server that has [pgvector](https://github.com/pgvector/pgvector), a second table,
   `paragraph_vector`, follows them for the search of near passages, with an index

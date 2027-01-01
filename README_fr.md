@@ -1823,6 +1823,7 @@ trop souvent pour valoir la peine d'être recopiés ici.
 | `test_70` | Traitements du texte : `land consolidate --ids` (sélection exacte, refus, pertinence et son indicateur de péremption), `--merge` fermé, échecs d'extraction comptés (réponse d'erreur de Mercury comprise), une page marquée avant tout texte extraite et une page protégée avec texte jamais réécrite sous les trois stratégies, la correspondance de `land normalize` écrite après l'opération, les renommages vers la corbeille refusés, la recherche Wayback coupée par `crawl_fallback_archive_org`, textes et positions d'extraits gardés par les trois verbes |
 | `test_88` | Adaptateur PostgreSQL : valeurs, erreurs, verrous, traduction du SQL, création d'un corpus, plein texte ; rien sans `MWI_TEST_PG_DSN` |
 | `test_89` | `db copy` entre les moteurs : aller-retour de chaque table, valeurs refusées consignées, rien ne reste d'une copie qui échoue, mêmes exports |
+| `test_92` | PostgreSQL : les expressions des longues pages donnent les pages de SQLite ; un corpus créé avant les reçoit par `db migrate`, sans relire de page |
 
 Les anciens smoke tests (`test_cli.py`, `test_core.py`, etc.) se trouvent dans `tests/legacy/` et sont conservés à titre de référence ; `make test` les exécute aussi.
 
@@ -2260,8 +2261,10 @@ uv run python mywi.py land list --db data/gilets_jaunes.mwipg
   comme sur SQLite ; le grec et le cyrillique perdent ici plus d'accents, et une
   recherche trouve un peu plus. Une expression est trouvée où qu'elle soit :
   quand l'index ne peut pas le dire, dans une longue page, son texte est lu, ce
-  qui prend plus de temps. Une page de plus d'un million d'octets de mots
-  distincts n'est trouvable que par son début, et une ligne dit combien.
+  qui prend plus de temps. Un mot de plus de 2 047 octets n'est pas indexé :
+  les mots qui l'entourent peuvent passer pour une expression. Une page de plus
+  d'un million d'octets de mots distincts n'est trouvable que par son début, et
+  une ligne dit combien.
 - **Déplacer un corpus** : `db copy` crée un corpus neuf sur l'autre moteur, dans un
   sens comme dans l'autre, et laisse le premier tel quel :
 
