@@ -398,9 +398,14 @@ def test_a_copy_asked_to_end_leaves_nothing(corpus, pg_corpus, tmp_path, sent):
 
     before = files()
 
+    # A suite run as a detached job ignores SIGINT and SIGHUP, and the copy
+    # would inherit that: it starts with the usual reactions instead.
+    heard = ('import signal; signal.signal(signal.SIGINT, signal.default_int_handler); '
+             'signal.signal(signal.SIGHUP, signal.SIG_DFL)')
+
     def ended(source, target):
-        found = subprocess.run([sys.executable, '-c', STOPPED % sent, '--db', source, '--to',
-                                target], capture_output=True, text=True, timeout=60)
+        found = subprocess.run([sys.executable, '-c', heard + STOPPED % sent, '--db', source,
+                                '--to', target], capture_output=True, text=True, timeout=60)
         assert found.returncode == 1, found.stderr
         assert 'stopped by %s' % sent in found.stdout
 

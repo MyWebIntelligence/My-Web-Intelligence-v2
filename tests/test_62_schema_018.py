@@ -527,7 +527,7 @@ class TestExclusion:
 
     def test_a_removed_address_is_not_added_again(self, corpus):
         m, land, _domain, _page = corpus
-        core = pytest.importorskip("mwi.core")
+        from mwi import core
         m.RemovedExpression.create(
             land=land, url='https://example.org/gone', original_id=9,
             removed_at='2026-12-16 10:00:00', expires_at='2027-01-15 10:00:00',
@@ -540,7 +540,7 @@ class TestExclusion:
 
     def test_the_exclusion_holds_for_its_land_only(self, corpus):
         m, land, _domain, _page = corpus
-        core = pytest.importorskip("mwi.core")
+        from mwi import core
         other = m.Land.create(name='autre', description='d')
         m.RemovedExpression.create(
             land=land, url='https://example.org/gone', original_id=9,
