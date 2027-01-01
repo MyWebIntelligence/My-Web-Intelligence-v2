@@ -359,10 +359,17 @@ class Cursor:
         self._names: tuple[str, ...] = ()
         #: Rows computed here (PRAGMA) instead of read from the server.
         self._given: list[tuple[Any, ...]] | None = None
+        self._closed = False
+
+    def _check_open(self) -> None:
+        """A closed cursor is not read: the driver and the rows computed here would answer."""
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed cursor.")
 
     # -- execution
 
     def execute(self, statement: str, parameters: Any = None) -> Cursor:
+        self._check_open()
         self.connection._check_open()
         self._given = None
         word = statement.lstrip()[:12].upper()
@@ -387,6 +394,7 @@ class Cursor:
         return self
 
     def executemany(self, statement: str, parameters: Iterable[Any]) -> Cursor:
+        self._check_open()
         self.connection._check_open()
         self._given = None
         self._names = ()
@@ -400,6 +408,7 @@ class Cursor:
         return Row(self._names, values) if self.connection.row_factory else values
 
     def fetchone(self) -> Any:
+        self._check_open()
         if self._given is not None:
             return self._shape(self._given.pop(0)) if self._given else None
         if self._raw.description is None:
@@ -417,6 +426,7 @@ class Cursor:
         return rows
 
     def fetchall(self) -> list[Any]:
+        self._check_open()
         if self._given is not None:
             values, self._given = self._given, []
         elif self._raw.description is None:
@@ -448,6 +458,7 @@ class Cursor:
         raise sqlite3.NotSupportedError("write INSERT ... RETURNING id, which both engines accept")
 
     def close(self) -> None:
+        self._closed = True
         self._raw.close()
 
 

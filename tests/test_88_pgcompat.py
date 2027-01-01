@@ -402,6 +402,18 @@ class TestOpening:
         caller.execute("COMMIT")
         caller.close()
 
+    @pytest.mark.parametrize("statement", ["SELECT 1", "PRAGMA foreign_keys"])
+    def test_a_closed_cursor_answers_as_that_of_sqlite(self, corpus, statement):
+        cursor = corpus.execute(statement)
+        cursor.close()
+        cursor.close()
+        for ask in (cursor.fetchone, cursor.fetchall, cursor.fetchmany, lambda: next(cursor),
+                    lambda: list(cursor), lambda: cursor.execute(statement),
+                    lambda: cursor.executemany("SELECT ?", [(1,)])):
+            with pytest.raises(sqlite3.ProgrammingError,
+                               match=r"^Cannot operate on a closed cursor\.$"):
+                ask()
+
     def test_a_server_that_proves_nothing_never_gets_the_password_in_clear(self):
         """Any machine that answers at the address could ask for it."""
         said = []
