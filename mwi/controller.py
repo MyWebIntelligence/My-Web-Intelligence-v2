@@ -2860,7 +2860,8 @@ class EmbeddingController:
         Returns:
             int: 1 if generation completed successfully, 0 if land not found,
                 if 'maxtexts' is no count, if a setting of the provider cannot
-                be used, or if its answer does not come or cannot be used.
+                be used, if its answer does not come or cannot be used, or if
+                passages wait for a vector and none was received.
 
         Notes:
             Uses the embedding provider specified in settings (fake, http,
@@ -2896,6 +2897,19 @@ class EmbeddingController:
             print('The vectors already computed are kept: run the command again to go on.')
             return 0
         print(f"Paragraphs created: {created_p}, embeddings created: {created_e}")
+        # Nothing new while passages wait: the provider gave no vector at all.
+        # Asked only then, and passage by passage: a list of all that have one
+        # is read again for each passage once it no longer fits in memory.
+        if not created_e:
+            kept = model.ParagraphEmbedding.select(model.ParagraphEmbedding.paragraph).where(
+                (model.ParagraphEmbedding.paragraph == model.Paragraph.id)
+                & (model.ParagraphEmbedding.embedding != '[]'))
+            missing = (model.Paragraph.select().join(model.Expression)
+                       .where((model.Expression.land == land) & ~fn.EXISTS(kept)).count())
+            if missing:
+                print(f'[embedding generate] no vector received, {missing} passage(s) '
+                      'without one')
+                return 0
         return 1
 
     @staticmethod
