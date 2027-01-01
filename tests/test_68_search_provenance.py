@@ -1,4 +1,4 @@
-"""Search provenance and dated queries in the history (C4c, X2).
+"""Search provenance and dated queries in the history.
 
 `search run` writes the providers asked for, the launch time and one
 `expressionquery` row per stored result, prints the query id and the count
@@ -467,7 +467,7 @@ def test_report_hook_counts_the_pages_served(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# X14: found_at is naive UTC, whatever the host's time zone
+# Found_at is naive UTC, whatever the host's time zone
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -518,7 +518,7 @@ class TestFoundAtIsUtc:
 
 
 # ---------------------------------------------------------------------------
-# X15: one lookup of the SerpAPI key, MWI_SERPAPI_API_KEY as the last source
+# One lookup of the SerpAPI key, MWI_SERPAPI_API_KEY as the last source
 # ---------------------------------------------------------------------------
 
 def _only_mwi_serpapi_key(controller, monkeypatch):

@@ -1,11 +1,7 @@
-"""A12 - the CI workflow must exist, be versioned, and run tools that exist.
+"""The CI workflow must exist, be versioned, and run tools that exist.
 
-`.gitignore` starts with `.*/`, which ignores `.github/` — so no workflow has
-EVER been committed (`git log --all -- .github` is empty), while
-`JOSS_Conformite` claimed "CI/CD ✅ tests.yml", `pyproject.toml` referenced
-`tests.yml` and the README pointed at `.github/workflows/`. The local `ci.yml`
-also ran `ruff`, which is not in the project at all (`uv.lock` has no ruff, and
-the 2026-06-24 decision was explicitly "Ruff dropped, keep flake8").
+A workflow that `.gitignore` would ignore is never run, and one that calls a
+tool absent from `uv.lock` fails: the project is checked with flake8, not Ruff.
 
 These are contract tests on the YAML as text, deliberately without pyyaml:
 adding a dependency to check a config file is a poor trade, and a regex over
@@ -52,7 +48,7 @@ class TestWorkflowExists:
         assert _workflows(), "no workflow under .github/workflows/"
 
     def test_no_workflow_invokes_ruff(self):
-        """Ruff was explicitly dropped in favour of flake8 (2026-06-24)."""
+        """Ruff was explicitly dropped in favour of flake8."""
         for path in _workflows():
             assert 'ruff' not in _uncommented(path), (
                 "%s still invokes ruff, which is not a project dependency"
@@ -124,7 +120,7 @@ class TestWorkflowsAreVersioned:
         if probe.returncode != 0:
             pytest.skip("git unavailable")
         for name in ('.any-tool/rules/testing.md', 'docs/.any-tool/notes.md',
-                     '_interne/notes.md', 'docs/_interne/notes.md'):
+                     '_local/notes.md', 'docs/_local/notes.md'):
             res = _git('check-ignore', '-v', '--no-index', name)
             if res.returncode == 128:
                 pytest.skip("git cannot inspect this tree")
@@ -134,7 +130,8 @@ class TestWorkflowsAreVersioned:
     def test_no_other_hidden_folder_is_readmitted(self):
         rules = (REPO_ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
         assert [r for r in rules if r.startswith('!')] == [
-            '!.github/', '!.env.example', '!/data/.gitkeep']
+            '!.gitignore', '!.dockerignore', '!.env.example', '!.github/',
+            '!.flake8', '!.python-version', '!/README.md']
 
 
 class TestActionsAreFixed:
@@ -154,7 +151,7 @@ class TestNoStaleWorkflowReference:
 
     def test_documentation_does_not_reference_tests_yml(self):
         """`tests.yml` is removed; nothing should still point at it."""
-        targets = ['README.md', 'CONTRIBUTING.md', 'pyproject.toml']
+        targets = ['README.md', 'pyproject.toml']
         offenders = []
         for rel in targets:
             path = REPO_ROOT / rel

@@ -1,4 +1,4 @@
-"""Recodage des liens à quatre juges — moteur leaf (sprint recode-links, 2026-07-07).
+"""Recodage des liens à quatre juges — moteur leaf.
 
 Tire *n* arêtes de l'ensemble **fullhtml** ``A = body ∪ raw-only`` (frame gelé
 ``*_pageslinksfullhtml.csv``), ré-extrait la localisation DOM des arêtes raw-only
@@ -6,32 +6,31 @@ depuis ``expression.html``, et fait recoder chaque arête sur **deux axes
 orthogonaux** par **trois juges-LLM** indépendants par axe (panel de record :
 qwen3.7-max, gemini-3.1-flash-lite, minimax-m3) :
 
-- **AXE 1 — LIEU** : ``LINKFUNC`` fin → ``MACRO``-6 (prompt P-LOC, B.5 purgé de
+- **AXE 1 — LIEU** : ``LINKFUNC`` fin → ``MACRO``-6 (prompt P-LOC, purgé de
   toute charge « corps / réseau de controverse / retenu-éliminé »).
 - **AXE 2 — CITATION** : ``CIT_ACT`` ∈ {1, 0, INDET} (prompt P-CIT, réécrit,
   location-orthogonal, deux voies : référent déterminé OU passerelle topique).
 
-Sortie : un CSV **46 colonnes (schéma v2, 12/09/2026)** : les 9 colonnes utiles de
+Sortie : un CSV **46 colonnes (schéma v2)** : les 9 colonnes utiles de
 ``_pageslinksfullhtml`` renommées en tête (``source_page_id``, ``in_body_mwi``…), la
 strate ``body_extraction_mwi``, les votes ``judgeN_place_*`` / ``judgeN_cites*``, le
 pré-codeur ``rule_place_*``, le consensus ``panel_*`` et les preuves, plus deux
 sidecars (manifeste JSON, stats). Grammaire ``<qui>_<axe>_<quoi>`` (axes ``place`` =
-LIEU, ``cites`` = ACTE ; suffixe ``_mwi`` = mécanique hérité de l'export). Historique :
-nettoyage 10/07/2026 (49 col., slot j4 / ``ref_target`` / ``cit_type`` / INDET retirés,
-``review`` gradué 0/1/2) ; v2 12/09/2026 (renommage, ``Weight``/``source_id``/``target_id``
-retirés). Les anciens CSV v1 restent relisibles (``to_v2``). CSV non-quoté.
+LIEU, ``cites`` = ACTE ; suffixe ``_mwi`` = mécanique hérité de l'export).
+``review`` est gradué 0/1/2.
+Les anciens CSV v1 restent relisibles (``to_v2``). CSV non-quoté.
 
 Contraintes :
 
 - Module **leaf** : importe ``model``, ``link_context``, ``llm_openrouter``,
   ``link_precode`` — **jamais** ``core`` (évite le cycle d'import).
-- Trois opérationnalisations distinctes de la citation, JAMAIS confondues
-  (sprint §6/C5) : ``in_body_mwi`` (ex-``citation`` : mécanique, appartenance-corps
+- Trois opérationnalisations distinctes de la citation, JAMAIS confondues :
+  ``in_body_mwi`` (ex-``citation`` : mécanique, appartenance-corps
   héritée de l'export) ≠ ``cites_from_place`` (ex-``cit_derived`` : Régime 1, dérivé
   de P-LOC) ≠ ``panel_cites`` (ex-``citation_consensus`` : Régime 2, juge-citation
   indépendant, LA mesure de H1).
 - La récupération DOM des arêtes raw-only réplique l'**échelle 3 clés** de
-  l'export (correctif C1) : ``lookup_link_info`` n'en a que 2 (exact + relâché),
+  l'export : ``lookup_link_info`` n'en a que 2 (exact + relâché),
   on ajoute le 3e palier ``host_path`` sur le dommap. Parseur **lxml d'abord**
   (aligné sur ``extract_all_links`` de l'export), fallback ``html.parser``.
 """
@@ -68,7 +67,7 @@ def load_frame(csv_path: str) -> List[dict]:
     """Charge le frame ``_pageslinksfullhtml.csv`` (option a, recommandée).
 
     Tri canonique par (Source, Target) entiers — le tirage RNG est sensible à
-    l'ordre (sprint §4.1).
+    l'ordre.
     """
     with open(csv_path, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -101,15 +100,15 @@ def draw(frame: List[dict], seed, n_elim: int, n_ret: int) -> List[dict]:
     (weightbody==1).
 
     **``n <= 0`` (ou ``n >= |strate|``) → TOUTE la strate** (pas de limite = tout
-    le fichier, demande utilisateur 08/07). Sinon, tirage seedé avec deux RNG
+    le fichier). Sinon, tirage seedé avec deux RNG
     **indépendants** par strate (changer ``n_ret`` ne perturbe pas le tirage
-    éliminés — sprint §4.1).
+    éliminés).
 
     **Tirages EMBOÎTÉS (préfixe stable)** : on tire une permutation fixe de la
     strate (seedée) et on en prend les ``n`` premiers → l'échantillon à ``n=1000``
     est un SOUS-ENSEMBLE de celui à ``n=1500``. On peut donc coder 1000 puis
     étendre à 1500 avec ``--resume`` : les 1000 premiers sont réutilisés, seuls
-    les 500 nouveaux sont codés (demande utilisateur 08/07).
+    les 500 nouveaux sont codés.
     """
     import random
     elim = [r for r in frame if str(r["weightbody"]) == "0"]
@@ -135,7 +134,7 @@ def draw(frame: List[dict], seed, n_elim: int, n_ret: int) -> List[dict]:
 # =====================================================================
 def _make_soup_lxml_first(html: str):
     """Parse HTML en **lxml d'abord** (aligné sur ``extract_all_links`` de
-    l'export, correctif C1), fallback ``html.parser``. None si tout échoue.
+    l'export), fallback ``html.parser``. None si tout échoue.
     """
     if not html:
         return None
@@ -169,7 +168,7 @@ def build_source_dommap(html: str, source_url: str):
 
 def resolve_dominfo(dommap, hp_index, target_url):
     """Résout ``target_url`` contre le dommap via l'échelle **3 clés** : exact →
-    relâché (``lookup_link_info``) → host_path (palier ajouté, correctif C1).
+    relâché (``lookup_link_info``) → host_path (palier ajouté).
     None sur miss.
     """
     if dommap is None:
@@ -200,7 +199,7 @@ def assemble_evidence(edge: dict, *, dom_row: Optional[Tuple] = None,
     """Assemble l'évidence d'une arête.
 
     - **body** (``weightbody==1``) : ``dom_row = (context, dom, dom_html)`` lu
-      d'``ExpressionLink``. ``dom`` NULL → chemin INDET (correctif C10).
+      d'``ExpressionLink``. ``dom`` NULL → chemin INDET.
     - **raw-only** (``weightbody==0``) : résolution DOM 3 clés contre le dommap
       de la source (``dommap``/``hp_index``) ; ``context`` = ``block_text``.
       dommap None (html manquant/illisible) ou résolution ratée → INDET.
@@ -234,7 +233,7 @@ def assemble_evidence(edge: dict, *, dom_row: Optional[Tuple] = None,
     f = build_f(dom, dom_html, context, src_url, tgt_url,
                 src_domain=src_domain, tgt_domain=tgt_domain)
     f["is_external"] = is_external          # le domain_id du frame fait autorité
-    precode_res = precode(f)                 # 4e ancre déterministe de LOCATION (§5.6)
+    precode_res = precode(f)                 # 4e ancre déterministe de LOCATION
 
     anchor = f["anchor"]
     return {
@@ -251,7 +250,7 @@ def assemble_evidence(edge: dict, *, dom_row: Optional[Tuple] = None,
 
 
 # =====================================================================
-# 4. Prompts P-LOC (B.5 purgé) et P-CIT (sprint §5.2)
+# 4. Prompts P-LOC et P-CIT
 # =====================================================================
 def _project_block(project_meta: dict) -> str:
     return (
@@ -263,7 +262,7 @@ def _project_block(project_meta: dict) -> str:
 
 
 def build_ploc_prompt(ev: dict) -> str:
-    """P-LOC — juge-LOCATION. B.5 **purgé** (correctif C6) : aucune mention de
+    """P-LOC — juge-LOCATION. **purgé** : aucune mention de
     « corps du texte » / « réseau de controverse » / « retenu-éliminé ». Verdict
     de **pur lieu** (structurel), le roll-up MACRO garde RECO=RECO.
     """
@@ -320,9 +319,9 @@ def build_ploc_prompt(ev: dict) -> str:
 
 
 def build_pcit_prompt(ev: dict, project_meta: dict) -> str:
-    """P-CIT — juge-CITATION (B.6 réécrit, sprint §5.2). Location-orthogonal ;
+    """P-CIT — juge-CITATION (réécrit). Location-orthogonal ;
     deux voies (référent déterminé OU passerelle topique) ; verdict sur le GESTE
-    de l'inscription, jamais sur l'identité de la cible (correctif C2). Ne reçoit
+    de l'inscription, jamais sur l'identité de la cible. Ne reçoit
     JAMAIS le code LINKFUNC.
     """
     return (
@@ -478,10 +477,10 @@ def judge_location(ev: dict, model_slug: str, budget: Optional[_Budget] = None,
         return None
     code = str(obj.get("code", "")).strip().upper()
     status = str(obj.get("status", "")).strip().upper()
-    # On ne valide QUE le code (spec §5.3 : « code ∈ set codebook »). Le status du
+    # On ne valide QUE le code (« code ∈ ensemble des codes »). Le status du
     # juge n'est PAS validé : il est recalculé de façon déterministe par status_of()
     # en agrégation et n'est jamais émis par juge dans le CSV. P-LOC a été purgé des
-    # définitions M/C/A (C6) ; rejeter sur status jetterait des verdicts valides
+    # définitions M/C/A ; rejeter sur status jetterait des verdicts valides
     # (juge manquant → review forcé, κ dégradé systématiquement).
     if code not in FINE_CODES:
         return None
@@ -541,7 +540,7 @@ def _strict_majority(values: list) -> Tuple[Optional[str], int]:
 
 def aggregate(loc_verdicts: List[Optional[dict]], cit_verdicts: List[Optional[dict]],
               n_judges: int = 4) -> dict:
-    """Consensus à **majorité stricte** (sprint §5.3) : ≥ 3/4 à panel complet,
+    """Consensus à **majorité stricte** : ≥ 3/4 à panel complet,
     ≥ 2/3 si un juge manque, 2-2 → NOMAJ + routage humain. Manquant exclu du
     dénominateur, ``cit=INDET`` exclu de la base 0/1.
     """
@@ -581,11 +580,11 @@ def aggregate(loc_verdicts: List[Optional[dict]], cit_verdicts: List[Optional[di
     cit_all = [v["cit"] for v in cit_p]
     cit_agree = _modal(cit_all)[1]
 
-    # --- review : compte GRADUÉ 0/1/2 des axes sans majorité stricte (nettoyage
-    # 10/07/2026). review = (localisation sans majorité) + (citation sans majorité) :
-    # 0 = les deux tranchés ; 1 = un seul axe contesté ; 2 = les deux. Remplace
-    # l'ancien binaire, qui flaggait aussi juge manquant, INDET et confiance < 0,90
-    # (≈ 50 % des lignes) — trop bruyant. Le n_judges n'entre plus dans review.
+    # --- review : compte GRADUÉ 0/1/2 des axes sans majorité stricte.
+    # review = (localisation sans majorité) + (citation sans majorité) :
+    # 0 = les deux tranchés ; 1 = un seul axe contesté ; 2 = les deux. Un drapeau
+    # binaire qui marquerait aussi juge manquant, INDET et confiance faible serait
+    # trop bruyant. Le n_judges n'entre pas dans review.
     review = (1 if loc_majority == 0 else 0) + (1 if cit_majority == 0 else 0)
     return {
         "linkfunc_fine": linkfunc_fine, "macro": macro, "ref_target": ref_target,
@@ -599,8 +598,8 @@ def aggregate(loc_verdicts: List[Optional[dict]], cit_verdicts: List[Optional[di
 
 def _indet_aggregate(n_judges: int) -> dict:
     """Agrégat d'un cas INDET (miss) — aucun juge, zéro appel. review=2 (les deux
-    axes sans majorité). NB : depuis le nettoyage 10/07/2026, les lignes INDET ne
-    sont PLUS écrites dans la table livrée (comptées dans manifest.misses_indet)."""
+    axes sans majorité). NB : les lignes INDET ne
+    sont PAS écrites dans la table livrée (comptées dans manifest.misses_indet)."""
     return {
         "linkfunc_fine": "INDET", "macro": "", "ref_target": "",
         "cit_derived": "", "citation_consensus": "INDET", "cit_type": "",
@@ -626,7 +625,7 @@ def code_one_edge(ev: dict, judges: List[str], project_meta: dict,
 
 
 # =====================================================================
-# 7. Schéma CSV v2 (12/09/2026) et construction de ligne
+# 7. Schéma CSV v2 et construction de ligne
 # =====================================================================
 # Colonnes du frame MWI (export ``*_pageslinksfullhtml.csv``) telles que LUES en entrée.
 FRAME_COLS = ["Source", "Target", "Weight", "weightbody", "weighthtml", "citation",
@@ -640,7 +639,7 @@ FRAME_COLS = ["Source", "Target", "Weight", "weightbody", "weighthtml", "citatio
 # ``cites`` ne désigne JAMAIS autre chose que l'acte jugé ; ``in_body_mwi`` JAMAIS autre
 # chose que la localisation mécanique. Le 2×2 de H1 = body_extraction_mwi × panel_cites.
 # Retirées du schéma v1 : ``Weight`` (toujours vide), ``source_id``/``target_id``
-# (doublons de Source/Target). Décision du 12/09/2026.
+# (doublons de Source/Target).
 FRAME_OUT = {"Source": "source_page_id", "Target": "target_page_id",
              "weightbody": "count_in_body", "weighthtml": "count_in_page",
              "citation": "in_body_mwi",
@@ -649,9 +648,9 @@ FRAME_OUT = {"Source": "source_page_id", "Target": "target_page_id",
 STRATUM_COL = "body_extraction_mwi"          # eliminated (hors corps) / retained (corps)
 SRC_COL, TGT_COL = "source_page_id", "target_page_id"
 
-# Panel de record = 3 juges (judge1 qwen, judge2 gemini, judge3 minimax). Nettoyage
-# 10/07/2026 : slot j4 réservé, ``ref_target`` et ``cit_type`` retirés de la table
-# livrée (ref_target reste calculé en interne : il alimente cit_derived via status_of).
+# Panel de record = 3 juges (judge1 qwen, judge2 gemini, judge3 minimax). La table livrée
+# ne porte ni ``ref_target`` ni ``cit_type`` (ref_target reste calculé en interne :
+# il alimente cit_derived via status_of).
 N_JUDGES = 3
 
 # Clés internes de ``aggregate`` (API testée, stable) → colonnes v2 de la table livrée.
@@ -683,7 +682,7 @@ def csv_header() -> List[str]:
                "human_place_group", "human_cites"])
 
 
-# Schéma v1 (49 col., 10/07/2026) → v2 : relecture d'anciens CSV (``--resume``).
+# Schéma v1 (49 col.) → v2 : relecture d'anciens CSV (``--resume``).
 LEGACY_DROP = ("Weight", "source_id", "target_id")
 LEGACY_RENAME = {
     "Source": "source_page_id", "Target": "target_page_id",
@@ -845,8 +844,8 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
                seed=42, n_elim: int = 1000, n_ret: int = 300, minrel: int = 1,
                max_calls: int = 0, retries: int = 3, max_workers: int = 0,
                resume: bool = False, frame_rows: Optional[List[dict]] = None) -> int:
-    """Chemin d'exécution primaire du sprint. Requiert ``model.DB`` déjà initialisé
-    (le runner ``03_code_links.py`` fait ``model.DB.init(<mwi.db>)``).
+    """Chemin d'exécution primaire. Requiert ``model.DB`` déjà initialisé
+    (l'appelant fait ``model.DB.init(<mwi.db>)``).
 
     - Écriture INCRÉMENTALE (flush tous les 10) : un run interrompu laisse un CSV
       partiel valide.
@@ -859,7 +858,7 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
       anciennes formulations sous-estimaient la charge d'un facteur 2,7 et
       se contredisaient l'une l'autre.
 
-    Écrit : ``out_path`` (CSV §6), ``out_path``+``.manifest.json``,
+    Écrit : ``out_path`` (CSV), ``out_path``+``.manifest.json``,
     ``out_path``+``.stats.txt``. Retourne le nombre total d'arêtes dans le CSV.
     """
     frame = frame_rows if frame_rows is not None else load_frame(csv_path)
@@ -876,8 +875,8 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
     header = csv_header()
     rows: List[dict] = list(existing)
 
-    # --- Phase A : évidence (thread principal — SQLite mono-connexion, séquentiel).
-    # Toute la DB est drainée ICI ; la Phase B ne fait QUE du HTTP (thread-safe).
+    # --- Évidence (thread principal — SQLite mono-connexion, séquentiel).
+    # Toute la DB est drainée ICI ; la seconde passe ne fait QUE du HTTP (thread-safe).
     prepared: List[Tuple[dict, dict]] = []
     for edge in todo:
         sid, tid = int(edge["Source"]), int(edge["Target"])
@@ -908,7 +907,7 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
             to_code = to_code[:cap]
             budget_stopped = True
 
-    # --- Phase B : codage LLM CONCURRENT (W arêtes en vol) + écriture au fil de l'eau.
+    # --- Codage LLM CONCURRENT (W arêtes en vol) + écriture au fil de l'eau.
     workers = max_workers or 16
     total = len(to_code)                                 # INDET non écrites (cf. infra)
     # On n'ajoute à la suite QUE si l'en-tête du fichier est déjà celui qu'on
@@ -956,7 +955,7 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
     skipped = 0
     try:
         # INDET (incodables) : comptées dans manifest.misses_indet mais PAS écrites
-        # dans la table livrée (nettoyage 10/07/2026 — table = liens codables seuls).
+        # dans la table livrée (table = liens codables seuls).
         if to_code:
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 futs = [ex.submit(_task, e, ev) for e, ev in to_code]
@@ -989,7 +988,7 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
         f.close()
 
     # Réécriture TRIÉE (Source,Target) en fin de run complet, atomique (tmp+replace).
-    # L'append de Phase B est en ordre d'achèvement ; un run interrompu laisse ce
+    # L'ajout de la seconde passe est en ordre d'achèvement ; un run interrompu laisse ce
     # partiel valide (rechargé par --resume). Le tri final ne s'applique qu'à un run
     # mené à terme.
     try:
@@ -1004,7 +1003,6 @@ def code_links(csv_path: str, out_path: str, *, judges: List[str], project_meta:
         print("[link_coding] tri final ignoré (%s) — CSV en ordre d'achèvement" % exc)
 
     manifest = {
-        "sprint": "recode-links 2026-07-07",
         "schema": "v2-46col-2026-09-12",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "frame_csv": csv_path, "frame_sha256": _sha256(csv_path) if csv_path else "",

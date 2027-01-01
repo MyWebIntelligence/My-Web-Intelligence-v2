@@ -1,4 +1,4 @@
-"""Sprint validate-update: consolidate respects/refreshes LLM verdicts, and the
+"""Consolidate respects/refreshes LLM verdicts, and the
 LLM gate supports a stricter "controversy analysis" prompt (--issuecrawl /
 settings.openrouter_issue_mode), with English prompts that state the project's
 language.
@@ -64,7 +64,7 @@ def _consolidate_ns(core, name, llm='false', issuecrawl=False):
 
 
 class TestConsolidateRespectsLlmVerdict:
-    """R1 — consolidate must respect a stored validllm='non' (the bug)."""
+    """Consolidate must respect a stored validllm='non' (the bug)."""
 
     def test_consolidate_keeps_zero_when_validllm_non(self, fresh_db):
         core = fresh_db["core"]
@@ -91,7 +91,7 @@ class TestConsolidateRespectsLlmVerdict:
 
     def test_consolidate_llm_flag_unconfigured_still_runs(self, fresh_db):
         # --llm=true but OpenRouter disabled (network_safe_settings) → consolidate
-        # must still succeed and R1 must still apply.
+        # must still succeed and consolidation must still apply.
         core = fresh_db["core"]
         model = fresh_db["model"]
         controller = fresh_db["controller"]
@@ -106,7 +106,7 @@ class TestConsolidateRespectsLlmVerdict:
 
 
 class TestConsolidateLlmRevalidate:
-    """R2 — consolidate --llm=true re-runs the OpenRouter gate."""
+    """consolidate --llm=true re-runs the OpenRouter gate."""
 
     def test_revalidate_non_sets_validllm_and_zero(self, fresh_db, monkeypatch):
         from mwi import llm_openrouter
@@ -149,7 +149,7 @@ class TestConsolidateLlmRevalidate:
 
 
 class TestIssueModeThreading:
-    """R3 — issue mode reachable via settings default and per-command flag."""
+    """Issue mode reachable via settings default and per-command flag."""
 
     def test_gate_issue_mode_defaults_to_settings(self, fresh_db, monkeypatch):
         import settings
@@ -233,7 +233,7 @@ class TestIssueModeThreading:
 
 
 class TestIssuePrompts:
-    """R4 — English prompts that state the project language; issue variant."""
+    """English prompts that state the project language; issue variant."""
 
     def _land_and_expr(self, fresh_db):
         model = fresh_db["model"]

@@ -1,4 +1,4 @@
-"""Vectors under a budget, pairs of one run, no invented relation (C4h).
+"""Vectors under a budget, pairs of one run, no invented relation.
 
 `embedding generate --limit` bounds the pages split, never the texts sent: a first lot
 of ten pages paid for the whole land. `--maxtexts` bounds what is sent. A computation

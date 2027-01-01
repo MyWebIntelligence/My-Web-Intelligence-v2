@@ -1,5 +1,5 @@
-"""Defects closed before 2.0.0: media settings that had no effect, exports,
-the cap on similarity pairs, and the deletion of a search query.
+"""Media settings, exports, the cap on similarity pairs, and the deletion of a
+search query.
 """
 import asyncio
 import csv

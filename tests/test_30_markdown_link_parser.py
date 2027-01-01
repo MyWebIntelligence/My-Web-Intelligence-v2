@@ -1,15 +1,15 @@
-"""Unit tests for the unified markdown link parser (sprint EXTRACTLINKS-2026-06).
+"""Unit tests for the unified markdown link parser.
 
 Locks the contract of ``mwi.link_context.iter_markdown_link_tokens`` /
 ``extract_markdown_links`` (and the ``core.extract_md_links`` wrapper) against
 the two bug families found by the audits of a research corpus:
 
-- Family A — URL corruption: A1 greedy overflow, A2 paren truncation,
-  A3 autolink blindness, A4 image contamination.
-- Family B — relative-link blindness ([text](/path) silently lost).
+- URL corruption: greedy overflow, paren truncation, autolink blindness,
+  image contamination.
+- relative-link blindness ([text](/path) silently lost).
 
 Plus the hardened ``core.is_crawlable`` (extension tested on the path, not the
-whole URL). All 18 cases come from the sprint Annexe B (real audit data).
+whole URL). All 18 cases come from real data.
 """
 
 import pytest
@@ -22,35 +22,35 @@ SAFELINK = ("https://gcc02.safelinks.protection.outlook.com/?url=https%3A%2F%2F"
             "nist.gov%2Fai&data=05%7C01%7C&reserved=0")
 
 
-# --- Annexe B: the 18 reference cases (md, base_url, expected) ---------------
-ANNEXE_B = [
-    # 1 — A1 simple: trailing bare "(2020)" must not be swallowed
+# --- The 18 reference cases (md, base_url, expected) ---------------
+REFERENCE_CASES = [
+    # 1 — overflow simple: trailing bare "(2020)" must not be swallowed
     ("[ArXiv](http://arxiv.org/abs/2011.02395)(2020)", None,
      ["http://arxiv.org/abs/2011.02395"]),
-    # 2 — A1 multi: only the bracketed DOI link, no overflow merge
+    # 2 — overflow multi: only the bracketed DOI link, no overflow merge
     ("...PMC6963795/)[[DOI](https://doi.org/10.3390/jintelligence7040023)]",
      None, ["https://doi.org/10.3390/jintelligence7040023"]),
-    # 3 — A2: balanced wikipedia parens preserved
+    # 3 — parens: balanced wikipedia parens preserved
     ("[x](https://en.wikipedia.org/wiki/Runaround_(story))", None,
      ["https://en.wikipedia.org/wiki/Runaround_(story)"]),
-    # 4 — A2: IPOL_STU(2020) balanced parens preserved
+    # 4 — parens: IPOL_STU(2020) balanced parens preserved
     ("[x](https://www.europarl.europa.eu/thinktank/en/document/IPOL_STU(2020))",
      None, ["https://www.europarl.europa.eu/thinktank/en/document/IPOL_STU(2020)"]),
-    # 5 — A3: autolink <url>
+    # 5 — autolink: autolink <url>
     ("final <https://perma.cc/54M5-V8YB>, see above", None,
      ["https://perma.cc/54M5-V8YB"]),
-    # 6 — A4: image excluded
+    # 6 — image: image excluded
     ("![logo](https://site.org/img/logo.png)", None, []),
     # 7 — title with double quote
     ('[doc](https://a.org/p "Titre")', None, ["https://a.org/p"]),
     # 8 — nominal
     ("[clean](https://example.org/article)", None,
      ["https://example.org/article"]),
-    # 9 — Family B: relative link resolved against base
+    # 9 — relative links: relative link resolved against base
     ("[Article 57](/en/ai-act/article-57)",
      "https://ai-act-service-desk.ec.europa.eu/en/ai-act-explorer",
      ["https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-57"]),
-    # 10 — Family B retro-compat: relative dropped without base
+    # 10 — relative links retro-compat: relative dropped without base
     ("[Article 57](/en/ai-act/article-57)", None, []),
     # 11 — case-sensitive path preserved
     ("[x](https://site.com/Runaround_CamelCase)", None,
@@ -58,11 +58,11 @@ ANNEXE_B = [
     # 14 — mixed image + real link
     ("![img](https://a.org/x.png) then [real](https://b.org/y)", None,
      ["https://b.org/y"]),
-    # 15 — A1 monster: long single token (no space) kept whole
+    # 15 — overflow monster: long single token (no space) kept whole
     (f"[x]({SAFELINK})", None, [SAFELINK]),
-    # 16 — A4 empty alt image excluded
+    # 16 — image empty alt image excluded
     ("![](https://a.org/logo.png)", None, []),
-    # 17 — Family B relative "../"
+    # 17 — relative links relative "../"
     ("[r](../article/5)", "https://artificialintelligenceact.eu/article/1",
      ["https://artificialintelligenceact.eu/article/5"]),
     # 18 — adjacent links
@@ -74,8 +74,8 @@ ANNEXE_B = [
 class TestExtractMarkdownLinks:
     """link_context.extract_markdown_links — the resolving public API."""
 
-    @pytest.mark.parametrize("md,base,expected", ANNEXE_B)
-    def test_annexe_b_cases(self, md, base, expected):
+    @pytest.mark.parametrize("md,base,expected", REFERENCE_CASES)
+    def test_reference_cases(self, md, base, expected):
         assert link_context.extract_markdown_links(md, base) == expected
 
     # 12 — legacy compat: bracketed link kept, bare paren ignored
@@ -96,7 +96,7 @@ class TestExtractMarkdownLinks:
             "[mail](mailto:foo@bar.com)") == []
 
     def test_ftp_autolink_accepted_by_parser(self):
-        # ftp passes the parser gate (filtered later by is_crawlable; §12 n.3).
+        # ftp passes the parser gate (filtered later by is_crawlable).
         assert link_context.extract_markdown_links(
             "<ftp://ftp.x.org/pub/file>") == ["ftp://ftp.x.org/pub/file"]
 
@@ -109,7 +109,7 @@ class TestExtractMarkdownLinks:
             "Plain text, no links here at all.") == []
 
     def test_bare_quote_in_url_not_truncated(self):
-        # Regression (review BLOCKER): a literal quote inside the destination
+        # Regression: a literal quote inside the destination
         # is a legal URL char, not a title marker — must NOT truncate.
         assert link_context.extract_markdown_links(
             '[s](https://a.org/find?q="cats")') == ['https://a.org/find?q="cats"']
@@ -214,7 +214,7 @@ class TestIsCrawlableHardened:
 
 
 class TestMarkdownImageTokens:
-    """A04 - one reader for image destinations, shared by crawl/consolidate/Mercury.
+    """One reader for image destinations, shared by crawl/consolidate/Mercury.
 
     Three divergent regexes used to read image URLs (core crawl, core
     extract_medias, readable_pipeline). The crawl one,

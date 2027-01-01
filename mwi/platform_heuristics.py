@@ -1,4 +1,4 @@
-"""Per-platform domain-resolution heuristics (sprint-heuristique).
+"""Per-platform domain-resolution heuristics.
 
 PLATFORM_HEURISTICS maps a host suffix to a resolution rule:
 

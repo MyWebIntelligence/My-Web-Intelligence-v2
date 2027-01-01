@@ -8,14 +8,13 @@
 # Makefile, pour qu'un développeur puisse rejouer EXACTEMENT ce que la CI
 # bloque : `make lint`.
 #
-# Ce que ce workflow bloque (décision D-7 du 2026-09-18, étendue le 2026-09-19) :
+# Ce que ce workflow bloque :
 #   - la suite de tests (Python 3.10, 3.11 et 3.12), et la même sur PostgreSQL ;
 #   - `make lint` (`flake8 --select=E9,F63,F7,F82` : syntaxe invalide, nom non
 #     défini, comparaison impossible) et `make lint-all` (flake8 complet), sous 3.12 ;
 #   - `make typecheck` (mypy), sous 3.10, le plancher qu'il vérifie.
 #
-# Ruff a été écarté du projet le 2026-06-24 au profit de flake8 ; l'ancienne
-# version de ce fichier l'appelait encore alors qu'il n'est pas dans uv.lock.
+# Le projet utilise flake8, pas Ruff, qui n'est pas dans uv.lock.
 
 name: CI
 
@@ -42,8 +41,8 @@ jobs:
   # --- Lint : sur la version la PLUS RÉCENTE supportée ----------------------
   # flake8 ne rend pas le même verdict selon l'interpréteur qui l'exécute :
   # depuis Python 3.12 (PEP 701) le tokeniseur émet des jetons à l'intérieur des
-  # champs `{…}` d'une f-string, que pycodestyle inspecte enfin. Mesuré le
-  # 2026-09-19 : `flake8 mwi/` rendait 0 sur un venv 3.11 et 10 sur un 3.12, sur
+  # champs `{…}` d'une f-string, que pycodestyle inspecte enfin. Mesuré :
+  # `flake8 mwi/` rendait 0 sur un venv 3.11 et 10 sur un 3.12, sur
   # le même code. On lint donc sur la plus récente, qui voit le plus.
   lint:
     name: Lint (flake8)
@@ -74,7 +73,7 @@ jobs:
       - name: Lint (classe bugs)
         run: make lint
 
-      # BLOQUANT depuis le 2026-09-19 (390 -> 0 le 2026-09-18, lot L16).
+      # BLOQUANT.
       # Un acquis qu'on ne verrouille pas se reperd.
       - name: Lint complet
         run: make lint-all
@@ -110,7 +109,7 @@ jobs:
       - name: Synchroniser l'environnement (base + dev, gelé sur uv.lock)
         run: uv sync --locked
 
-      # BLOQUANT depuis le 2026-09-19 (215 -> 0 le 2026-09-18, décision D-16).
+      # BLOQUANT.
       - name: Typage (mypy)
         run: make typecheck
 

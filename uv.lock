@@ -2052,6 +2052,7 @@ dependencies = [
     { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scikit-learn", version = "1.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "trafilatura" },
+    { name = "urllib3" },
 ]
 
 [package.optional-dependencies]
@@ -2098,6 +2099,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.2" },
     { name = "trafilatura", specifier = ">=2.0.0" },
     { name = "transformers", marker = "extra == 'ml'", specifier = ">=4.40" },
+    { name = "urllib3", specifier = ">=2.0" },
 ]
 provides-extras = ["ml"]
 

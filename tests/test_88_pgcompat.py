@@ -11,7 +11,9 @@ import struct
 import threading
 import time
 import traceback
+from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from mwi import controller, pgcompat, postgresql
@@ -58,6 +60,10 @@ def land(corpus):
     corpus.execute("INSERT INTO domain (id, name, created_at) VALUES (1, 'a.fr', ?)",
                    ("2026-01-01 00:00:00",))
     return corpus
+
+
+def _lost(*_):
+    raise psycopg.OperationalError("the connection is lost")
 
 
 class TestTranslation:
@@ -401,6 +407,67 @@ class TestOpening:
         assert not caller.in_error
         caller.execute("COMMIT")
         caller.close()
+
+    @pytest.mark.parametrize("statement", ["SELECT 1", "PRAGMA foreign_keys"])
+    def test_a_closed_cursor_answers_as_that_of_sqlite(self, corpus, statement):
+        cursor = corpus.execute(statement)
+        cursor.close()
+        cursor.close()
+        for ask in (cursor.fetchone, cursor.fetchall, cursor.fetchmany, lambda: next(cursor),
+                    lambda: list(cursor), lambda: cursor.execute(statement),
+                    lambda: cursor.executemany("SELECT ?", [(1,)])):
+            with pytest.raises(sqlite3.ProgrammingError,
+                               match=r"^Cannot operate on a closed cursor\.$"):
+                ask()
+
+    def test_a_commit_of_a_failed_transaction_on_a_lost_server(self, corpus):
+        corpus.execute("BEGIN")
+        with pytest.raises(sqlite3.Error):
+            corpus.execute("SELECT 1 / 0")
+        with pgcompat.open_server(pgcompat.read_server("test")) as other:
+            other.execute("SELECT pg_terminate_backend(%s::integer, 5000)", (corpus.raw.info.backend_pid,))
+        with pytest.raises(sqlite3.OperationalError) as lost:
+            corpus.execute("COMMIT")
+        assert pgcompat.is_unavailable(lost.value)
+
+    @pytest.mark.parametrize("statement", ["BEGIN IMMEDIATE", "UPDATE t SET a = 1"])
+    def test_a_server_lost_before_the_rollback_of_a_failure(self, statement):
+        """The error of the ROLLBACK is one of sqlite3 too."""
+        cursor = SimpleNamespace(execute=_lost, description=None)
+        info = SimpleNamespace(transaction_status=pgcompat.TransactionStatus.IDLE)
+
+        def execute(sent):
+            if sent == "ROLLBACK":
+                _lost()
+            info.transaction_status = pgcompat.TransactionStatus.INTRANS
+            if statement == "BEGIN IMMEDIATE":
+                _lost()
+
+        raw = SimpleNamespace(cursor=lambda: cursor, execute=execute, info=info)
+        with pytest.raises(sqlite3.OperationalError) as lost:
+            pgcompat.Connection(raw, "s").execute(statement)
+        assert pgcompat.is_unavailable(lost.value)
+
+    @pytest.mark.parametrize(("text", "said"), [
+        ('[]', 'has no "servers" object'),
+        ('{"servers": []}', 'has no "servers" object'),
+        ('{"format": 1}', 'has no "servers" object'),
+        ('{"servers": {"x": []}}', "x: its entry is not an object"),
+        ('{"servers": {"x": 5}}', "x: its entry is not an object"),
+        ('{"servers": {"x": {"hots": "h", "db": "d"}}}', "x: unknown key: 'db', 'hots'"),
+    ])
+    def test_a_file_of_servers_badly_formed_is_said(self, tmp_path, text, said):
+        servers = tmp_path / "s.json"
+        servers.write_text(text)
+        with pytest.raises(pgcompat.DescriptorError, match=said):
+            pgcompat.read_server("x", servers)
+
+    def test_what_the_api_keeps_beside_a_server_is_not_sent(self, tmp_path):
+        servers = tmp_path / "s.json"
+        servers.write_text(json.dumps({"format": 1, "servers": {"x": {
+            "host": "h", "label": "l", "origin": "created", "state": "ready", "reason": None,
+            "created_at": "2026-01-01T00:00:00+00:00"}}}))
+        assert pgcompat.read_server("x", servers) == {"host": "h"}
 
     def test_a_server_that_proves_nothing_never_gets_the_password_in_clear(self):
         """Any machine that answers at the address could ask for it."""

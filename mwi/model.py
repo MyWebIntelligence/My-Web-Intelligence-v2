@@ -42,14 +42,14 @@ SQLITE_PRAGMAS: dict[str, Any] = {
     # NORMAL (1), not OFF (0). Under WAL, NORMAL is the documented minimum:
     # OFF leaves the file open to corruption on a power loss or an OS crash,
     # and this database usually lives inside a cloud-sync mount. Measured on
-    # APFS (2026-09-19): 20 000 batched inserts 0.59 -> 0.69 s, 2 000
+    # APFS: 20 000 batched inserts 0.59 -> 0.69 s, 2 000
     # individual commits 0.19 -> 0.32 s — +65 us per save(), against the
     # 50-5000 ms of the network fetch that precedes it.
     'synchronous': 1,
     # How long a write waits for another writer before failing with
     # "database is locked", in milliseconds. Declared rather than left to
-    # the driver: the connection already waited 5000 ms (measured
-    # 2026-11-26, peewee 4.1.0 connecting with its default timeout of 5 s),
+    # the driver: the connection already waited 5000 ms (measured:
+    # peewee 4.1.0 connecting with its default timeout of 5 s),
     # but nothing in this file said so. A lock held longer than that fails
     # the write; see `is_lock_error` for how the commands report it.
     'busy_timeout': 5000,
@@ -300,7 +300,7 @@ class Expression(BaseModel):
         fetch_method (CharField): Strategy that provided the HTML for this
             expression — one of 'aiohttp', 'curl_cffi', 'playwright',
             'archive_org'. NULL when not yet crawled or pre-cascade. Used
-            for auditing the fallback cascade (sprint-403). Maximum 32
+            for auditing the fallback cascade. Maximum 32
             characters, nullable.
 
     Notes:
@@ -338,7 +338,7 @@ class Expression(BaseModel):
     validmodel = CharField(max_length=100, null=True)
     # seorank persists the raw JSON payload returned by the SEO Rank API for the URL
     seorank = TextField(null=True)
-    # fetch_method records which strategy supplied the HTML (sprint-403 cascade audit)
+    # fetch_method records which strategy supplied the HTML
     fetch_method = CharField(max_length=32, null=True)
 
     class Meta:
@@ -374,7 +374,7 @@ class ExpressionLink(BaseModel):
             when the target expression is deleted.
         context (TextField): Markdown paragraph of the source readable that
             contains the link, truncated to settings.link_context_max_chars.
-            Nullable (sprint link-context, migration 012).
+            Nullable.
         dom (TextField): CSS-like path from the document root to the direct
             parent of the <a> tag (e.g. 'html > body > article.post > p').
             Nullable — NULL when the source HTML was not available.
@@ -404,17 +404,17 @@ class ExpressionLink(BaseModel):
 
     source = ForeignKeyField(Expression, backref='links_to', on_delete='CASCADE')
     target = ForeignKeyField(Expression, backref='linked_by', on_delete='CASCADE')
-    # sprint link-context (migration 012) — métadonnées de localisation du lien
+    # Migration 012 — métadonnées de localisation du lien
     context = TextField(null=True)
     dom = TextField(null=True)
     dom_html = TextField(null=True)
 
-    # sprint body-links (migration 014) — nature structurelle du lien.
+    # Migration 014 — nature structurelle du lien.
     # kind : zone du lien dans la page source, parmi body/nav/toc/reco/ref.
     #   Seul `body` appartient au reseau editorial. NULL (toutes les lignes
     #   anterieures a la migration 014) vaut `body` : on n'exclut jamais
     #   retroactivement une arete faute d'information.
-    # kind_rule : la regle qui a tranche, pour l'audit scientifique.
+    # kind_rule : la regle qui a tranche, pour la verification scientifique.
     # origin : la jambe d'extraction qui a vu le lien (md/html/both/raw).
     #   Distincte de `kind` a dessein : melanger provenance et zone rendrait
     #   l'invariant « retenu <=> kind == body » infalsifiable.
@@ -434,8 +434,8 @@ class Word(BaseModel):
         term (CharField): The original word form. Maximum 30 characters.
         lemma (CharField): The normalized/lemmatized form of the word.
             Maximum 30 characters.
-        lang (CharField): ISO 639-1 language code used to compute the lemma
-            (sprint-multilang, migration 011). The logical key is
+        lang (CharField): ISO 639-1 language code used to compute the lemma.
+            The logical key is
             (term, lang): the same term yields one Word row per language,
             each carrying the lemma stemmed for that language. Defaults to
             'fr' (all pre-migration rows were stemmed in French).
@@ -707,7 +707,7 @@ class Paragraph(BaseModel):
             Indexed for ordering.
         text (TextField): The actual paragraph text content.
         text_hash (CharField): SHA-256 hash of the text. Unique PER
-            EXPRESSION, never globally (A11/D-1): a paragraph is an
+            EXPRESSION, never globally: a paragraph is an
             OCCURRENCE on a page, not a globally-owned string. The global
             UNIQUE made the first page vectorised anywhere in the database own
             that text, so the same paragraph on two pages produced one row,
@@ -960,7 +960,7 @@ class SearchQuery(BaseModel):
     A SearchQuery records one invocation of `SearchRouter.search()` against
     a Land. It groups every URL returned by the configured providers and
     persists the runtime usage report (calls, errors, status) for
-    reproducibility — a JOSS requirement for academic web-data collection.
+    reproducibility: a published corpus must say how it was collected.
 
     Attributes:
         land (ForeignKeyField): Parent Land. Cascade deletes when the
@@ -1057,7 +1057,7 @@ class SearchResultLog(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Migration 018: phase C state, provenance, history and trash.
+# Migration 018: state, provenance, history and trash.
 #
 # Dates of these tables are UTC, stored in Peewee's text form. Columns marked
 # "API" are written by the API in plain SQL; the others by the engine only.
@@ -1237,7 +1237,7 @@ SCHEMA_018_MODELS = (ExpressionState, LandState, ExpressionText,
 # Peewee names its indexes itself, and a migration must give the very names
 # that `db setup` gives. Every statement is idempotent.
 SCHEMA_018_STATEMENTS = (
-    # Counts, facets and paging of the list of a land (C0b: count p95
+    # Counts, facets and paging of the list of a land (count p95
     # 144 ms -> 1.1 ms on 10 000 pages, once ANALYZE has run).
     'CREATE INDEX IF NOT EXISTS "expression_list" ON "expression"'
     ' ("land_id", "http_status", "relevance", "depth", "domain_id")',

@@ -551,6 +551,7 @@ class _PostgresqlTarget:
         self.connection.execute(
             'INSERT INTO expression_fts (rowid, document)'
             ' SELECT id, mwi_document(title, description, readable) FROM expression')
+        self.connection.execute('SELECT mwi_keep_folded()')
         for _, statement, table in self._indexes:
             try:
                 self.connection.execute(statement)
@@ -651,6 +652,15 @@ def _last_number(source: Any, table: _Table) -> int:
     return max(last, (row and row[0]) or 0)
 
 
+def _keep_level(source: Any, target: Any) -> None:
+    """A migration the source has not had is still to run on its copy."""
+    def applied(connection: Any) -> set[str]:
+        return {version for version, in connection.execute(
+            'SELECT version FROM schema_migrations').fetchall()}
+    for version in sorted(applied(target) - applied(source)):
+        target.execute('DELETE FROM schema_migrations WHERE version = ?', (version,))
+
+
 def _transfer(source: Any, target: Any, build: Any, notes: _Notes,
               settled: Callable[[Callable[[], None]], None], rows: dict[str, int]) -> None:
     connection = target.open()
@@ -661,6 +671,7 @@ def _transfer(source: Any, target: Any, build: Any, notes: _Notes,
     with ExitStack() as after_commit, model.DB.atomic('IMMEDIATE'):
         target.check()
         build()
+        _keep_level(source, connection)
         tables = {name: _Table(name, source, connection, typed) for name in _tables(connection)}
         for name in _tables(source):
             for column in tables[name].unknown if name in tables else ['']:

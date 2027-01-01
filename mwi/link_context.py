@@ -1,4 +1,4 @@
-"""Link-context helpers (sprint link-context, migration 012).
+"""Link-context helpers.
 
 Computes, for each ``<a href>`` of a page, the metadata stored on
 ``ExpressionLink``:
@@ -66,7 +66,7 @@ UrlIndex = Tuple[Dict[str, int], Dict[str, int], Dict[str, int]]
 class LinkDomInfo:
     """DOM-level metadata for one ``<a href>`` occurrence in a page.
 
-    The structural fields below (sprint body-links, T3) are what the link
+    The structural fields below are what the link
     classifier reads. They are counts, lengths and booleans -- never text.
     ``anchor_chars`` deliberately holds the LENGTH of the anchor text and not
     the text itself: storing the text is what makes a lexical rule easy to
@@ -79,7 +79,7 @@ class LinkDomInfo:
     dom: str                      # CSS path root -> parent of the <a>
     dom_html: Optional[str]       # outerHTML of the block ancestor, truncated
     block_text: Optional[str]     # text of the block ancestor, truncated
-    # --- structural features (sprint body-links T3) ---
+    # --- structural features ---
     anchor_chars: int = 0         # LENGTH of the anchor text, never the text
     anchor_index: int = 0         # rank among the anchors of the page
     anchor_total: int = 0
@@ -171,7 +171,7 @@ def _is_same_page(absolute: str, base_norm: Optional[str]) -> bool:
     (e.g. ``https://arxiv.org/html/2404.00600v2#S1``) collapses onto the
     source page once the fragment is stripped — it is in-page navigation, not
     an outbound hyperlink, and would otherwise flood the raw link network with
-    self-loops (audit: ~96% of the raw weight). The fragment is stripped
+    self-loops (about 96% of the raw weight). The fragment is stripped
     explicitly here, independently of the ``remove_anchor`` setting. A bare
     self-link (no fragment) is caught too. Never raises.
     """
@@ -261,8 +261,8 @@ def _resolve_href(href: Optional[str], base_url: str,
 
     Single definition of what counts as an outgoing hyperlink, shared by
     :func:`extract_link_dom_map`, :func:`extract_all_links` and
-    ``body_links.extract_body_links`` so the three can never drift apart
-    (sprint body-links, T2). Drops ``mailto:``/``javascript:``/``tel:``/
+    ``body_links.extract_body_links`` so the three can never drift apart.
+    Drops ``mailto:``/``javascript:``/``tel:``/
     ``data:``/``#``, anything that does not resolve to http(s), and same-page
     navigation written as an absolute URL plus a fragment.
     """
@@ -465,16 +465,16 @@ def extract_md_paragraph(markdown: Optional[str], url: Optional[str],
 
 
 # ---------------------------------------------------------------------------
-# Unified markdown link parser (sprint EXTRACTLINKS-2026-06)
+# Unified markdown link parser
 #
 # Single source of truth for extracting hyperlink targets from a markdown
 # body, shared by the three ExpressionLink write paths (crawl, consolidate,
 # readable pipeline). Replaces the legacy greedy ``core.extract_md_links``
-# regex which (A1) overflowed on the last ')' of a line, (A2) truncated
-# balanced parentheses, (A3) ignored ``<url>`` autolinks, (A4) leaked
-# ``![alt](url)`` images, and (B) dropped every relative ``[t](/path)`` link.
+# regex which overflowed on the last ')' of a line, truncated
+# balanced parentheses, ignored ``<url>`` autolinks, leaked
+# ``![alt](url)`` images, and dropped every relative ``[t](/path)`` link.
 #
-# Empirically validated against the 18 real cases of the sprint Annexe B
+# Empirically validated against the 18 real cases of the reference set
 # (two independent implementations converged); those cases are pinned in
 # tests/test_30_markdown_link_parser.py.
 # ---------------------------------------------------------------------------
@@ -491,7 +491,7 @@ def _read_url_token(s: str, start: int):
     Follows the depth of nested '(' so balanced parentheses of the URL are
     preserved; stops on whitespace or an unmatched ')' (which closes the
     markdown link). Returns ``(token, end_index)``. This single rule removes
-    both A1 (overflow) and A2 (truncation): no greedy ``[^\\s]*``, no naive
+    both overflow and truncation: no greedy ``[^\\s]*``, no naive
     trailing-paren strip.
 
     A CommonMark title (``[t](url "title")``) is separated from the
@@ -547,7 +547,7 @@ def _iter_markdown_inline_tokens(md_content: Optional[str], images: bool):
     """Shared scanner behind the link and image token readers.
 
     One reader, two filters: `images=False` yields inline-link and autolink
-    destinations, `images=True` yields image destinations. Before A04 three
+    destinations, `images=True` yields image destinations. Previously three
     divergent regexes read image URLs (crawl, extract_medias, Mercury) and
     each had its own corruption mode.
     """
@@ -656,7 +656,7 @@ def extract_markdown_links(md_content: Optional[str],
 
 
 # ---------------------------------------------------------------------------  #
-# Tolerant URL resolution — 3-key ladder (sprint dedup-selfloops)              #
+# Tolerant URL resolution — 3-key ladder              #
 # ---------------------------------------------------------------------------  #
 # Same ladder as the fullhtml export: exact normalize_url, then relaxed
 # (lowercase, no trailing slash), then host+path (scheme/www-insensitive).
@@ -694,7 +694,7 @@ def add_to_url_index(index: tuple, eid: int, url: str,
     ``rules`` freezes the normalization instead of reading the local
     configuration. The benchmark needs it: without it the index -- and
     therefore the measured metrics -- depend on the machine the bench runs
-    on (sprint body-links, T0). None keeps the historical behaviour.
+    on. None keeps the historical behaviour.
     """
     exact, relaxed, by_host_path = index
     try:

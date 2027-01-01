@@ -67,6 +67,10 @@ _RESERVED_SCHEMAS = frozenset({"public", "information_schema"})
 #: Keys of a server the driver receives as they are.
 _SERVER_KEYS = ("host", "port", "dbname", "user", "password", "sslmode", "sslrootcert")
 
+#: Keys the API keeps beside them for itself. Any other one is a mistake: dropped in
+#: silence, a misspelt ``host`` would lead to the server of this machine.
+_OWN_KEYS = ("label", "origin", "state", "reason", "created_at")
+
 _MAX_INT = 2**63 - 1
 
 #: Lock not obtained, deadlock, write conflict: try again later.
@@ -127,12 +131,23 @@ def read_server(server_id: str, servers_file: str | os.PathLike[str] | None = No
     if not source:
         raise DescriptorError(f"{SERVERS_FILE_VARIABLE} is not set: no PostgreSQL server is known")
     try:
-        servers = json.loads(Path(source).read_text(encoding="utf-8"))["servers"]
-        entry = servers[server_id]
-    except (OSError, ValueError, TypeError) as exc:
+        known = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise DescriptorError("the file of the PostgreSQL servers is unreadable") from exc
-    except KeyError as exc:
+    servers = known.get("servers") if isinstance(known, dict) else None
+    if not isinstance(servers, dict):
+        raise DescriptorError('the file of the PostgreSQL servers has no "servers" object')
+    try:
+        entry = servers[server_id]
+    except KeyError as exc:  # The cause tells the API that the server was forgotten.
         raise DescriptorError(f"PostgreSQL server unknown here: {server_id}") from exc
+    if not isinstance(entry, dict):
+        raise DescriptorError(f"PostgreSQL server {server_id}: its entry is not an object")
+    unknown = sorted(set(entry) - set(_SERVER_KEYS) - set(_OWN_KEYS))
+    if unknown:  # The names only: a value may be the password.
+        raise DescriptorError(
+            f"PostgreSQL server {server_id}: unknown key: {', '.join(map(repr, unknown))}"
+        )
     return {key: entry[key] for key in _SERVER_KEYS if entry.get(key) not in (None, "")}
 
 
@@ -257,7 +272,8 @@ _TOKEN = re.compile(
     r"""|(?P<mark>\?)|:(?P<name>[A-Za-z_]\w*)|(?P<percent>%)"""
     r"""|(?P<same>(?i:\bIS(?P<other>\s+NOT)?)\s+(?=\?|:[A-Za-z_]))"""
     r"""|(?P<catalog>\bsqlite_master\b)|(?P<own>\b(?:json_each|lower)(?=\s*\())"""
-    r"""|(?P<match>\bexpression_fts\s+MATCH\s+(?P<query>\?|:[A-Za-z_]\w*))""",
+    r"""|(?P<match>\bexpression_fts\s+WHERE\s+expression_fts\s+MATCH\s+"""
+    r"""(?P<query>\?|:[A-Za-z_]\w*))""",
     re.DOTALL,
 )
 
@@ -285,7 +301,7 @@ def translate(statement: str, bound: bool) -> str:
             return match["text"].replace("%", "%%") if bound else match["text"]
         if match["match"]:
             mark = "%s" if match["query"] == "?" else f"%({match['query'][1:]})s"
-            return f"document @@ mwi_query({mark})"
+            return f"mwi_fts_search({mark}) AS expression_fts WHERE TRUE"
         if match["mark"]:
             return "%s"
         if match["name"]:
@@ -359,10 +375,17 @@ class Cursor:
         self._names: tuple[str, ...] = ()
         #: Rows computed here (PRAGMA) instead of read from the server.
         self._given: list[tuple[Any, ...]] | None = None
+        self._closed = False
+
+    def _check_open(self) -> None:
+        """A closed cursor is not read: the driver and the rows computed here would answer."""
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed cursor.")
 
     # -- execution
 
     def execute(self, statement: str, parameters: Any = None) -> Cursor:
+        self._check_open()
         self.connection._check_open()
         self._given = None
         word = statement.lstrip()[:12].upper()
@@ -375,7 +398,7 @@ class Cursor:
             return self
         if word.startswith(("COMMIT", "END")) and self.connection.in_error:
             # The server would answer ROLLBACK without an error: the loss is said here.
-            self.connection.raw.execute("ROLLBACK")
+            self.connection._roll_back()
             raise sqlite3.OperationalError(
                 "the transaction had failed: nothing was written, it is rolled back"
             )
@@ -387,6 +410,7 @@ class Cursor:
         return self
 
     def executemany(self, statement: str, parameters: Iterable[Any]) -> Cursor:
+        self._check_open()
         self.connection._check_open()
         self._given = None
         self._names = ()
@@ -400,6 +424,7 @@ class Cursor:
         return Row(self._names, values) if self.connection.row_factory else values
 
     def fetchone(self) -> Any:
+        self._check_open()
         if self._given is not None:
             return self._shape(self._given.pop(0)) if self._given else None
         if self._raw.description is None:
@@ -417,6 +442,7 @@ class Cursor:
         return rows
 
     def fetchall(self) -> list[Any]:
+        self._check_open()
         if self._given is not None:
             values, self._given = self._given, []
         elif self._raw.description is None:
@@ -448,6 +474,7 @@ class Cursor:
         raise sqlite3.NotSupportedError("write INSERT ... RETURNING id, which both engines accept")
 
     def close(self) -> None:
+        self._closed = True
         self._raw.close()
 
 
@@ -576,7 +603,14 @@ class Connection:
             )
         except psycopg.Error as exc:
             if self.in_transaction:
-                self.raw.execute("ROLLBACK")
+                self._roll_back()
+            _fail(exc)
+
+    def _roll_back(self) -> None:
+        """``ROLLBACK`` after a failure: the server may be gone by then."""
+        try:
+            self.raw.execute("ROLLBACK")
+        except psycopg.Error as exc:
             _fail(exc)
 
     @contextmanager
@@ -595,7 +629,7 @@ class Connection:
                 self.raw.execute("COMMIT")
         except BaseException as exc:
             if alone and self.in_transaction:
-                self.raw.execute("ROLLBACK")
+                self._roll_back()
             if isinstance(exc, psycopg.Error):
                 _fail(exc)
             raise

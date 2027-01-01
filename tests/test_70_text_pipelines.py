@@ -1,14 +1,14 @@
-"""Text treatments steered from a corpus (C4e, Z3 to Z8, Z15).
+"""Text treatments steered from a corpus.
 
-`land consolidate --ids` recomputes the pages named and no other (Z3);
-`land readable --merge` takes one of three closed names (Z4) and counts the
-pages marked read without a text (Z5); `land readable` selects a protected
+`land consolidate --ids` recomputes the pages named and no other;
+`land readable --merge` takes one of three closed names and counts the
+pages marked read without a text; `land readable` selects a protected
 page that has no text yet, as the crawl does, and never rewrites a protected
-page that has one (Z8); the mapping of `land normalize` holds the operations
-done and no other (Z6), and a rename towards an address of the trash is
-refused and counted (Z7); the Wayback lookup of `land readable` honours
-`crawl_fallback_archive_org` (Z15). The last class checks what the
-counter-test of C4e rests on: what a researcher coded or corrected keeps its
+page that has one; the mapping of `land normalize` holds the operations
+done and no other, and a rename towards an address of the trash is
+refused and counted; the Wayback lookup of `land readable` honours
+`crawl_fallback_archive_org`. The last class checks what the
+counter-test rests on: what a researcher coded or corrected keeps its
 text and its excerpts through the three verbs. No network: the extraction
 is replaced, and no test reaches Mercury, archive.org or a model.
 """
@@ -127,7 +127,7 @@ def _readable(env, merge="smart_merge"):
 
 
 # ---------------------------------------------------------------------------
-# Z3: land consolidate --ids
+# Land consolidate --ids
 # ---------------------------------------------------------------------------
 
 class TestConsolidateIds:
@@ -233,7 +233,7 @@ class TestConsolidateIds:
 
 
 # ---------------------------------------------------------------------------
-# Z4: land readable --merge, closed values
+# Land readable --merge, closed values
 # ---------------------------------------------------------------------------
 
 class TestMergeClosed:
@@ -285,7 +285,7 @@ class TestMergeClosed:
 
 
 # ---------------------------------------------------------------------------
-# Z5: extraction failures, one line after the summary
+# Extraction failures, one line after the summary
 # ---------------------------------------------------------------------------
 
 class TestExtractionFailures:
@@ -319,7 +319,7 @@ class TestExtractionFailures:
     def test_an_extraction_without_a_text_is_a_failure(
             self, tland, monkeypatch, capsys):
         """A page marked read whose text stays empty is counted, as the
-        reading `text-status` counts it (review C4E-AB-2)."""
+        reading `text-status` counts it."""
         empty = _page(tland, "empty", fetched_at=_now())
         _extract_with(monkeypatch, {str(empty.url): ""})
 
@@ -333,7 +333,7 @@ class TestExtractionFailures:
 
 
 # ---------------------------------------------------------------------------
-# Z8: protected pages without a text are extracted
+# Protected pages without a text are extracted
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -502,7 +502,7 @@ class TestMarkedWithoutText:
 
 
 # ---------------------------------------------------------------------------
-# Z6 and Z7: the mapping of land normalize, the trash
+# The mapping of land normalize, the trash
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -597,8 +597,7 @@ class TestMappingAfterSuccess:
     def test_a_row_done_stays_in_the_file_when_the_run_breaks(
             self, tland, dedup_rules, tmp_path, monkeypatch):
         """Each row reaches the file once its operation is done: a run that
-        stops on an uncaught error keeps the merges it made (review
-        C4E-AB-1)."""
+        stops on an uncaught error keeps the merges it made."""
         m = tland["model"]
         first = _variants(tland, ["https://t.example/a",
                                   "http://www.t.example/a"])
@@ -633,7 +632,7 @@ class TestMappingAfterSuccess:
     def test_no_merge_into_a_winner_whose_promotion_failed(
             self, tland, dedup_rules, tmp_path, monkeypatch):
         """The winner keeps its variant address: a merge into it would map
-        a canonical address no page holds (review C4E-AB-3)."""
+        a canonical address no page holds."""
         m = tland["model"]
         winner, loser = _variants(tland, ["http://www.t.example/g",
                                           "http://t.example/g"])
@@ -729,7 +728,7 @@ class TestTrash:
     def test_an_address_of_the_trash_in_a_variant_form_is_refused(
             self, tland, dedup_rules, tmp_path, capsys, dry_run):
         """The trash keeps the raw address of the page removed: compared on
-        its normalized form (review C4E-AB-4)."""
+        its normalized form."""
         m = tland["model"]
         page, = _variants(tland, ["http://t.example/gone"])
         _trash(tland, "http://www.t.example/gone")
@@ -779,7 +778,7 @@ class TestTrash:
 
 
 # ---------------------------------------------------------------------------
-# Z5: an error answer of Mercury is a failure (found by the bench of C4e)
+# An error answer of Mercury is a failure
 # ---------------------------------------------------------------------------
 
 # What mercury-parser prints, exit code 0, for a page answering 404.
@@ -857,7 +856,7 @@ class TestMercuryErrorAnswer:
 
 
 # ---------------------------------------------------------------------------
-# Z15: the Wayback lookup of land readable honours the archive.org setting
+# The Wayback lookup of land readable honours the archive.org setting
 # ---------------------------------------------------------------------------
 
 class TestWaybackSetting:
@@ -912,7 +911,7 @@ class TestWaybackSetting:
 
 
 # ---------------------------------------------------------------------------
-# Counter-test guarantees (T03, T10)
+# Counter-test guarantees
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()

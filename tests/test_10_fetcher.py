@@ -1,6 +1,6 @@
 """Unit tests for the fetch pipeline (mwi.fetcher).
 
-Sprint-cloudflare Sprint 1 — locks the refactored fetch behavior so
+Locks the refactored fetch behavior so
 upcoming strategies (curl_cffi, Playwright HTML) can plug in without
 regressing the baseline.
 """
@@ -286,7 +286,7 @@ class TestFetchHtmlOrchestrator:
 
 
 # ---------------------------------------------------------------------------
-# default_chain: the archive.org fallback can be turned off (C4d, Y14)
+# default_chain: the archive.org fallback can be turned off
 # ---------------------------------------------------------------------------
 
 class TestDefaultChainArchiveOrgSetting:

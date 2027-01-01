@@ -603,14 +603,14 @@ def _build_orphan_graph(fresh_db):
 
 
 class TestLandPruneOrphans:
-    """Tests for `land delete --prune-orphans` (sprint delete-orphelin, TDD)."""
+    """Tests for `land delete --prune-orphans`."""
 
     @staticmethod
     def _alive(model, node):
         return model.Expression.get_or_none(model.Expression.id == node.id) is not None
 
     def test_delete_maxrel_without_prune_keeps_orphans(self, fresh_db, monkeypatch):
-        """T8 (non-regression): --maxrel alone never touches uncrawled orphans."""
+        """Non-regression: --maxrel alone never touches uncrawled orphans."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -626,7 +626,7 @@ class TestLandPruneOrphans:
         assert self._alive(model, nodes["c_orphan"]) is True  # orphan SURVIVES (legacy)
 
     def test_prune_orphans_real_deletes_uncrawled_orphan(self, fresh_db, monkeypatch):
-        """T1: with the flag, the uncrawled orphan is pruned after the maxrel pass."""
+        """With the flag, the uncrawled orphan is pruned after the maxrel pass."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -645,7 +645,7 @@ class TestLandPruneOrphans:
         assert model.Land.get_or_none(model.Land.name == name) is not None
 
     def test_prune_orphans_protects_seed(self, fresh_db, monkeypatch):
-        """T2: a depth-0 seed (no incoming link) is never pruned."""
+        """A depth-0 seed (no incoming link) is never pruned."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -659,7 +659,7 @@ class TestLandPruneOrphans:
         assert self._alive(model, nodes["seed"]) is True
 
     def test_prune_orphans_protects_multiparent(self, fresh_db, monkeypatch):
-        """T3: a child still linked by a surviving parent is not an orphan."""
+        """A child still linked by a surviving parent is not an orphan."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -673,7 +673,7 @@ class TestLandPruneOrphans:
         assert self._alive(model, nodes["c_multi"]) is True  # r5 still links it
 
     def test_prune_orphans_protects_crawled_orphan(self, fresh_db, monkeypatch):
-        """T4: a crawled page with no incoming link is kept (only uncrawled pruned)."""
+        """A crawled page with no incoming link is kept (only uncrawled pruned)."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -687,7 +687,7 @@ class TestLandPruneOrphans:
         assert self._alive(model, nodes["r5"]) is True
 
     def test_prune_orphans_dry_run_changes_nothing(self, fresh_db, monkeypatch):
-        """T5: --dry-run reports but deletes nothing."""
+        """--dry-run reports but deletes nothing."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -708,7 +708,7 @@ class TestLandPruneOrphans:
         assert after == before  # nothing deleted in dry-run
 
     def test_prune_orphans_dry_run_matches_real(self, fresh_db):
-        """T6: the dry-run projection equals what the real run deletes."""
+        """The dry-run projection equals what the real run deletes."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         name, land, nodes = _build_orphan_graph(fresh_db)
@@ -726,7 +726,7 @@ class TestLandPruneOrphans:
         assert projected == deleted == 1  # only c_orphan
 
     def test_prune_orphans_alone_does_not_delete_land(self, fresh_db, monkeypatch):
-        """T7: --prune-orphans without --maxrel prunes current orphans, keeps the land."""
+        """--prune-orphans without --maxrel prunes current orphans, keeps the land."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -751,7 +751,7 @@ class TestLandPruneOrphans:
         assert self._alive(model, pre_orphan) is False    # genuine orphan pruned
 
     def test_prune_orphans_alone_announces_only_the_orphans(self, fresh_db, monkeypatch):
-        """T9: the prompt names the orphans, never "the ENTIRE land" — the land stays."""
+        """The prompt names the orphans, never "the ENTIRE land" — the land stays."""
         model = fresh_db["model"]
         core = fresh_db["core"]
         controller = fresh_db["controller"]
@@ -781,7 +781,7 @@ class TestLandPruneOrphans:
 
 
 class TestLandDeleteMaxrelGuard:
-    """A05 - `--maxrel` below 1 must be refused, never read as "delete all".
+    """`--maxrel` below 1 must be refused, never read as "delete all".
 
     `LandController.delete` defaulted maxrel to 0, so it could not tell
     "absent" from "0"; `cli.py` declares `--maxrel` with nargs='?' const=0, so
@@ -962,10 +962,10 @@ class TestLandDeleteMaxrelGuard:
 
     def test_maxrel_keeps_a_coded_page_and_counts_it(self, fresh_db,
                                                      monkeypatch, capsys):
-        """Since migration 018, `--maxrel` spares a coded page (decision Q4
-        of phase C): the page under the threshold that carries an excerpt
-        stays, and the announcement counts it as kept. It used to be deleted
-        with its excerpt, by the cascade. The page kept by the threshold is
+        """Since migration 018, `--maxrel` spares a coded page: the page under the
+        threshold that carries an excerpt stays, and the announcement counts it
+        as kept. It used to be deleted with its excerpt, by the cascade. The page
+        kept by the threshold is
         not counted."""
         controller = fresh_db["controller"]
         model = fresh_db["model"]

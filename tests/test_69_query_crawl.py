@@ -1,4 +1,4 @@
-"""Crawl one search query to a target depth (C4d, Y2 to Y9).
+"""Crawl one search query to a target depth.
 
 `land crawl --query-id N [--max-depth D]` reads the pages of one query only:
 its seeds (`expressionquery.depth = 0`) and the pages reached from them along
@@ -154,7 +154,7 @@ def _fetched_at(env, name):
 
 
 # ---------------------------------------------------------------------------
-# Y3: the closure of the seeds over the stored links
+# The closure of the seeds over the stored links
 # ---------------------------------------------------------------------------
 
 class TestClosure:
@@ -258,7 +258,7 @@ class TestClosure:
 
 
 # ---------------------------------------------------------------------------
-# Y2: the options of land crawl, refused before any write
+# The options of land crawl, refused before any write
 # ---------------------------------------------------------------------------
 
 class TestOptions:
@@ -323,7 +323,7 @@ class TestOptions:
 
 
 # ---------------------------------------------------------------------------
-# Y5, Y6: the crawl of one query
+# The crawl of one query
 # ---------------------------------------------------------------------------
 
 class TestQueryCrawl:
@@ -468,7 +468,7 @@ class TestLastLevel:
 
     def test_a_deeper_query_rebuilds_the_links_of_a_page_read_at_the_last_level(
             self, qland, monkeypatch, capsys):
-        """Y17: s is read by A at its last level and stores no link; B, two
+        """S is read by A at its last level and stores no link; B, two
         levels deep, rebuilds the links of s from its stored text, without
         a new fetch, and reaches s1."""
         m, core = qland["model"], qland["core"]
@@ -528,7 +528,7 @@ class TestLastLevel:
     def test_a_corpus_refetch_still_replaces_the_links(self, qland,
                                                        monkeypatch):
         """Witness: the corpus crawl rewrites the links of a page it reads
-        again from its new text, as before C4d."""
+        again from its new text."""
         core = qland["core"]
         _page(qland, 'a1')
         _serve(core, monkeypatch)
@@ -542,7 +542,7 @@ class TestLastLevel:
 
 
 # ---------------------------------------------------------------------------
-# Y7: crawl_depth at launch, crawled_at at the end of a complete crawl
+# Crawl_depth at launch, crawled_at at the end of a complete crawl
 # ---------------------------------------------------------------------------
 
 @pytest.fixture()
@@ -636,7 +636,7 @@ class TestCrawledAt:
 
 
 # ---------------------------------------------------------------------------
-# Y4: a corpus crawl refreshes the queries already crawled
+# A corpus crawl refreshes the queries already crawled
 # ---------------------------------------------------------------------------
 
 class TestCorpusCrawl:
@@ -656,7 +656,7 @@ class TestCorpusCrawl:
 
 
 # ---------------------------------------------------------------------------
-# Y8: protected texts (K6, K7)
+# Protected texts
 # ---------------------------------------------------------------------------
 
 class TestProtection:
@@ -759,7 +759,7 @@ class TestProtection:
 
 
 # ---------------------------------------------------------------------------
-# Y9: links refused towards a removed address
+# Links refused towards a removed address
 # ---------------------------------------------------------------------------
 
 class TestRemovedAddresses:

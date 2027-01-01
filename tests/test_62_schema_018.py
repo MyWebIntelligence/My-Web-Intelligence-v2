@@ -1,6 +1,6 @@
 """Schema 018: one function builds it, a new base and a migrated one agree.
 
-Migration 018 adds the phase C schema: nine columns on `taggedcontent`, one
+Migration 018 adds to the schema: nine columns on `taggedcontent`, one
 on `tag`, five on `searchquery`, seven tables (`expressionstate`,
 `landstate`, `expressiontext`, `expressionquery`, `journal`,
 `removedexpression`, `removedlink`), the list and cover indexes, the full
@@ -300,7 +300,7 @@ class TestMigratedData:
         _build_017(path, seed)
         _migrate(m, path)
 
-        assert _versions(path)[-1].startswith('018')
+        assert _versions(path)[-1].startswith('019')
         rows = m.DB.execute_sql(
             "SELECT expression_id, searchquery_id FROM expressionquery"
         ).fetchall()
@@ -527,7 +527,7 @@ class TestExclusion:
 
     def test_a_removed_address_is_not_added_again(self, corpus):
         m, land, _domain, _page = corpus
-        core = pytest.importorskip("mwi.core")
+        from mwi import core
         m.RemovedExpression.create(
             land=land, url='https://example.org/gone', original_id=9,
             removed_at='2026-12-16 10:00:00', expires_at='2027-01-15 10:00:00',
@@ -540,7 +540,7 @@ class TestExclusion:
 
     def test_the_exclusion_holds_for_its_land_only(self, corpus):
         m, land, _domain, _page = corpus
-        core = pytest.importorskip("mwi.core")
+        from mwi import core
         other = m.Land.create(name='autre', description='d')
         m.RemovedExpression.create(
             land=land, url='https://example.org/gone', original_id=9,

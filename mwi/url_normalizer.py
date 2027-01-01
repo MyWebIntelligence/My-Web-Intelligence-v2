@@ -302,7 +302,7 @@ def normalize_url(url: str, rules: Optional[Dict] = None) -> str:
     Never raises: normalization is best-effort. URLs that urlparse
     rejects — e.g. template hosts scraped from page sources like
     ``https://[domain]/x``, which raise ``ValueError: Invalid IPv6 URL``
-    and killed whole crawl runs (2026-06-12) — are returned unchanged;
+    and killed whole crawl runs — are returned unchanged;
     ``is_crawlable()`` filters them out downstream.
     """
     if not url or not isinstance(url, str):
@@ -330,7 +330,7 @@ def _normalize_url_unsafe(url: str, rules: Optional[Dict] = None) -> str:
     # Stage 2b: LinkedIn redirect unwrapping (off by default — like
     # force_https/strip_www, it may diverge existing lands). Restores the real
     # target buried in linkedin.com/redir?url=… and cold-join?session_redirect=…
-    # wrappers (audit-export §6: 82.6% of edge_noprov noise).
+    # wrappers (82.6% of the edges without provenance).
     if rules.get('unwrap_linkedin_redirect'):
         url = _unwrap_linkedin_redirect(url)
 

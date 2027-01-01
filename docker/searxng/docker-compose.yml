@@ -17,7 +17,7 @@ services:
       - INSTANCE_NAME=mwi-searxng
       # Required, no default: generate the key with `openssl rand -hex 32` and
       # write SEARXNG_SECRET=<key> in docker/searxng/.env (ignored by git).
-      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET in docker/searxng/.env (openssl rand -hex 32), see docs/searxng_setup.md}
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET in docker/searxng/.env (openssl rand -hex 32), see "Running SearXNG" in README.md}
     cap_drop:
       - ALL
     cap_add:

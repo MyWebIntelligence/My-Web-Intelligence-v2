@@ -412,7 +412,7 @@ def _channels(core, land, limit=10):
 
 
 def test_a_video_takes_its_channel_from_oembed(fresh_db):
-    # 2026-12-21: YouTube answered 429 to the reading of its pages; its
+    # YouTube answered 429 to the reading of its pages; its
     # oEmbed answer names the channel in a few bytes.
     m, core = fresh_db["model"], fresh_db["core"]
     land = _land(m)
@@ -433,7 +433,7 @@ def test_an_accented_channel_is_kept_whole():
 
 
 def test_a_relative_author_is_read_from_the_oembed_endpoint():
-    # 2026-12-21: 8 answers of 1 519 named "/@nytimes"; a page on
+    # 8 answers of 1 519 named "/@nytimes"; a page on
     # m.youtube.com must not make a channel of its own host.
     from mwi import core
     for url in ("https://www.youtube.com/watch?v=a", "https://m.youtube.com/watch?v=a"):

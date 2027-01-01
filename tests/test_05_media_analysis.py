@@ -95,8 +95,7 @@ class TestMediaAnalysis:
         assert ret == 1
 
     def test_media_analyze_transmits_depth_and_minrel(self, fresh_db, monkeypatch):
-        """land medianalyse transmet --depth/--minrel à core.medianalyse_land
-        (sprint-multilang, B2)."""
+        """land medianalyse transmet --depth/--minrel à core.medianalyse_land."""
         controller = fresh_db["controller"]
         core = fresh_db["core"]
 
@@ -122,7 +121,7 @@ class TestMediaAnalysis:
         assert received == {"depth": 1, "minrel": 2}
 
     def test_medianalyse_land_filters_by_depth_and_minrel(self, fresh_db, monkeypatch):
-        """core.medianalyse_land filtre les médias par depth/minrel (sprint-multilang, B1)."""
+        """core.medianalyse_land filtre les médias par depth/minrel."""
         import asyncio as _asyncio
 
         controller = fresh_db["controller"]
@@ -443,7 +442,7 @@ class TestMediaDuplicateDetection:
 
 
 class TestMediaMaintenanceVerbs:
-    """Sprint-multilang C (P7) — land media_stats / preview_deletion / reanalyze."""
+    """Land media_stats / preview_deletion / reanalyze."""
 
     def _make_land_with_media(self, fresh_db):
         controller = fresh_db["controller"]
@@ -673,7 +672,7 @@ class TestMediaMaintenanceVerbs:
 
 
 class TestMediaAnalysisFailures:
-    """A failed analysis is recorded and erases no measure (phase C, C4g)."""
+    """A failed analysis is recorded and erases no measure."""
 
     URL = "https://failures.example/one.jpg"
 
@@ -783,7 +782,7 @@ class TestMediaAnalysisFailures:
 
 
 class TestSuppressWithExpect:
-    """--expect=N: the deletion applies to what the preview counted (C4g, AD3)."""
+    """--expect=N: the deletion applies to what the preview counted."""
 
     _make = TestMediaMaintenanceVerbs._make_land_with_media
 
@@ -842,7 +841,7 @@ class TestSuppressWithExpect:
 
 
 class TestImageHashIsCryptographic:
-    """R02 lot A - `image_hash` is a SHA-256 of the bytes, not a perceptual hash.
+    """`image_hash` is a SHA-256 of the bytes, not a perceptual hash.
 
     `media_analyzer.py` computed `hashlib.sha256(content).hexdigest()` under a
     comment reading "empreinte SHA-256 (fichier identique)", and the README and developer docs all
@@ -854,7 +853,7 @@ class TestImageHashIsCryptographic:
 
     Researchers reading "perceptual hash" reasonably expected `media_stats` to
     surface recompressed reuse across sites. It surfaced nothing. The real
-    perceptual fingerprint ships as `perceptual_hash` (lot B); this test locks
+    perceptual fingerprint ships as `perceptual_hash`; this test locks
     what `image_hash` actually is, so the documentation cannot drift back.
     """
 

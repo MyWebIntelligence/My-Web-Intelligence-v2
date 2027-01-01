@@ -153,8 +153,7 @@ class TestBuildContext:
 
     # Local by nature, present or not in this tree.
     LOCAL = (
-        'settings.py', '.env', 'data', '.git', 'objectif.md', 'todo.md',
-        'memory.md',
+        'settings.py', '.env', 'data', '.git', 'notes.md',
     )
 
     # Excluded again inside the readmitted folders.

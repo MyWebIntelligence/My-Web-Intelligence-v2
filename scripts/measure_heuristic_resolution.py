@@ -1,11 +1,11 @@
-"""Measure HTML-based domain resolution on a land (sprint-heuristique task 7).
+"""Measure HTML-based domain resolution on a land.
 
 Read-only diagnostic. For every opaque-platform expression that has stored HTML
 (``expression.html``, populated under ``--fullhtml``), it reports — per matched
 platform suffix — how often the generic HTML cascade recovers a *better* domain
 than the URL heuristic alone. Low-rate suffixes are candidates for a per-site
-special case; high-rate suffixes prove the generic cascade suffices (sprint §7
-anti-dispersion). Nothing is written to the database.
+special case; high-rate suffixes prove the generic cascade suffices.
+Nothing is written to the database.
 
 Usage:
     python scripts/measure_heuristic_resolution.py --name LAND [--limit N]

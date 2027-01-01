@@ -1,4 +1,4 @@
-"""Exports of chosen pages and of sourced citations (C4j).
+"""Exports of chosen pages and of sourced citations.
 
 `land export --type=selectioncsv|fullselectioncsv` and `tag export --type=citations`
 write exactly the numbers of the `--path` file. A missing, empty or unreadable file is

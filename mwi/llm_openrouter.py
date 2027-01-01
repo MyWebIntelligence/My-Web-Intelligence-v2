@@ -19,7 +19,7 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 # Why the last call of the gate gave no verdict: 'unreadable' (an answer that
 # is neither yes nor no), 'error' (the call failed) or 'skipped' (the gate is
 # off or the run cap is reached); None after a verdict. `land llm validate`
-# reads it to split its summary (C4f, Q6); like `_call_count`, set on the
+# reads it to split its summary; like `_call_count`, set on the
 # event loop only.
 last_no_verdict: Optional[str] = None
 
@@ -84,8 +84,7 @@ def build_relevance_prompt(land: model.Land, expression: model.Expression,
         The prompt wrapper is always English (lingua franca of LLMs) but it
         states the project's working language and asks the model to reason in
         that language, within the project's cultural and linguistic context.
-        This supersedes the French/English template split of sprint-multilang
-        (D7). The response parser still accepts both oui/non and yes/no
+        The response parser accepts both oui/non and yes/no
         (see _normalize_yesno).
     """
     terms = ", ".join(_get_land_terms(land))
@@ -154,8 +153,7 @@ def _normalize_yesno(text: str) -> str:
     """
     t = (text or "").strip().lower()
     # startswith (not equality): models often answer "Yes." / "No, ..." —
-    # critical since English prompts became the default for non-fr lands
-    # (sprint-multilang, D7).
+    # critical since English prompts became the default for non-fr lands.
     if t.startswith("non") or t.startswith("no"):
         return "non"
     if t.startswith("oui") or t.startswith("yes"):
@@ -168,8 +166,8 @@ def ask_openrouter_chat(prompt: str, model: Optional[str] = None,
                         max_tokens: Optional[int] = None) -> str:
     """Send a single-turn prompt to OpenRouter and return the raw content.
 
-    Generalisation, rétro-compatible, de :func:`ask_openrouter_yesno` (sprint
-    recode-links, 2026-07-07) : ``ask_openrouter_yesno`` figeait le modèle à
+    Generalisation, rétro-compatible, de :func:`ask_openrouter_yesno` :
+    ``ask_openrouter_yesno`` figeait le modèle à
     ``settings.openrouter_model`` ; le codage à **quatre juges** exige un modèle
     par appel. Cette fonction accepte un ``model`` par appel (slug OpenRouter) et
     un ``timeout`` optionnel.
@@ -201,7 +199,7 @@ def ask_openrouter_chat(prompt: str, model: Optional[str] = None,
     }
     # Plafond de sortie : borne le coût des modèles à raisonnement, qui sinon
     # génèrent des milliers de tokens de "thinking" facturés (jusqu'à 11k observés
-    # sur le run recode-links). None = pas de plafond (comportement historique).
+    # sur un codage réel). None = pas de plafond (comportement historique).
     if max_tokens:
         body["max_tokens"] = int(max_tokens)
     base_url = getattr(settings, "openrouter_base_url", "") or DEFAULT_BASE_URL
@@ -370,7 +368,7 @@ def _gate_verdict(content: str,
 async def is_relevant_via_openrouter_async(
         land: model.Land, expression: model.Expression,
         issue_mode: Optional[bool] = None) -> Optional[bool]:
-    """Async variant: the HTTP call runs in a worker thread (O01).
+    """Async variant: the HTTP call runs in a worker thread.
 
     `ask_openrouter_yesno` is a synchronous `requests.post` with a 15 s
     timeout. Called straight from a coroutine it froze the WHOLE batch of

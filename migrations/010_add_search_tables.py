@@ -1,6 +1,6 @@
 """Add the searchquery and searchresultlog tables for the multi-API router.
 
-Sprint: search-router (J2). Idempotent: ``safe=True`` skips tables that
+Idempotent: ``safe=True`` skips tables that
 already exist. Auto-discovered by ``migrations/migrate.py`` — nothing to
 register manually.
 """

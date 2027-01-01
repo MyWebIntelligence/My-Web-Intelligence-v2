@@ -88,7 +88,7 @@ lint: ## BLOCKING in CI: the bug-class subset of flake8 (syntax, undefined names
 	@echo "Linting (bug class only: E9,F63,F7,F82)..."
 	uv run --locked flake8 mwi tests --count --select=E9,F63,F7,F82 --show-source --statistics
 
-# BLOCKING in CI since 2026-09-19 (both targets below). Caveat worth knowing:
+# BLOCKING in CI (both targets below). Caveat worth knowing:
 # flake8's verdict DEPENDS ON THE INTERPRETER RUNNING IT. Since Python 3.12
 # (PEP 701) the tokenizer emits tokens inside f-string replacement fields, so
 # pycodestyle finally inspects them -- `f"{getattr(x,'y','')}"` is 2 x E231 on
@@ -188,29 +188,3 @@ list-markers: ## Show available pytest markers
 	PYTHONPATH=. uv run pytest --markers | grep -A 1 "@pytest.mark"
 
 check: test-quick test-cov ## Run quick test + coverage (recommended for CI)
-
-# JOSS evaluation commands
-joss-install: install ## Install for JOSS evaluation
-	@echo "Installation complete for JOSS evaluation"
-	@echo "Run 'make joss-test' to run all tests"
-
-joss-test: ## Run tests for JOSS evaluation
-	@echo "======================================"
-	@echo "JOSS Evaluation Test Suite"
-	@echo "======================================"
-	@echo ""
-	@echo "1. Running basic tests..."
-	@$(MAKE) test-basic
-	@echo ""
-	@echo "2. Generating coverage report..."
-	@$(MAKE) test-cov
-	@echo ""
-	@echo "======================================"
-	@echo "JOSS Evaluation Complete"
-	@echo "======================================"
-	@echo ""
-	@echo "Results:"
-	@echo "  - All basic tests passed ✓"
-	@echo "  - Coverage report: htmlcov/index.html"
-	@echo ""
-	@echo "Optional: Run 'make test-apis' if you have API keys configured"

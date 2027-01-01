@@ -1,4 +1,4 @@
-"""Unit tests for the curl_cffi fallback strategy (sprint-403, Sprint 2).
+"""Unit tests for the curl_cffi fallback strategy.
 
 These tests mock ``curl_cffi.requests.AsyncSession`` so the suite stays
 fast and offline. A live integration test (skipped by default) is
@@ -268,3 +268,83 @@ class TestCurlCffiLive:
         assert result is not None
         assert result.status_code == "200"
         assert result.html and len(result.html) > 1000
+
+
+# ---------------------------------------------------------------------------
+# A YouTube video page whose extracted text is the footer of the site
+# ---------------------------------------------------------------------------
+
+_FOOTER_EN = ('Cancel Memberships', 'How YouTube works', 'Terms', 'Privacy', 'More',
+              'About', 'Press', 'Copyright', 'Contact us', 'Creators', 'Advertise',
+              'Developers', 'Policy & Safety', 'Test new features')
+_FOOTER_FR = ('Résilier vos abonnements', 'Premiers pas sur YouTube',
+              "Conditions d'utilisation", 'Confidentialité', 'Plus', 'Présentation',
+              'Presse', "Droits d'auteur", 'Nous contacter', 'Créateurs', 'Publicité',
+              'Développeurs', 'Règles et sécurité', 'Tester de nouvelles fonctionnalités')
+_VIDEO = 'https://www.youtube.com/watch?v=abc'
+
+
+@pytest.mark.parametrize('stored_html', [False, True], ids=['no html', 'html kept'])
+@pytest.mark.parametrize('footer', [_FOOTER_EN, _FOOTER_FR], ids=['en', 'fr'])
+@pytest.mark.parametrize('marked', [False, True], ids=['read before', 'marked, never read'])
+def test_the_crawl_keeps_the_title_and_no_text_of_a_youtube_footer(
+        fresh_db, monkeypatch, marked, footer, stored_html):
+    m, core = fresh_db['model'], fresh_db['core']
+    from mwi.readable_pipeline import MercuryReadablePipeline, MercuryResult
+    monkeypatch.setattr(core.settings, 'openrouter_enabled', False, raising=False)
+    land = m.Land.create(name='video', description='t', lang='fr')
+    # "none" is a term here so that a missing text cannot pass for that word.
+    for term in ('zoo', 'none'):
+        word = m.Word.create(term=term, lemma=core.stem_word(term, 'fr'))
+        m.LandDictionary.create(land=land, word=word)
+    # A former read stored the language and a line of the footer; a page
+    # marked to review before its first read has no text to keep.
+    former = {} if marked else {'lang': 'fr', 'readable': 'Presse'}
+    page = m.Expression.create(
+        land=land, domain=m.Domain.get_or_create(name='www.youtube.com')[0],
+        url=_VIDEO, depth=1, **former)
+    if marked:
+        m.ExpressionState.create(expression=page, to_review=1)
+    html = ('<html><head><title>Me at the zoo</title>'
+            '<meta name="description" content="A first video.">'
+            '<meta name="keywords" content="jawed"></head><body><article>%s'
+            '</article></body></html>' % ''.join('<p>%s</p>' % line for line in footer))
+
+    async def fetch(url, session=None, **_):
+        return FetchResult(url=url, status_code='200', html=html, method_used='aiohttp')
+
+    async def mercury(self, url):
+        return MercuryResult(title='Update your browser',
+                             markdown='![](dinosaur.png)', content='![](dinosaur.png)')
+
+    monkeypatch.setattr(core, 'fetch_html', fetch)
+    monkeypatch.setattr(MercuryReadablePipeline, '_extract_with_mercury', mercury)
+
+    def check():
+        row = m.Expression.get_by_id(page.id)
+        assert (row.title, row.description, row.keywords) == (
+            'Me at the zoo', 'A first video.', 'jawed')
+        assert (row.readable, row.lang, row.relevance) == (None, None, 10)
+        assert row.readable_at is not None and row.approved_at is not None
+        assert row.http_status == '200'
+
+    words = core.get_land_dictionary(land)
+    assert run(core.crawl_expression_with_media_analysis(
+        page, words, session=None, store_html=stored_html)) == 0
+    check()
+    run(MercuryReadablePipeline().process_land(land))
+    check()
+    # A change of the dictionary reaches a page scored on its title alone.
+    m.LandDictionary.delete().execute()
+    core.land_relevance(land)
+    assert m.Expression.get_by_id(page.id).relevance == 0
+
+
+def test_a_youtube_footer_is_told_from_a_text():
+    from mwi import core
+    footer = '\n'.join(_FOOTER_EN)
+    assert core.is_footer(_VIDEO, footer)
+    assert core.is_footer('https://youtube.com/shorts/abc', '\n'.join(_FOOTER_FR))
+    assert not core.is_footer('https://www.lemonde.fr/a', footer)
+    assert not core.is_footer(_VIDEO, 'A talk about the press.\n' + footer)
+    assert not core.is_footer(_VIDEO, '')

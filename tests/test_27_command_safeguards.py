@@ -1,11 +1,11 @@
 """
-Sprint-multilang, Sprint D fixes (P8, P9, P10, P11/D-5).
+Safeguards of the command line.
 
 Covers:
-- D-1: `embedding reset --name=X` asks for confirmation, `--force` bypasses
-- D-2: `domain crawl --http=ERR` matches every failure status
-- D-3: `_maybe_truncate_html` caps in UTF-8 bytes, not characters
-- D-5: `core.get_dryrun` accepts both --dryrun and --dry-run spellings
+- `embedding reset --name=X` asks for confirmation, `--force` bypasses
+- `domain crawl --http=ERR` matches every failure status
+- `_maybe_truncate_html` caps in UTF-8 bytes, not characters
+- `core.get_dryrun` accepts both --dryrun and --dry-run spellings
 """
 
 import json
@@ -16,7 +16,7 @@ from datetime import datetime
 
 
 class TestEmbeddingResetConfirm:
-    """D-1 — land-scoped reset requires confirmation; --force bypasses."""
+    """land-scoped reset requires confirmation; --force bypasses."""
 
     def _make_land_with_paragraph(self, fresh_db):
         m = fresh_db["model"]
@@ -56,7 +56,7 @@ class TestEmbeddingResetConfirm:
 
 
 class TestDomainCrawlErrFilter:
-    """D-2 — --http=ERR matches all failure statuses."""
+    """--http=ERR matches all failure statuses."""
 
     def test_err_filter_matches_all_failure_codes(self, fresh_db, monkeypatch):
         m = fresh_db["model"]
@@ -239,7 +239,7 @@ class TestDomainCrawlKeepsHandEdits:
 
 
 class TestTruncateHtmlBytes:
-    """D-3 — truncation cap enforced in UTF-8 bytes."""
+    """truncation cap enforced in UTF-8 bytes."""
 
     def test_multibyte_page_is_truncated_to_byte_cap(self, test_env, monkeypatch):
         core = test_env["core"]
@@ -270,7 +270,7 @@ class TestTruncateHtmlBytes:
 
 
 class TestGetDryrun:
-    """D-5 — both --dryrun and --dry-run spellings are honoured."""
+    """both --dryrun and --dry-run spellings are honoured."""
 
     def test_get_dryrun_variants(self, test_env):
         core = test_env["core"]
@@ -285,7 +285,7 @@ class TestGetDryrun:
 
 
 class TestDomainCrawlErrCaseInsensitive:
-    """D-2 — --http=err (lowercase) matches too."""
+    """--http=err (lowercase) matches too."""
 
     def test_err_filter_is_case_insensitive(self, fresh_db, monkeypatch):
         m = fresh_db["model"]
@@ -312,7 +312,7 @@ class TestDomainCrawlErrCaseInsensitive:
 
 
 class TestUrlistKeyResolution:
-    """D-4 — urlist reads the same key cascade as the search router."""
+    """urlist reads the same key cascade as the search router."""
 
     def _clear_keys(self, controller, monkeypatch):
         monkeypatch.setattr(controller.settings, "SERPAPI_API_KEY", "", raising=False)
@@ -387,7 +387,7 @@ class TestUrlistPersistence:
 
 
 class TestDomainCrawlDoesNotSwallowBaseExceptions:
-    """D01a-3 - a bare `except:` around the effective-URL probe ate Ctrl-C.
+    """a bare `except:` around the effective-URL probe ate Ctrl-C.
 
     `crawl_domains` probes `requests.get(https_url)` only to decide whether to
     record the https or the http form as the effective URL. The probe was

@@ -1,4 +1,4 @@
-"""R02 lot B - a real perceptual fingerprint (dHash 64 bits), migration 016.
+"""A real perceptual fingerprint (dHash 64 bits), migration 016.
 
 What this buys, and what it does not: `image_hash` (SHA-256) answers "is this
 the SAME FILE?". It cannot see that a photo has been reprinted by another
@@ -7,7 +7,7 @@ web-corpus study wants to measure. `perceptual_hash` answers "is this the SAME
 IMAGE?". It does not replace `image_hash`: byte identity remains the only
 proof of an untouched file.
 
-No new dependency (decision recorded in the sprint): `imagehash` was dropped
+No new dependency: `imagehash` was dropped
 from the project in June 2026 as a pip-freeze leftover nothing imported, and
 dHash is fifteen lines of Pillow, which is already a base dependency.
 
@@ -15,8 +15,6 @@ Definition under test: grayscale -> resize to (9, 8) LANCZOS -> for each row,
 8 comparisons of neighbouring pixels -> 64 bits -> 16 hex characters. Two
 images are alike when the HAMMING DISTANCE of their fingerprints is small.
 
-The file number was reassigned: 40 was reserved for a TLS test that decision
-D-3 cancelled.
 """
 
 import hashlib

@@ -113,7 +113,7 @@ class TestEmbeddingGeneration:
             core.Namespace(name=name, limit=2)
         )
 
-        # Exactement 2 expressions traitées. Avant A11 les 5 pages portaient
+        # Exactement 2 expressions traitées. Avant, les 5 pages portaient
         # le MEME texte, la déduplication globale n'en gardait qu'un seul
         # paragraphe et `<= 2` passait sans rien prouver du tout sur --limit.
         paragraphs = model.Paragraph.select().join(model.Expression).where(
@@ -126,7 +126,7 @@ class TestEmbeddingGeneration:
         assert len(expressions_with_paragraphs) == 2
 
     def test_generate_embeddings_deduplication(self, fresh_db, monkeypatch):
-        """Un paragraphe est une OCCURRENCE de page, pas un texte global (A11).
+        """Un paragraphe est une OCCURRENCE de page, pas un texte global.
 
         Deux pages portant le même texte donnent deux lignes `Paragraph` pour
         un seul `text_hash` : la paire redevient visible pour

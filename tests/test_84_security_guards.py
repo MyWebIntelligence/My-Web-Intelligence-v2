@@ -1,4 +1,4 @@
-"""Defects found by the security review of December 2026."""
+"""Security guards of fetching, installation and outputs."""
 
 import asyncio
 import gzip

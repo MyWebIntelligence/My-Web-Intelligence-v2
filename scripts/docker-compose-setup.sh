@@ -279,7 +279,7 @@ section "Verification"
 
 info "Checking installation..."
 # Probe with `db migrate` (idempotent, succeeds on an empty database). The
-# exit code reflects the outcome (A09). `land list` on a brand-new install
+# exit code reflects the outcome. `land list` on a brand-new install
 # prints "No land created" and exits 0, nothing to list being no failure;
 # it used to exit 1 there, which is why it is not the probe.
 if docker compose exec mwi python mywi.py db migrate &> /dev/null; then

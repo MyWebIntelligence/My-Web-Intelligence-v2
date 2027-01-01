@@ -1,4 +1,4 @@
-"""Tests for the fetch_method audit column (sprint-403 Sprint 4).
+"""Tests for the fetch_method audit column.
 
 Locks the contract introduced by migration 009:
 - Expression.fetch_method exists in the schema and is nullable.
@@ -125,7 +125,7 @@ class TestCrawlPersistsFetchMethod:
 
         fetched = m.Expression.get_by_id(expr.id)
         assert fetched.fetch_method == 'curl_cffi'
-        # status_code preserved (regression guard for sprint-403 design rule)
+        # status_code preserved (regression guard: the design keeps the origin status)
         assert fetched.http_status == '403'
 
     def test_crawl_records_archive_org_method(self, fresh_db):

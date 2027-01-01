@@ -1,67 +1,55 @@
-# Fichiers et répertoires cachés
-# Ignore tous les répertoires commençant par un point.
-.*/
-# EXCEPTION : les workflows d'intégration continue DOIVENT être versionnés.
-# La règle `.*/` ci-dessus les avalait, si bien qu'aucun workflow n'a jamais
-# été livré alors que la documentation affirmait le contraire (A12). Les
-# autres répertoires cachés restent ignorés : éditeurs, outils, `.venv/`.
-# Vérifier qu'aucun secret ne vit sous `.github/`.
-!.github/
-# Notes de travail locales, à tout niveau.
-_interne/
-# Ignore les fichiers de configuration courants commençant par un point.
-.env
-.env.*
+# Hidden files: only those the software needs
+.*
+!.gitignore
+!.dockerignore
 !.env.example
+!.github/
+!.flake8
+!.python-version
 
-# Fichiers de configuration locaux et secrets
-# Ces fichiers ne doivent jamais être partagés.
+# Root documents: README only
+/*.md
+!/README.md
+/*.pdf
+/*.docx
+
+# Local directories
+/_*/
+/docs/
+/data/
+/examples/
+/uploads/
+/sources/
+/output/
+/logs/
+
+# Databases, logs, backups
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.log
+*.bak
+
+# Local settings and secrets
 settings.py
 settings.backup.*.py
 settings.py.bak_*
 secrets.txt
-AGENTS.md
-CLAUDE.md
 
-# Base de données locale
-mwi.db
-*.sqlite3
-*.sqlite3-journal
-
-# Données du projet
-# Le contenu du dossier /data est ignoré, sauf le fichier .gitkeep.
-/data/*
-!/data/.gitkeep
-
-# Environnement virtuel Python
-.venv/
+# Python environments, caches and reports
 venv/
 env/
-
-# Fichiers Python compilés et caches
 __pycache__/
 *.py[cod]
-
-# Fichiers générés par le système d'exploitation (macOS, Windows)
-.DS_Store
-Thumbs.db
-
-# Fichiers de configuration de l'éditeur (VSCode, JetBrains)
-# Note: Ceux-ci sont aussi couverts par la règle .*/ ci-dessus,
-# mais sont gardés pour une meilleure lisibilité.
-.vscode/
-.idea/
-
-# Rapports de tests
 htmlcov/
-.coverage
+coverage.xml
 
-# Banc body-links : corpus extrait et sorties (regenerables, jamais versionnes)
+# Benchmark corpus and outputs, regenerated on demand
 benchmarks/body_links/cache/
 benchmarks/body_links/out/
 
-# Artefact de `pytest --cov-report=xml` (la CI le produit a chaque run).
-coverage.xml
-
-# Icônes de dossier de macOS et de Google Drive (le nom finit par un retour chariot)
+# System files (the macOS folder icon ends with a carriage return)
+Thumbs.db
 Icon[]

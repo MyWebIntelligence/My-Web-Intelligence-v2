@@ -1,9 +1,9 @@
-"""A03/A04/A03bis - consolidate and the Mercury path must prepare, then mutate.
+"""Consolidate and the Mercury path must prepare, then mutate.
 
 `consolidate_land` opened its per-expression work with two DELETEs (links,
 then medias) and no transaction, and persisted `relevance`/`validllm` before
 extraction. Anything failing afterwards -- a `database is locked` from a
-second writer, a Google Drive eviction, a Ctrl-C -- left the expression with
+second writer, a cloud-sync eviction, a Ctrl-C -- left the expression with
 no links, no medias and a half-written state, while its `readable` was still
 perfectly fine. Reproduced with a real second-connection `BEGIN IMMEDIATE`
 lock: (0 processed, 2 errors) and the in-flight expression stripped bare.
@@ -11,7 +11,7 @@ lock: (0 processed, 2 errors) and the in-flight expression stripped bare.
 The contract these tests pin: **either the whole expression is rebuilt, or
 nothing about it changes**. They never look at how the transaction is opened.
 
-A04 adds media reconciliation on top: a successful consolidate used to purge
+On top of it, media reconciliation: a successful consolidate used to purge
 and recreate bare `Media` rows, silently dropping the twelve enrichment
 columns and changing the row id (which breaks external joins on
 `mediacsv.id`).
@@ -191,7 +191,7 @@ class TestConsolidateAtomicity:
     def test_integrity_error_inside_atomic_does_not_poison_it(self, fresh_db):
         """Probe: an atomic() survives a refused row caught in a savepoint.
 
-        The A03 design depends on it (duplicate edges are swallowed inside the
+        The design depends on it (duplicate edges are swallowed inside the
         transaction). If a peewee upgrade ever changes this, this test fails
         first and explains why.
         """
@@ -238,7 +238,7 @@ def _media_urls(m, expr):
 
 
 class TestConsolidateMediaReconcile:
-    """A04 - consolidate reconciles medias by URL instead of purge-and-recreate."""
+    """Consolidate reconciles medias by URL instead of purge-and-recreate."""
 
     def test_consolidate_keeps_enriched_media_row(self, fresh_db):
         m, core = fresh_db["model"], fresh_db["core"]
@@ -362,7 +362,7 @@ class TestConsolidateMediaReconcile:
 
 
 class TestReadablePipelineMediaReconcile:
-    """A04 - the Mercury path reconciles too, instead of purging every run."""
+    """The Mercury path reconciles too, instead of purging every run."""
 
     @pytest.mark.parametrize('md,expected', [
         pytest.param("![a](<https://x.org/i.jpg>)", ["https://x.org/i.jpg"],
@@ -404,7 +404,7 @@ class TestReadablePipelineMediaReconcile:
             link_additions=[],
             update_reason="test")
         dictionary = core.get_land_dictionary(land)
-        # _apply_updates became a coroutine with O01 (the LLM gate is
+        # _apply_updates became a coroutine (the LLM gate is
         # awaited off the loop); the writes still happen synchronously
         # inside it, after that await.
         run(MercuryReadablePipeline()._apply_updates(a, update, dictionary))

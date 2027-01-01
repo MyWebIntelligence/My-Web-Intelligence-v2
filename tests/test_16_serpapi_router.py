@@ -1,6 +1,6 @@
 """Tests for the SearchRouter / SearchProvider / run_search refactor.
 
-Covers the sprint-searchrouter refactor of the single-engine SerpAPI router:
+Covers the refactor of the single-engine SerpAPI router:
 - Router registry (engines listed, unknown raises).
 - Per-provider params for Google / Bing / DuckDuckGo (parity with legacy).
 - Orchestrator: pagination aggregation, date windowing, validation, DDG empty
@@ -367,7 +367,7 @@ def test_run_search_breaks_on_ddg_empty_error(monkeypatch):
 def test_run_search_google_pagination_exhausted_is_clean(monkeypatch):
     """Google's `hasn't returned any results` mid-pagination ends the window
     cleanly and keeps the results fetched so far (observed at start=210 on a
-    date-filtered query, 2026-06-11)."""
+    date-filtered query)."""
     calls = []
 
     def fake_http_get(params):

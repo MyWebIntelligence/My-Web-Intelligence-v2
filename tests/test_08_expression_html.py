@@ -5,9 +5,9 @@ Tests cover:
 - Land.fullhtml default and creation
 - Cascade logic (CLI override > land default)
 - Migration on legacy databases
-- [sprint-html A] regression: HTML preserved on extraction failure
-- [sprint-html B] integration tests targeting the production crawl path
-- [sprint-html D] process_expression_content removed — coverage moved to
+- regression: HTML preserved on extraction failure
+- integration tests targeting the production crawl path
+- process_expression_content removed — coverage moved to
   the production-path tests in TestCrawlExpressionStoresHtml.
 """
 import argparse
@@ -111,9 +111,9 @@ class TestCrawlFullhtmlCascade:
 
 
 class TestStoreHtmlOnExtractionFailure:
-    """[sprint-html A — D1 regression] HTML brut conservé même si extraction échoue.
+    """HTML brut conservé même si extraction échoue.
 
-    Avant le fix Sprint A, `expression.html = raw_html` était dans le bloc
+    Avant le correctif, `expression.html = raw_html` était dans le bloc
     `if content:`. Sur les pages où la cascade fetch retournait du HTML mais
     où Trafilatura/BeautifulSoup ne pouvaient rien extraire (CF interstitial,
     JS-only sites), le HTML brut était perdu — précisément le scénario qui
@@ -181,9 +181,9 @@ class TestStoreHtmlOnExtractionFailure:
 
 
 class TestCrawlExpressionStoresHtml:
-    """[sprint-html B — D3] Tests d'intégration ciblant le chemin de production.
+    """Tests d'intégration ciblant le chemin de production.
 
-    Avant le sprint, aucun test ne couvrait crawl_expression_with_media_analysis
+    Auparavant, aucun test ne couvrait crawl_expression_with_media_analysis
     avec store_html=True. Les tests existants ne validaient que des fonctions
     orphelines (process_expression_content) ou re-codaient la logique CLI dans
     le test. Ces tests appellent directement le chemin de production en mockant
@@ -240,7 +240,7 @@ class TestCrawlExpressionStoresHtml:
         fetched = m.Expression.get_by_id(expr.id)
         assert fetched.html == html
         assert fetched.fetch_method == 'curl_cffi'
-        # Origin status preserved (sprint-403 design rule)
+        # Origin status preserved
         assert fetched.http_status == '403'
 
     def test_archive_org_path_stores_html(self, fresh_db):
@@ -301,7 +301,7 @@ class TestCrawlExpressionStoresHtml:
     def test_recrawl_preserves_old_html_on_new_failure(self, fresh_db):
         """Re-crawl qui échoue (raw_html=None) ne doit pas écraser un ancien html.
 
-        Décision D-G du sprint : par non-action — l'assignation est
+        Par choix, sans code dédié — l'assignation est
         gardée par le `if store_html and raw_html:`, donc raw_html=None
         skip l'assignation et l'ancien contenu reste intact.
         """
@@ -329,7 +329,7 @@ class TestCrawlExpressionStoresHtml:
 
 
 class TestLandControllerCrawlCascade:
-    """[sprint-html B+C — D3+D5.3] Validation de la résolution CLI > Land
+    """Validation de la résolution CLI > Land
     en appelant le vrai controller et en inspectant la sortie standard.
 
     Pourquoi pas de mock de `crawl_land` ? Parce que la fixture conftest
@@ -392,7 +392,7 @@ class TestLandControllerCrawlCascade:
 
 
 class TestLandListShowsFullhtmlStats:
-    """[sprint-html C — D4] land list affiche policy + nb stockés + volume."""
+    """land list affiche policy + nb stockés + volume."""
 
     def test_shows_full_html_line_when_policy_on(self, fresh_db, capsys):
         m = fresh_db["model"]
@@ -443,7 +443,7 @@ class TestLandListShowsFullhtmlStats:
 
 
 class TestFullhtmlSizeCap:
-    """[sprint-html E — D5.1] Plafond settings.fullhtml_max_size_kb."""
+    """Plafond settings.fullhtml_max_size_kb."""
 
     def test_truncates_oversized_html(self, fresh_db, monkeypatch):
         """HTML > cap est tronqué à exactement cap*1024 bytes."""
@@ -541,7 +541,7 @@ class TestFullhtmlSizeCap:
 
 
 class TestHtmldumpExport:
-    """[sprint-html E — D5.2] Export `--type=htmldump`."""
+    """Export `--type=htmldump`."""
 
     def test_htmldump_zip_contains_html_files_and_manifest(self, fresh_db, tmp_path, monkeypatch):
         """Le zip contient un .html par expression + manifest.csv."""
@@ -659,7 +659,7 @@ class TestMigration:
 
 
 # ---------------------------------------------------------------------------
-# A07 - the stored-HTML path must fill `readable`, not just `content`
+# The stored-HTML path must fill `readable`, not just `content`
 # ---------------------------------------------------------------------------
 # `_extract_from_stored_html` asked Trafilatura for output_format='txt' with
 # favor_precision=True and filled MercuryResult.content; but
@@ -674,7 +674,7 @@ class TestMigration:
 # call as the crawl's markdown leg (core._extract_content_and_links), so the
 # two paths cannot drift apart.
 
-A07_HTML = """<!DOCTYPE html><html lang="fr"><head>
+GATED_HTML = """<!DOCTYPE html><html lang="fr"><head>
 <title>Un titre de page suffisamment informatif</title></head><body>
 <nav><a href="https://src-a.example/accueil">Accueil</a>
 <a href="https://src-a.example/contact">Contact</a></nav>
@@ -690,23 +690,23 @@ le pipeline avant d acceptater une extraction locale.</p>
 </article></body></html>"""
 
 
-def _a07_land(fresh_db, terms=None):
+def _gated_land(fresh_db, terms=None):
     from datetime import datetime
     m = fresh_db["model"]
     controller = fresh_db["controller"]
     core = fresh_db["core"]
 
     controller.LandController.create(
-        core.Namespace(name="a07", desc="d", lang=["fr"]))
-    land = m.Land.get(m.Land.name == "a07")
+        core.Namespace(name="gated", desc="d", lang=["fr"]))
+    land = m.Land.get(m.Land.name == "gated")
     if terms:
         controller.LandController.addterm(
-            core.Namespace(land="a07", terms=terms))
+            core.Namespace(land="gated", terms=terms))
     domain, _ = m.Domain.get_or_create(name="src-a.example")
     expr = m.Expression.create(
         land=land, domain=domain, url="https://src-a.example/article",
         depth=0, fetched_at=datetime.now(), http_status="200",
-        html=A07_HTML)
+        html=GATED_HTML)
     return land, expr
 
 
@@ -730,7 +730,7 @@ class TestStoredHtmlFillsReadable:
     def test_stored_html_produces_markdown_links_and_media(self, fresh_db,
                                                            monkeypatch):
         m = fresh_db["model"]
-        land, expr = _a07_land(fresh_db)
+        land, expr = _gated_land(fresh_db)
         pipeline, mercury_calls = _pipeline_without_mercury(monkeypatch)
 
         stats = _run(pipeline.process_land(land))
@@ -743,7 +743,7 @@ class TestStoredHtmlFillsReadable:
         # Trafilatura resolves relative hrefs against `url=` only from 2.1.0,
         # and Python 3.9 resolves to 2.0.0, which leaves the image relative.
         # What this test guards is that the stored-HTML path passes
-        # include_images (A07) — not which trafilatura release absolutises
+        # include_images — not which trafilatura release absolutises
         # the URL. The Media row below is built from the resolved URL either
         # way, and that IS asserted.
         assert ("![photo](https://src-a.example/img/photo.jpg)" in fresh.readable
@@ -764,7 +764,7 @@ class TestStoredHtmlFillsReadable:
 
     def test_relevance_is_recomputed_and_approved(self, fresh_db, monkeypatch):
         m = fresh_db["model"]
-        land, expr = _a07_land(fresh_db, terms="paragraphe, prose")
+        land, expr = _gated_land(fresh_db, terms="paragraphe, prose")
         pipeline, _calls = _pipeline_without_mercury(monkeypatch)
 
         _run(pipeline.process_land(land))
@@ -790,8 +790,8 @@ class TestStoredHtmlFillsReadable:
         from mwi.readable_pipeline import MercuryReadablePipeline
 
         m, core = fresh_db["model"], fresh_db["core"]
-        land, expr = _a07_land(fresh_db)
-        core._extract_content_and_links(A07_HTML, expr, "aiohttp")
+        land, expr = _gated_land(fresh_db)
+        core._extract_content_and_links(GATED_HTML, expr, "aiohttp")
         expr.title = "Un titre de page suffisamment informatif"
         expr.save()
         before_readable = str(m.Expression.get_by_id(expr.id).readable)
@@ -824,7 +824,7 @@ class TestStoredHtmlFillsReadable:
                                                      monkeypatch):
         from datetime import datetime
         m = fresh_db["model"]
-        land, expr = _a07_land(fresh_db)
+        land, expr = _gated_land(fresh_db)
         expr.html = "<html><body><p>trop court</p></body></html>"
         expr.save()
         target = m.Expression.create(
@@ -849,14 +849,14 @@ class TestStoredHtmlFillsReadable:
 
     def test_truncated_html_never_shortens_an_existing_readable(
             self, fresh_db, monkeypatch):
-        """D-14: expression.html is capped by fullhtml_max_size_kb.
+        """expression.html is capped by fullhtml_max_size_kb.
 
         The crawl built `readable` from the FULL response, so re-extracting
         from a truncated archive can only lose text. A non-empty readable is
         never replaced by a shorter one; improvements still go through.
         """
         m = fresh_db["model"]
-        land, expr = _a07_land(fresh_db)
+        land, expr = _gated_land(fresh_db)
         long_readable = "Un paragraphe deja en base. " * 200
         expr.readable = long_readable
         expr.save()

@@ -35,7 +35,7 @@ batch counter of `land readable` (`Processing batch n/total`, READABLE_BATCH),
 for which the service has no marker yet, and the one wording of a land that
 is not found (MISSING_LAND), which the service's double of the engine prints.
 
-The lines added by C4f (`LLM_VALIDATE_COUNTS` after the summary of `land llm
+The later lines (`LLM_VALIDATE_COUNTS` after the summary of `land llm
 validate`, `SEORANK_STOPPED` before the statistics of `land seorank`) are
 the engine's forms too: the service's parsers are written from them.
 """
@@ -108,7 +108,7 @@ SUMMARY_CONSOLIDATED = re.compile(
     r"^(\d+) expressions consolidated \((\d+) errors, minrel=(\d+)\)$", re.MULTILINE)
 READABLE_BATCH = re.compile(r"^Processing batch (\d+)/(\d+)$", re.MULTILINE)
 MISSING_LAND = 'Land "%s" not found'
-# --- lines added by C4f (Q6, Q9) ---------------------------------------------
+# --- counts of gates and crawls ------------------------------------------
 LLM_VALIDATE_SUMMARY = re.compile(
     r"^Validation LLM terminée: examinées=(\d+), mises à jour=(\d+), "
     r"hors langue=(\d+), modèle=(\S+), force=(True|False), "
@@ -119,12 +119,12 @@ LLM_VALIDATE_COUNTS = re.compile(
     r"completion_tokens=(\d+)$", re.MULTILINE)
 SEORANK_STOPPED = re.compile(
     r"^\[seorank\] stopped after (\d+) consecutive failures$", re.MULTILINE)
-# --- lines added by C4g (AD2, AD3) --------------------------------------------
+# --- counts of media -------------------------------------------------
 MEDIA_FAILED = re.compile(r"^\[(medianalyse|reanalyze)\] (\d+) failed$", re.MULTILINE)
 MEDIA_UNEXPECTED = re.compile(
     r"^\[reanalyze\] (\d+) non-conforming media, (\d+) expected: nothing deleted$",
     re.MULTILINE)
-# --- the embedding verbs (C4h) -------------------------------------------------
+# --- the embedding verbs -------------------------------------------------
 EMBEDDING_CREATED = re.compile(
     r"^Paragraphs created: (\d+), embeddings created: (\d+)$", re.MULTILINE)
 EMBEDDING_SENT = re.compile(
@@ -354,7 +354,7 @@ class TestSummaryLines:
 
 
 class TestAddedLines:
-    """The lines C4f adds after (or before) the unchanged ones."""
+    """The lines added after (or before) the unchanged ones."""
 
     def test_llm_validate_counts_line(self, fresh_db, monkeypatch, capsys):
         from mwi import llm_openrouter
@@ -571,7 +571,7 @@ class TestResultLines:
 
 
 class TestMediaLines:
-    """The lines added by C4g, after the ones the service already reads."""
+    """The media lines, after the ones the service already reads."""
 
     def test_the_failures_close_both_reports(self, fresh_db, monkeypatch, capsys):
         _medianalyse(fresh_db, monkeypatch)
@@ -588,7 +588,7 @@ class TestMediaLines:
 
 
 class TestEmbeddingLines:
-    """The lines of the embedding verbs, read by the service since C4h."""
+    """The lines of the embedding verbs, read by the service."""
 
     def test_each_report(self, fresh_db, monkeypatch, capsys):
         controller, core = fresh_db["controller"].EmbeddingController, fresh_db["core"]

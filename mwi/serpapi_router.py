@@ -239,7 +239,7 @@ class _BaseSerpProvider:
         # SerpAPI puts this string in the `error` field (HTTP 200,
         # organic_results_state "Fully empty") when the engine has no
         # results for the current window OR pagination ran past the last
-        # page (observed on Google with start=210, 2026-06-11). It is a
+        # page (observed on Google with start=210). It is a
         # clean end-of-window signal, not a failure.
         return "hasn't returned any results" in (error_message or "").lower()
 

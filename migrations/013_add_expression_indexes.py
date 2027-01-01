@@ -1,6 +1,6 @@
 """Add composite/secondary indexes on `expression` for the client read paths.
 
-Sprint-indexing (2026-06). `expression` is the hot table for MyWebClient /
+`expression` is the hot table for MyWebClient /
 MyWebAPI: listing a land filtered by relevance / http_status / depth and
 sorted by relevance, plus the per-land aggregations (status / fetch_method /
 relevance distributions, domain rollups). On databases imported from the

@@ -1,4 +1,4 @@
-"""Tests for the URL normalization sprint:
+"""Tests for URL normalization:
   - mwi.url_normalizer (rule unit tests + idempotence)
   - integration with core.add_expression and original_url
   - circuit breaker for archive.org fallback
@@ -44,7 +44,7 @@ class TestNormalizeUrlRules:
     # Malformed hosts scraped from page sources (e.g. template placeholders
     # left in HTML) must never raise: Python 3.14's hardened urlparse throws
     # "Invalid IPv6 URL" on a bracketed host, which used to crash whole crawl
-    # runs (regression 2026-06-12). normalize_url returns them unchanged and
+    # runs. normalize_url returns them unchanged and
     # is_crawlable() filters them downstream.
     @pytest.mark.parametrize("bad", [
         "https://[domain]/x",      # template placeholder host
@@ -622,7 +622,7 @@ class TestNormalizeCollisionPromotion:
             m.Expression.id == b.id).exists()
 
     def test_promotion_then_backfill_from_loser(self, fresh_db, monkeypatch):
-        """Synergie B1×B2 : la promue récupère les champs vides du perdant."""
+        """Synergie des deux règles : la promue récupère les champs vides du perdant."""
         self._enable_dedup_rules(monkeypatch)
         m = fresh_db["model"]
         land, a, b, _ = self._make_variants(
@@ -896,7 +896,7 @@ class TestMigration008:
 class TestRootPathAndPercentEncoding:
     """Root-path convergence, RFC 3986 escapes, opt-in path case, host trackers.
 
-    Sprint body-links, T1'. These are node-identity rules: they decide whether
+    These are node-identity rules: they decide whether
     two URLs designate one resource or two. They are deliberately conservative
     -- only the `strip` policy changes, because `preserve` is the default on
     every existing land and touching it would rename nodes everywhere at the
@@ -1070,7 +1070,7 @@ class TestRootPathAndPercentEncoding:
 
 @pytest.mark.sqlite_only
 class TestDbOverrideDoesNotMoveExports:
-    """R03 (c) - CONTRACT: `--db PATH` rebinds the database, NOT the data dir.
+    """Contract: `--db PATH` rebinds the database, NOT the data dir.
 
     `cli._switch_database` re-inits `model.DB` and nothing else. Exports and
     `lands/<id>/` still land in `settings.data_location`, because that is what

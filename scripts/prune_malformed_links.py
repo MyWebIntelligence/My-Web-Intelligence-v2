@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prune malformed orphan link nodes after consolidate (sprint EXTRACTLINKS-2026-06, DATA-2).
+"""Prune malformed orphan link nodes after consolidate.
 
 Once ``land consolidate`` has rebuilt the ``ExpressionLink`` graph with the
 fixed parser, the old corrupted target nodes no longer receive any inbound
 edge. This script removes them.
 
-Predicate (sprint Annexe C) — an ``Expression`` of the land that:
+Predicate — an ``Expression`` of the land that:
   - was never crawled to readable (``readable IS NULL``),
   - carries a corruption signature in its URL (``)(``  ``](``  ``)[``
     ``javascript:``  or more ``(`` than ``)``),
@@ -41,7 +41,7 @@ CHUNK = 500  # bound the IN(...) clause (SQLITE_MAX_VARIABLE_NUMBER)
 
 
 def build_predicate(land):
-    """Peewee predicate for the Annexe C malformed-orphan node set."""
+    """Peewee predicate for the malformed-orphan node set."""
     Expression = model.Expression
     ExpressionLink = model.ExpressionLink
 
@@ -86,7 +86,7 @@ def count_tagged_content(ids):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Prune malformed orphan link nodes (sprint EXTRACTLINKS, DATA-2).")
+        description="Prune malformed orphan link nodes.")
     parser.add_argument('--land', required=True, help="Land name")
     parser.add_argument('--db', help="SQLite file to prune (absolute path; must exist). "
                         "Default: the database of settings.data_location")

@@ -1,6 +1,6 @@
 """Add expression.original_url column for URL provenance tracking.
 
-Sprint 'normalise' — populated by add_expression when url_normalizer
+Populated by add_expression when url_normalizer
 transforms the input URL. NULL when the input was already canonical.
 """
 

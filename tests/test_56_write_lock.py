@@ -120,7 +120,7 @@ class TestBusyTimeout:
             "%s ms by default" % effective)
         assert effective == model.SQLITE_PRAGMAS["busy_timeout"]
         assert effective > 0
-        # The delay that both READMEs and the changelog announce.
+        # The delay that the README announces.
         assert effective == 5000
 
     def test_switch_database_applies_it(self, fresh_db, tmp_path, monkeypatch):
@@ -509,7 +509,7 @@ class TestSwallowedLockErrors:
     them, then lets go, leaves a page counted as processed with a row
     missing: the lock is reported all the same. The lock is held around the
     helper only, so nothing else fails. The save of a page holds the base from
-    its first statement (D1a): no other writer can lock its media rows any
+    its first statement: no other writer can lock its media rows any
     more, so those two tests raise the error of SQLite themselves."""
 
     def test_a_lock_swallowed_by_media_extraction_is_reported(
@@ -562,7 +562,7 @@ class TestSwallowedLockErrors:
                 "database is locked") in out
         assert "Trafilatura failed" not in out
         # The media rows are written in the save of the page, after its
-        # protection check (C4d, K6): the extraction succeeded before them.
+        # protection check: the extraction succeeded before them.
         assert (out.index("Trafilatura succeeded")
                 < out.index("Media or link extraction failed"))
         assert ret == 0

@@ -18,7 +18,7 @@ server:
   # secret_key: not set in this tracked file. SearXNG reads it from the
   # variable SEARXNG_SECRET, which docker-compose.yml requires: write
   # SEARXNG_SECRET=<key> in docker/searxng/.env (ignored by git), the key
-  # made by `openssl rand -hex 32`. See docs/searxng_setup.md.
+  # made by `openssl rand -hex 32`. See "Running SearXNG" in README.md.
   limiter: true
   image_proxy: false
   http_protocol_version: "1.1"

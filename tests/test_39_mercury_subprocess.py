@@ -1,8 +1,8 @@
-"""A01 - Mercury Parser subprocess: argv instead of a shell, bounded wait.
+"""Mercury Parser subprocess: argv instead of a shell, bounded wait.
 
 Security regression suite for `MercuryReadablePipeline._run_mercury`.
 
-Before this sprint the URL was interpolated into a shell command line
+Previously the URL was interpolated into a shell command line
 (`create_subprocess_shell(f'{path} "{url}" --format=markdown ...')`), so any
 crawled URL carrying `$(...)`, backticks or a quote break executed arbitrary
 code with the crawler's rights -- the shell expands *before* looking the
@@ -79,7 +79,7 @@ def _record_exec(monkeypatch, proc_factory):
         return proc_factory()
 
     async def forbidden_shell(*args, **kwargs):
-        raise AssertionError('create_subprocess_shell must not be used (A01)')
+        raise AssertionError('create_subprocess_shell must not be used')
 
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', fake_exec)
     monkeypatch.setattr(asyncio, 'create_subprocess_shell', forbidden_shell)
@@ -143,7 +143,7 @@ class TestRunMercuryArgv:
 
 
 class TestRunMercuryTimeout:
-    """A page that hangs is killed, reported, and not retried (D-12)."""
+    """A page that hangs is killed, reported, and not retried."""
 
     @pytest.mark.asyncio
     async def test_hanging_subprocess_is_killed_reported_and_not_retried(
@@ -220,7 +220,7 @@ class TestRunMercuryTimeout:
 
 
 class TestMercuryTimeoutSetting:
-    """The bound comes from settings, then from the module default (D-12)."""
+    """The bound comes from settings, then from the module default."""
 
     @pytest.mark.parametrize('configured, explicit, expected', [
         pytest.param(7, None, 7, id='from_settings'),

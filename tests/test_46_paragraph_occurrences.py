@@ -1,4 +1,4 @@
-"""A11 - one paragraph OCCURRENCE per page (D-1), verbatim pairs marked (D-2).
+"""One paragraph OCCURRENCE per page, verbatim pairs marked.
 
 `Paragraph.text_hash` was globally UNIQUE and `generate_embeddings_for_paragraphs`
 did `get_or_create(text_hash=...)`. The first page to be vectorised anywhere in
@@ -15,11 +15,11 @@ the database owned that text for good:
 - verbatim circulation (a press release reprinted word for word) was the one
   thing the tool could not see, while an edited reprint was linked.
 
-D-1: the logical key becomes `(expression, text_hash)`. The vector is still
+the logical key becomes `(expression, text_hash)`. The vector is still
 computed once per `(text_hash, model_name)` -- occurrences share the embedding
 COST, not the row.
 
-D-2: two pages carrying the identical paragraph are NOT dropped from the
+two pages carrying the identical paragraph are NOT dropped from the
 similarity output; they are written under a distinct method, `verbatim`, so the
 researcher chooses at analysis time between verbatim circulation and semantic
 proximity. Folding them into `cosine` would drown real proximities: one
@@ -540,7 +540,7 @@ class TestAnswerOfTheProvider:
 
 
 class TestVerbatimMethod:
-    """D-2: identical text is a pair, but under its own method."""
+    """identical text is a pair, but under its own method."""
 
     def _similarities(self, m, method=None):
         q = m.ParagraphSimilarity.select()

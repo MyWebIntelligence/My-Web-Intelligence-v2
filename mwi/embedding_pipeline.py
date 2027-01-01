@@ -8,10 +8,9 @@ import heapq
 import json
 import math
 import re
-import sys
 from array import array
-from collections import defaultdict
-from typing import Any, DefaultDict, Dict, Iterator, List, Sequence, Tuple
+from collections import Counter, defaultdict
+from typing import Any, DefaultDict, Dict, Iterable, Iterator, List, Sequence, Tuple, TypeVar
 
 import numpy as np
 import requests
@@ -20,7 +19,7 @@ from peewee import SQL, IntegrityError, fn
 import settings
 from . import model
 
-# D-2: pairs of RIGOROUSLY IDENTICAL text are not dropped from the similarity
+# Pairs of RIGOROUSLY IDENTICAL text are not dropped from the similarity
 # output, they are written under their own method. Folding them into `cosine`
 # would drown real proximities -- one "Subscribe to our newsletter" block
 # repeated over n pages yields C(n,2) pairs at 1.0. Keeping them under a
@@ -35,6 +34,12 @@ _Passage = Tuple[int, int, str, Sequence[float]]
 
 #: An empty vector as an older version kept it: the only text of a vector that is none.
 _NO_VECTOR = '[]'
+
+#: What PostgreSQL keeps of a vector: so many numbers at most, each on 32 bits.
+_MOST_NUMBERS = 16_000
+_LARGEST_NUMBER = 3.4028234663852886e38
+
+_Key = TypeVar('_Key')
 
 PROVIDERS = ('fake', 'http', 'openai', 'mistral', 'gemini', 'huggingface', 'ollama')
 
@@ -417,13 +422,79 @@ def _embed_texts(texts: List[str]) -> List[List[float]]:
         Misconfigured: If a setting cannot be used.
         requests.RequestException: If no answer comes, or one that cannot be used.
     """
-    vectors = _ask(texts)
-    # Neither NaN nor an infinity: such a vector is near nothing, and never asked again.
-    if not all(isinstance(vec, list) and all(
-            isinstance(v, (int, float)) and abs(v) <= sys.float_info.max for v in vec)
-            for vec in vectors):
-        raise requests.RequestException("a vector of the answer is not a list of numbers")
+    try:
+        vectors = _ask(texts)
+    except (Misconfigured, requests.RequestException):
+        raise
+    except ValueError as exc:  # An integer of thousands of digits is not even read.
+        raise requests.RequestException(f"the answer cannot be read: {exc}") from exc
+    for vec in vectors:
+        fault = _fault(vec)
+        if fault:
+            raise requests.RequestException(f"a vector of the answer {fault}")
     return vectors
+
+
+def _fault(vec: Any) -> str | None:
+    """Why a vector of an answer cannot be kept; None when it can.
+
+    A vector kept is never asked again: a wrong one would stay.
+    """
+    if not isinstance(vec, list):
+        return "is not a list of numbers"
+    if len(vec) > _MOST_NUMBERS:
+        return f"has {len(vec)} numbers, {_MOST_NUMBERS} at most"
+    for value in vec:
+        if isinstance(value, bool):  # An int for Python.
+            return f"holds a boolean ({value})"
+        if not isinstance(value, (int, float)):
+            return f"holds what is not a number ({value!r:.20})"
+        if isinstance(value, float) and not math.isfinite(value):
+            return f"holds {value}, which is no number"
+        if abs(value) > _LARGEST_NUMBER:
+            return f"holds a number too large for PostgreSQL ({value!r:.20})"
+    return None
+
+
+def _readable(content: str) -> 'array[float] | None':
+    """The numbers of a vector kept as text; None when it cannot be read."""
+    try:
+        vec = array('d', json.loads(content))
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+    # NaN, an infinity, or numbers whose squares no float holds: no score can be given.
+    return vec if math.isfinite(sum(x * x for x in vec)) else None
+
+
+def comparable_vectors(
+        found: Iterable[Tuple[_Key, str]]) -> List[Tuple[_Key, 'array[float]']]:
+    """Of these (key, vector kept as text), those that can be compared with each other.
+
+    The others are counted aloud. The length of the most vectors is the one
+    compared; between equals, that of the first.
+    """
+    read: List[Tuple[_Key, 'array[float]']] = []
+    unreadable = null = 0
+    for key, content in found:
+        vec = _readable(content)
+        if vec is None:
+            unreadable += 1
+        elif not sum(x * x for x in vec):  # Empty or of zeros, or as good as: no direction.
+            null += 1
+        else:
+            read.append((key, vec))
+    if unreadable:
+        print(f"[embedding similarity] {unreadable} vector(s) unreadable, left out")
+    if null:
+        print(f"[embedding similarity] {null} vector(s) empty or of zeros, left out")
+    if not read:
+        return read
+    length = Counter(len(vec) for _, vec in read).most_common(1)[0][0]
+    kept = [item for item in read if len(item[1]) == length]
+    if len(kept) < len(read):
+        print(f"[embedding similarity] {len(read) - len(kept)} vector(s) of another length "
+              f"than {length}, left out")
+    return kept
 
 
 def _ask(texts: List[str]) -> List[List[float]]:
@@ -496,7 +567,7 @@ def generate_embeddings_for_paragraphs(
     paragraphs_created = 0
     embeddings_created = 0
 
-    # Create Paragraph rows: ONE OCCURRENCE PER PAGE (A11/D-1). The key is
+    # Create Paragraph rows: ONE OCCURRENCE PER PAGE. The key is
     # (expression, text_hash), not text_hash alone — a paragraph is something
     # a page carries, not a string the database owns.
     for expr in expr_query:
@@ -579,15 +650,18 @@ def generate_embeddings_for_paragraphs(
     return paragraphs_created, embeddings_created
 
 
-def _known_vectors(hashes: List[str]) -> Dict[str, Tuple[str, float]]:
+def _known_vectors(hashes: List[str], length: int | None) -> Dict[str, Tuple[str, float]]:
     """Return {text_hash: (embedding_json, norm)} already computed for these texts.
 
     One query joining ParagraphEmbedding to Paragraph, filtered on the CURRENT
-    model: a vector produced by another model must never be reused (A11).
+    model: a vector produced by another model must never be reused.
 
     This is what keeps "one occurrence per page" cheap. Occurrences share the
     embedding COST — the provider is called once per distinct text — while each
     one keeps its own row (ParagraphEmbedding.paragraph is unique).
+
+    A vector of another length than ``length`` is not given again: its copy would
+    be the latest kept, and refuse all that the model gives now.
     """
     if not hashes:
         return {}
@@ -603,9 +677,32 @@ def _known_vectors(hashes: List[str]) -> Dict[str, Tuple[str, float]]:
                     settings.embed_model_name) &
                    (model.ParagraphEmbedding.embedding != _NO_VECTOR)))
     for row in rows.iterator():
+        if length and len(_readable(row.embedding) or ()) != length:
+            continue
         known.setdefault(row.paragraph.text_hash,
                          (row.embedding, row.norm or 1.0))
     return known
+
+
+def _kept_length() -> int | None:
+    """The length of the latest vector kept for the current model; None without one.
+
+    The latest: an odd one of long ago would refuse all that the model gives now.
+    """
+    rows = (model.ParagraphEmbedding
+            .select(model.ParagraphEmbedding.id, model.ParagraphEmbedding.embedding)
+            .where((model.ParagraphEmbedding.model_name == settings.embed_model_name) &
+                   (model.ParagraphEmbedding.embedding != _NO_VECTOR))
+            .order_by(model.ParagraphEmbedding.id.desc())
+            .limit(1))
+    # One row a query: the driver of PostgreSQL loads all that a query gives.
+    row = rows.first()
+    while row is not None:
+        vec = _readable(row.embedding)
+        if vec:
+            return len(vec)
+        row = rows.where(model.ParagraphEmbedding.id < row.id).first()
+    return None
 
 
 def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
@@ -628,7 +725,8 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
         A paragraph deleted while the provider answered, or that another
         command has just served, is left out: the others are kept.
     """
-    known = _known_vectors(hashes)
+    length = _kept_length()
+    known = _known_vectors(hashes, length)
     # One text per missing hash (a batch can carry the same text twice).
     todo: Dict[str, str] = {}
     for h, text in zip(hashes, texts):
@@ -640,7 +738,14 @@ def _persist_embeddings(ids: List[int], texts: List[str], hashes: List[str],
     if todo:
         # As many vectors as texts: each provider sees to it, or refuses its answer.
         # An empty vector is none: kept, it would never be asked for again.
-        for h, vec in zip(list(todo), _embed_texts(list(todo.values()))):
+        vectors = _embed_texts(list(todo.values()))
+        for vec in filter(None, vectors):
+            length = length or len(vec)
+            if len(vec) != length:  # Before any is kept: the answer is refused whole.
+                raise requests.RequestException(
+                    f"a vector of the answer has {len(vec)} numbers, those of the model "
+                    f"{settings.embed_model_name} have {length} (embedding reset)")
+        for h, vec in zip(list(todo), vectors):
             if not vec:
                 continue
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
@@ -773,17 +878,10 @@ def compute_paragraph_similarities(
             )
     if isinstance(minrel, int) and minrel > 0:
         rows = rows.where(model.Expression.relevance >= minrel)
-    data: List[_Passage] = []
-    unreadable = 0
-    for r in rows.iterator():
-        try:
-            vec = array('d', json.loads(r.paragraphembedding.embedding))
-        except (TypeError, ValueError, OverflowError):
-            unreadable += 1
-            continue
-        data.append((r.id, r.expression.id, r.text_hash, vec))
-    if unreadable:
-        print(f"[embedding similarity] {unreadable} vector(s) unreadable, left out")
+    data: List[_Passage] = [
+        (*key, vec) for key, vec in comparable_vectors(
+            ((r.id, r.expression.id, r.text_hash), r.paragraphembedding.embedding)
+            for r in rows.iterator())]
 
     # Clear existing similarities for this land to avoid duplicates. The
     # verbatim rows are produced by the same run, so they are cleared with it.
@@ -900,7 +998,7 @@ def _candidates(data: List[_Passage], thr: float) -> Iterator[List[int]]:
 
 def _compare(data: List[_Passage], thr: float, top_k: int | None, pairs: Any) -> None:
     """Offer to `pairs` every pair of passages of two pages at or above the threshold."""
-    # D-2: identical text. The vectors are identical by construction, so the
+    # Identical text. The vectors are identical by construction, so the
     # score is not worth computing.
     same: DefaultDict[str, List[int]] = defaultdict(list)
     for j in range(len(data) - 1, -1, -1):
@@ -1016,8 +1114,8 @@ def _flush_similarity_inserts(rows: List[Dict]):
     """
     if not rows:
         return
-    # Group by column set: cosine rows carry no score_raw, verbatim rows do
-    # (D-2), and insert_many builds its INSERT from one shape at a time.
+    # Group by column set: cosine rows carry no score_raw, verbatim rows do,
+    # and insert_many builds its INSERT from one shape at a time.
     groups: Dict[tuple, List[Dict]] = {}
     for r in rows:
         groups.setdefault(tuple(sorted(r.keys())), []).append(r)

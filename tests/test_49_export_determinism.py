@@ -1,4 +1,4 @@
-"""O05 - every export has a TOTAL ordering, by contract and not by luck.
+"""Every export has a TOTAL ordering, by contract and not by luck.
 
 Twelve queries feeding an export file had no total `ORDER BY`, and
 `_write_pageslinksfullhtml` iterated a Python `set`. Today the files happen to
@@ -12,7 +12,7 @@ For a tool that claims reproducibility, "deterministic in practice" is not the
 same claim as "deterministic by contract", and a reviewer cannot tell them
 apart from the outside. These tests pin the contract.
 
-Deliberately NOT asserted (decision D-10): byte identity of `corpus` /
+Deliberately NOT asserted: byte identity of `corpus` /
 `htmldump` (zip entries carry a wall-clock timestamp) and of GEXF
 (`lastmodifieddate`). Determinism here is about the ORDER OF ROWS, not about
 the fingerprint of the file. Nor is there a subprocess test over two

@@ -1,4 +1,4 @@
-"""Tests for table-driven domain resolution (sprint-heuristique).
+"""Tests for table-driven domain resolution.
 
 Covers the unified platform_heuristics table {host: {"url": regex|None,
 "html": signal}}:
@@ -618,16 +618,16 @@ class TestHeuristicUpdateController:
 
 
 class TestHeuristicLandOption:
-    """A14 - `heuristic update` reads --land, and must REFUSE --name (D-11).
+    """`heuristic update` reads --land, and must REFUSE --name.
 
-    README, README_fr and Pipelines all documented `heuristic update
-    --name=LAND` for months. The controller only ever read `args.land`, with
+    The documentation once gave `heuristic update
+    --name=LAND`. The controller only ever read `args.land`, with
     no fallback, so `--name` was silently ignored and the command fell into
     its "every land" mode: a typo in one option rewrote `Expression.domain`
     across the WHOLE database, outside any dry run.
 
-    Amar ruled against an alias (D-11): a misspelled option must stop, not
-    "work anyway". The runbooks are corrected in the same lot.
+    No alias is accepted: a misspelled option must stop, not
+    "work anyway".
     """
 
     def _two_lands(self, fresh_db):

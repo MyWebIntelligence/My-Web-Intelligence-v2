@@ -379,6 +379,31 @@ CREATE TABLE IF NOT EXISTS "expression_fts" (
 );
 CREATE INDEX IF NOT EXISTS "expression_fts_document" ON "expression_fts" USING gin ("document");
 
+-- A document keeps 255 places of a word and counts none past 16 383. These are
+-- the words of a page that reached one of the two: a phrase with one of them is
+-- read in the text as well. '|', which no word is, tells that places past the
+-- count were merged, so two words may seem to follow each other.
+CREATE OR REPLACE FUNCTION mwi_lost(document TSVECTOR) RETURNS TEXT[]
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT AS $$
+    SELECT array_agg(lexeme)
+        || CASE WHEN max(positions[cardinality(positions)]) >= 16383 THEN '{|}'::text[] END
+    FROM unnest(document)
+    WHERE cardinality(positions) >= 255 OR positions[cardinality(positions)] >= 16383
+$$;
+-- "folded" is the text of these pages alone, ready to be read: to fold the long
+-- pages again at each search takes more than a second.
+-- Asked first: ALTER TABLE would stop the searches even with nothing to add.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute
+            WHERE attrelid = 'expression_fts'::regclass AND attname = 'folded') THEN
+        ALTER TABLE "expression_fts"
+            ADD COLUMN IF NOT EXISTS "lost" TEXT[]
+                GENERATED ALWAYS AS (mwi_lost("document")) STORED,
+            ADD COLUMN "folded" TEXT;
+    END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION mwi_fold(content TEXT) RETURNS TEXT
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT btrim(regexp_replace(lower(regexp_replace(
@@ -388,6 +413,11 @@ $$;
 
 -- The mark between two fields is a word no search can ask for: it keeps a
 -- phrase from running over the end of a title into the description.
+CREATE OR REPLACE FUNCTION mwi_folded(title TEXT, description TEXT, readable TEXT) RETURNS TEXT
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT ' ' || mwi_fold(title) || ' | ' || mwi_fold(description)
+        || ' | ' || mwi_fold(readable) || ' '
+$$;
 CREATE OR REPLACE FUNCTION mwi_words(title TEXT, description TEXT, readable TEXT) RETURNS TSVECTOR
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT to_tsvector('pg_catalog.simple', mwi_fold(title)) || '|:1'::tsvector
@@ -441,15 +471,65 @@ BEGIN
     RETURN coalesce(result, '')::tsquery;
 END $$;
 
+-- The terms of several words of a search, as a text is read for them: folded
+-- words between blanks, the last one left open before a star.
+CREATE OR REPLACE FUNCTION mwi_phrases(asked TEXT) RETURNS SETOF TEXT
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT ' ' || mwi_fold(term[1]) || CASE term[2] WHEN '*' THEN '' ELSE ' ' END
+    FROM regexp_matches(asked, '"((?:[^"]|"")*)"(\*?)', 'g') AS term
+    WHERE mwi_fold(term[1]) LIKE '% %'
+$$;
+
+-- Whether each of these terms stands in one field of the text of a page. A page
+-- whose folded text is missing is read itself.
+CREATE OR REPLACE FUNCTION mwi_in_text(page BIGINT, asked TEXT) RETURNS BOOLEAN
+    LANGUAGE sql STABLE PARALLEL SAFE AS $$
+    SELECT bool_and(strpos(t.folded, phrase) > 0)
+    FROM (SELECT coalesce(f.folded, mwi_folded(e.title, e.description, e.readable)) AS folded
+        FROM expression_fts AS f JOIN expression AS e ON e.id = f.rowid
+        WHERE f.rowid = page OFFSET 0) AS t, mwi_phrases(asked) AS phrase
+$$;
+
+-- The pages of a search, those FTS5 would give. The index keeps the pages that
+-- hold every word. A phrase is then asked of the places of its words, and of the
+-- text only where they cannot tell. Written to be merged into the query that
+-- calls it: a search of words alone reads the index and nothing else.
+CREATE OR REPLACE FUNCTION mwi_fts_search(asked TEXT) RETURNS TABLE (rowid BIGINT)
+    LANGUAGE sql STABLE AS $$
+    SELECT f.rowid FROM expression_fts AS f
+    WHERE f.document @@ replace(mwi_query(asked)::text, '<->', '&')::tsquery
+        AND CASE
+            WHEN (SELECT NOT EXISTS (SELECT FROM mwi_phrases(asked))) THEN TRUE
+            WHEN f.lost IS NULL OR NOT EXISTS (SELECT FROM unnest(f.lost) AS word,
+                    unnest(ARRAY(SELECT mwi_phrases(asked))) AS phrase
+                    WHERE strpos(phrase, ' ' || word || ' ') > 0 OR right(phrase, 1) <> ' '
+                        AND starts_with(word, substring(phrase FROM '[^ ]*$')))
+                THEN f.document @@ (SELECT mwi_query(asked))
+            WHEN NOT '|' = ANY (f.lost) AND f.document @@ (SELECT mwi_query(asked)) THEN TRUE
+            ELSE mwi_in_text(f.rowid, asked)
+        END
+$$;
+
+-- The folded text of the long pages, after their documents were written at once.
+CREATE OR REPLACE FUNCTION mwi_keep_folded() RETURNS VOID LANGUAGE sql AS $$
+    UPDATE expression_fts AS f SET folded = mwi_folded(e.title, e.description, e.readable)
+    FROM expression AS e WHERE e.id = f.rowid AND f.lost IS NOT NULL AND f.folded IS NULL
+$$;
+SELECT mwi_keep_folded();
+
 CREATE OR REPLACE FUNCTION mwi_index_page() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    words TSVECTOR;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         DELETE FROM expression_fts WHERE rowid = OLD.id;
         RETURN NULL;
     END IF;
-    INSERT INTO expression_fts (rowid, document)
-        VALUES (NEW.id, mwi_document(NEW.title, NEW.description, NEW.readable))
-    ON CONFLICT (rowid) DO UPDATE SET document = excluded.document;
+    words := mwi_document(NEW.title, NEW.description, NEW.readable);
+    INSERT INTO expression_fts (rowid, document, folded)
+        VALUES (NEW.id, words, CASE WHEN mwi_lost(words) IS NOT NULL
+            THEN mwi_folded(NEW.title, NEW.description, NEW.readable) END)
+    ON CONFLICT (rowid) DO UPDATE SET document = excluded.document, folded = excluded.folded;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER "expression_fts_ai" AFTER INSERT ON "expression"

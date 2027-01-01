@@ -1,4 +1,4 @@
-"""The engine states one version: declared, printed, dated and cited alike.
+"""The engine states one version: declared, printed and cited alike.
 
 - Declared. Seven places carry it: `pyproject.toml` (the reference),
   `uv.lock`, `CITATION.cff`, `codemeta.json`, `scripts/__init__.py`,
@@ -7,10 +7,8 @@
   day and names the file to fix.
 - Printed. `mywi.py --version` reports it without loading the CLI; only the
   exact token is answered, wherever it sits on the line.
-- Dated. The changelog keeps `[Unreleased]` on top and dates the section of
-  the declared version, the only one of that version, right under it.
-- Cited. `CITATION.cff` and `codemeta.json` carry that date and the same DOI;
-  `codemeta.json` points at the archive of that version.
+- Cited. `CITATION.cff` and `codemeta.json` carry the same release date and
+  the same DOI; `codemeta.json` points at the archive of that version.
 
 Files are read as text, with anchored regular expressions and `json`: no
 `tomllib` (the support floor is Python 3.10) and no PyYAML (not a declared
@@ -42,9 +40,6 @@ CFF_RELEASE_DATE_RE = re.compile(
 # Top-level key only: the DOI of the cited article is indented.
 CFF_DOI_RE = re.compile(r'^doi: "?([^"\s]+)"?$', re.MULTILINE)
 DUNDER_VERSION_RE = re.compile(r'^__version__ = "([^"\n]+)"$', re.MULTILINE)
-# `## [label]`, or `## [label] - YYYY-MM-DD` once the section is released.
-CHANGELOG_SECTION_RE = re.compile(
-    r'^## \[([^\]\n]+)\](?: - (\d{4}-\d{2}-\d{2}))?$', re.MULTILINE)
 
 
 def _read(name):
@@ -73,18 +68,6 @@ def _codemeta(key):
 def _declared_version():
     """The reference: the version of the [project] table of pyproject.toml."""
     return _match('pyproject.toml', PACKAGE_VERSION_RE)
-
-
-def _changelog_sections():
-    """Level-2 headings of the changelog, in file order: (label, date or '')."""
-    return CHANGELOG_SECTION_RE.findall(_read('CHANGELOG.md'))
-
-
-def _release_date():
-    """The date of the changelog section of the declared version, '' if none."""
-    version = _declared_version()
-    dates = [date for label, date in _changelog_sections() if label == version]
-    return dates[0] if dates else ''
 
 
 def _run_python(argv, data_dir):
@@ -195,47 +178,16 @@ class TestVersionOption:
         assert proc.returncode == 0, proc.stderr
 
 
-class TestReleaseNotes:
-
-    def test_changelog_dates_the_declared_version(self):
-        text = _read('CHANGELOG.md')
-        sections = _changelog_sections()
-        version = _declared_version()
-
-        headings = re.findall(r'^## .*$', text, re.MULTILINE)
-        assert len(headings) == len(sections), (
-            "CHANGELOG.md has a level-2 heading that is neither `## [label]` "
-            "nor `## [label] - YYYY-MM-DD`: %s" % headings)
-        assert sections[:1] == [('Unreleased', '')], (
-            "CHANGELOG.md must open on an undated `## [Unreleased]` section")
-        assert [label for label, _ in sections].count(version) <= 1, (
-            "CHANGELOG.md has more than one `## [%s]` section" % version)
-        date = _release_date()
-        assert date, (
-            "CHANGELOG.md has no `## [%s] - YYYY-MM-DD` section" % version)
-        # The declared version is the latest release: its section comes right
-        # under [Unreleased], and it holds the entries of that release.
-        assert sections[1][0] == version, (
-            "CHANGELOG.md: expected `## [%s]` right under [Unreleased], "
-            "found `## [%s]`" % (version, sections[1][0]))
-        body = text.split('## [%s] - %s\n' % (version, date), 1)[1]
-        body = re.split(r'^## ', body, maxsplit=1, flags=re.MULTILINE)[0]
-        assert re.search(r'^### ', body, re.MULTILINE), (
-            "CHANGELOG.md: the `## [%s]` section holds no `### ` entry"
-            % version)
-
-
 class TestCitationMetadata:
-    """`CITATION.cff` and `codemeta.json` describe the release the changelog dates.
+    """`CITATION.cff` and `codemeta.json` describe the same release.
 
     The date is written when the version is closed, before the archive is
-    deposited. If the deposit happens on another day, the three places named
+    deposited. If the deposit happens on another day, the two places named
     by `test_release_date_is_shared` move together.
     """
 
     def test_release_date_is_shared(self):
         dates = {
-            'CHANGELOG.md (section of the declared version)': _release_date(),
             'CITATION.cff (date-released)': _match('CITATION.cff',
                                                    CFF_RELEASE_DATE_RE),
             'codemeta.json (datePublished)': _codemeta('datePublished'),

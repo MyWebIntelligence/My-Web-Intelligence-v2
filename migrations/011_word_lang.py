@@ -1,13 +1,13 @@
 """Add word.lang for multilingual lemmatization + clean ltr/rtl pollution.
 
-Sprint-multilang (2026-06). Two concerns:
+Two concerns:
 
 1. `word.lang` (VARCHAR(10) DEFAULT 'fr') — the lemma now depends on the
    stemming language, so the logical key of `word` becomes (term, lang).
    Backfilling with 'fr' is CORRECT (not a stopgap): every pre-migration
    row was stemmed with the French Snowball stemmer.
 
-2. Expressions polluted by the Mercury pipeline bug (P2): the text
+2. Expressions polluted by the Mercury pipeline bug: the text
    direction ('ltr'/'rtl') used to be written into `expression.lang`.
    Reset those values to '' (neutral for the language gate, see
    `core.is_language_compatible`). The code fix in readable_pipeline

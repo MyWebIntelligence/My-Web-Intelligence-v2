@@ -1,7 +1,7 @@
 """Relevance gates are durable: a page the crawl rejected stays rejected.
 
 The crawl applies two gates — the Land's language and, when OpenRouter is
-configured, the LLM verdict. Until 2026-10-02 neither left a lasting trace:
+configured, the LLM verdict. Previously neither left a lasting trace:
 the crawl and `land readable` set `relevance = 0` without writing `validllm`,
 and the later recalculations (`land consolidate`, `land addterm`,
 `land relemm`) rebuilt a lexical score that ignored the language gate. A

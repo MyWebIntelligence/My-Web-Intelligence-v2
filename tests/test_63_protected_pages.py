@@ -225,7 +225,7 @@ class TestDelete:
     def test_expect_binds_a_deletion_to_its_preview(self, pages, capsys,
                                                     options, count):
         """The dry run gives the count, protected pages left out, and the
-        deletion refuses any other one without writing (C4i, AG10)."""
+        deletion refuses any other one without writing."""
         env, land, made = pages
         m, core, controller = env["model"], env["core"], env["controller"]
         m.Expression.create(land=land, domain=made['plain'].domain, depth=1,

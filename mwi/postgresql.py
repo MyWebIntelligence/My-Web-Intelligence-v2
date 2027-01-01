@@ -20,7 +20,7 @@ from . import pgcompat, vectors
 #: The schema a new corpus receives. The migrations that follow this level run
 #: on both engines; those up to it only exist for older SQLite files.
 SCHEMA_FILE = (pathlib.Path(__file__).resolve().parent.parent
-               / 'migrations' / 'postgresql' / '018_phase_c_schema.sql')
+               / 'migrations' / 'postgresql' / '018_schema.sql')
 
 #: Seconds a compaction waits for the transactions that began before it.
 OLDER_WORK = 60

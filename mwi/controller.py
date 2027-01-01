@@ -23,7 +23,7 @@ from .export import LinkProfileError, _link_profiles
 from .redaction import redact_domain, redact_text, redact_url
 
 
-# Most pages `land consolidate --ids` takes in one run (C4e, Z3): the
+# Most pages `land consolidate --ids` takes in one run: the
 # targeted recomputation of the pages whose relevance is stale.
 MAX_CONSOLIDATE_IDS = 500
 
@@ -84,7 +84,7 @@ def _nothing_succeeded(done: int, failed: int) -> bool:
 
 
 def _dry_run_asked(args: core.Namespace) -> bool:
-    """Tell whether `--dry-run` carries any value but FALSE (C4f, Q11).
+    """Tell whether `--dry-run` carries any value but FALSE.
 
     A paid verb refuses every such value rather than run for real:
     `core.get_dryrun` reads only TRUE as a simulation, so `--dry-run=yes`
@@ -303,17 +303,17 @@ class DbController:
             if 'fullhtml' not in land_cols:
                 model.DB.execute_sql("ALTER TABLE land ADD COLUMN fullhtml INTEGER DEFAULT 0")
                 print("[migrate] Added missing column land.fullhtml")
-            # URL provenance (sprint-normalise)
+            # URL provenance
             if 'original_url' not in cols:
                 model.DB.execute_sql(
                     "ALTER TABLE expression ADD COLUMN original_url TEXT DEFAULT NULL")
                 print("[migrate] Added missing column expression.original_url")
-            # Cascade fetch audit (sprint-403)
+            # Fetch method of the cascade
             if 'fetch_method' not in cols:
                 model.DB.execute_sql(
                     "ALTER TABLE expression ADD COLUMN fetch_method TEXT DEFAULT NULL")
                 print("[migrate] Added missing column expression.fetch_method")
-            # Link-context (sprint link-context, migration 012)
+            # Link-context
             link_cols = [row[1] for row in model.DB.execute_sql(
                 "PRAGMA table_info('expressionlink')").fetchall()]
             for col in ('context', 'dom', 'dom_html'):
@@ -416,7 +416,7 @@ class DbController:
                 DbController.build_schema(migrate_module)
             print("Model created, setup complete")
             return 1
-        # A09: this was the ONE dispatch target that fell through to None on a
+        # This was the ONE dispatch target that fell through to None on a
         # refusal, so `db setup` answered "n" exited 0 and the wrapper script
         # went on to announce "Database initialized". Placed AFTER the `if`,
         # not in an `else`, so the success path above is untouched.
@@ -445,10 +445,10 @@ class DbController:
             # Client tagging
             model.Tag,
             model.TaggedContent,
-            # Multi-API search router (sprint-searchrouter)
+            # Multi-API search router
             getattr(model, 'SearchQuery', None),
             getattr(model, 'SearchResultLog', None),
-            # Phase C (migration 018)
+            # Migration 018
             *model.SCHEMA_018_MODELS,
         ]
         # Filter out None entries (older versions)
@@ -467,7 +467,7 @@ class DbController:
         migrate_module.MigrationManager().stamp_all()
 
     @staticmethod
-    def schema_is_current() -> bool:
+    def schema_is_current(copying: bool = False) -> bool:
         """Tell whether the database is at the schema level of this code.
 
         `cli.call` asks before every command except `db setup`, `db migrate`
@@ -475,8 +475,14 @@ class DbController:
         migration module, which does not open the engine connection: a
         command that is refused leaves the file as it found it.
 
+        Args:
+            copying: The command is `db copy`. A corpus behind this code can be
+                copied from a server: no file can be set aside before `db
+                migrate`, and the copy is that backup.
+
         Returns:
-            bool: False, after one printed line, when a migration is pending,
+            bool: False, after one printed line, when a migration is pending
+                (but for that copy),
                 when the migration module cannot be located or when SQLite
                 cannot read the file. The line names `db setup` if the land
                 table is missing, `db migrate` otherwise. True in every
@@ -507,9 +513,17 @@ class DbController:
                 print('[schema] %s has no MyWI schema (table "land" is '
                       'missing): run "db setup" on it first.' % path)
             else:
+                served = model.on_postgresql()
                 print('[schema] %s is behind this code: %d migration(s) '
-                      'pending, first %s. Back up the file, then run '
-                      '"db migrate" on it.' % (path, len(pending), pending[0]))
+                      'pending, first %s. %s' % (
+                          path, len(pending), pending[0],
+                          'The copy stays behind too: "db migrate" brings each up to date.'
+                          if served and copying else
+                          'Back it up with "db copy --to=COPY.db", then run "db migrate" on it.'
+                          if served else
+                          'Back up the file, then run "db migrate" on it.'))
+                if served and copying:
+                    return True
             return False
         if unknown:
             print('[schema] Warning: %s records %d version(s) that this code '
@@ -599,7 +613,7 @@ class DbController:
                     continue
 
                 # Get or create the real domain.
-                # A06: under simulation nothing is created. get_or_create used
+                # Under simulation nothing is created. get_or_create used
                 # to run BEFORE the dry-run guard below, so a "simulation" left
                 # brand-new Domain rows behind and the next `domain crawl` went
                 # out to fetch domains no expression ever validated.
@@ -665,8 +679,8 @@ class LandController:
             args: Namespace object containing command-line arguments. Required
                 argument is 'name' (land name). Optional arguments 'depth'
                 (max expression depth) and 'minrel' (minimum relevance) filter
-                the expressions whose images get analyzed (sprint-multilang,
-                B2); 'missing' keeps the images never analyzed or failed,
+                the expressions whose images get analyzed; 'missing' keeps
+                the images never analyzed or failed,
                 'path' those of a file of numbers, 'limit' so many at most.
 
         Returns:
@@ -748,7 +762,7 @@ class LandController:
 
     @staticmethod
     def media_stats(args: core.Namespace):
-        """Display aggregate media statistics for a land (sprint-multilang, C/P7).
+        """Display aggregate media statistics for a land.
 
         Prints totals (analyzed / errors), the distribution by format, by
         dimension buckets and by file-size buckets, and the number of
@@ -815,7 +829,7 @@ class LandController:
         for label, cond in size_buckets:
             print(f'    {label}: {base.where(cond).count()}')
 
-        # Two questions, two fingerprints (R02 lot B).
+        # Two questions, two fingerprints.
         # image_hash (SHA-256 of the bytes): "the same FILE?"
         duplicates = (model.Media
                       .select(model.Media.image_hash, fn.COUNT(model.Media.id).alias('n'))
@@ -877,7 +891,7 @@ class LandController:
     def preview_deletion(args: core.Namespace):
         """Preview which media would be deleted by the given criteria (dry-run).
 
-        Pure dry-run (sprint-multilang, C/P7): counts the analyzed media that
+        Pure dry-run: counts the analyzed media that
         do NOT conform to --minwidth/--minheight/--maxsize (defaults come from
         settings.media_min_width/media_min_height/media_max_file_size) and
         prints up to 20 example URLs. Never deletes anything. Media not yet
@@ -943,7 +957,7 @@ class LandController:
         (analyzed_at NULL) or in error (analysis_error not NULL). With
         --suppress, media that fail Media.is_conforming() against
         --minwidth/--minheight/--maxsize (defaults from settings) are deleted
-        AFTER an explicit confirmation (sprint-multilang, C/P7), asked once
+        AFTER an explicit confirmation, asked once
         the re-analysis has counted them; --force deletes them without the
         question. An image whose dimensions stay unknown is kept, and so is
         every video and audio file.
@@ -1170,7 +1184,7 @@ class LandController:
             them when there are any.
         """
         core.check_args(args, 'name')
-        # C4e (Z3): the pages named, refused before any write.
+        # The pages named, refused before any write.
         ids = None
         if getattr(args, 'ids', None) is not None:
             from .trash import parse_ids
@@ -1243,12 +1257,12 @@ class LandController:
         duplicate that carries tagged excerpts is left unmerged and counted
         on its own line; it does not change the return value. Neither does a
         rename towards an address of the trash, refused and counted on the
-        line `[normalize] <n> rename(s) refused (address in the trash)`
-        (C4e, Z7). The mapping holds the operations done: its header is
+        line `[normalize] <n> rename(s) refused (address in the trash)`.
+        The mapping holds the operations done: its header is
         written before the first, and each row is written and flushed as
         soon as its operation succeeded, so a run stopped by an error or a
-        signal keeps the rows of what it did; a simulation maps its plan
-        (Z6). A simulation prints the fingerprint of its plan. A real run is
+        signal keeps the rows of what it did; a simulation maps its plan.
+        A simulation prints the fingerprint of its plan. A real run is
         bound to it by `expect`, or asked for at a terminal: it is then done
         whole or not at all, and so is its mapping, written beside
         (`.partial`) and named at the end. With `force`, each change is
@@ -1326,7 +1340,7 @@ class LandController:
         mapped: Dict[str, Any] = {'rows': 0, 'error': None, 'last': None}
 
         def write_row(row):
-            """Write one operation as soon as it is done, and flush it (Z6):
+            """Write one operation as soon as it is done, and flush it:
             a run stopped on an error or a signal keeps the rows of the
             merges it made. A write error stops the file, not the run."""
             if mapped['error'] is not None:
@@ -1416,7 +1430,7 @@ class LandController:
         if totals['skipped']:
             print(f'  Skipped (errors / disappeared): {totals["skipped"]}')
         if totals.get('refused_removed'):
-            # C4e (Z7): a canonical address of the trash is taken by no page.
+            # A canonical address of the trash is taken by no page.
             print(f'[normalize] {totals["refused_removed"]} rename(s) refused '
                   f'(address in the trash)')
         if dry_run:
@@ -1495,7 +1509,7 @@ class LandController:
                     .order_by(model.Expression.http_status.asc(nulls='first'))
                 http_statuses = ["%s: %s" % (s.http_status, s.num) for s in select]
 
-                # Cascade fetch method distribution (sprint-403 Sprint 4)
+                # Cascade fetch method distribution
                 fetch_methods = []
                 try:
                     fm_select = (model.Expression
@@ -1529,7 +1543,7 @@ class LandController:
                 if fetch_methods:
                     print("\tFetch methods: %s" % (
                         " - ".join(fetch_methods)))
-                # Full HTML storage stats (sprint-html C — D4)
+                # Full HTML storage stats
                 # Show when land has the policy on, OR when at least one
                 # expression already has HTML stored (legacy data).
                 try:
@@ -1665,7 +1679,7 @@ class LandController:
 
         Notes:
             Each term is stemmed to create a lemma using the core.stem_word
-            function, once per language of the land (sprint-multilang): a
+            function, once per language of the land: a
             land with lang='fr,en' creates one Word per language for each
             term, so the dictionary holds the union of fr+en lemmas. After
             adding terms, land_relevance is called to update expression
@@ -1707,7 +1721,7 @@ class LandController:
     def relemm(args: core.Namespace):
         """Re-lemmatize a land's dictionary using the land's language(s).
 
-        Retro-fit verb (sprint-multilang, D5) for lands created before
+        Retro-fit verb for lands created before
         multilingual stemming: their terms were lemmatized with the French
         stemmer regardless of the land language. This verb rebuilds one
         Word per (term, lang) for every language of the land, relinks the
@@ -1890,7 +1904,7 @@ class LandController:
         from .url_normalizer import normalize_url
         core.check_args(args, ('name', 'query'))
 
-        # The SerpAPI adapter's own lookup (C4c, X15), so that `search check`
+        # The SerpAPI adapter's own lookup, so that `search check`
         # says what this verb finds: UPPER first (env, then settings), then
         # the legacy snake_case settings key and MWI_* env var.
         from .search.providers.serpapi import SerpApiProvider, _resolve_api_key
@@ -1907,8 +1921,7 @@ class LandController:
             return 0
 
         # CLI stores languages as a list; keep the first entry for the request.
-        # When --lang is not provided, inherit the land's primary language
-        # (sprint-multilang, A7).
+        # When --lang is not provided, inherit the land's primary language.
         lang_list = getattr(args, 'lang', None)
         if isinstance(lang_list, str):
             lang_list = [code.strip() for code in lang_list.split(',')
@@ -1982,7 +1995,7 @@ class LandController:
                 published_at = core.parse_serp_result_date(raw_date) if raw_date else None
 
                 # Existence is read on the stored form, as add_expression
-                # and `land addurl` do (D5): the raw link missed a page
+                # and `land addurl` do: the raw link missed a page
                 # known under its normalized URL and counted it new.
                 known = model.Expression.select().where(
                     (model.Expression.land == land)
@@ -2025,7 +2038,7 @@ class LandController:
             # were saved one by one, as before, so that a concurrent writer
             # is never held for the whole window.
             with model.DB.atomic():
-                # found_at is a column of 018: naive UTC (X14), unlike the
+                # found_at is a column of 018: naive UTC, unlike the
                 # local times of the older columns.
                 found_at = datetime.datetime.now(
                     datetime.timezone.utc).replace(tzinfo=None)
@@ -2339,7 +2352,7 @@ class LandController:
                 'depth' and 'max_depth' are refused together, 'max_depth'
                 without 'query_id'. 'llm' sets the OpenRouter gate of the run:
                 absent, it is called as the settings say; 'false', never;
-                'true', as the settings say (C4f, Q4).
+                'true', as the settings say.
 
         Returns:
             int: 1 if crawl completed successfully, nothing left to fetch
@@ -2361,7 +2374,7 @@ class LandController:
             costs one call at most, so 'limit' bounds them.
         """
         core.check_args(args, 'name')
-        # C4d (Y2): the scope of a query crawl, refused before any write.
+        # The scope of a query crawl, refused before any write.
         query_id = core.get_arg_option('query_id', args, set_type=int, default=None)
         max_depth = core.get_arg_option('max_depth', args, set_type=int, default=None)
         depth = core.get_arg_option('depth', args, set_type=int, default=None)
@@ -2389,7 +2402,7 @@ class LandController:
         if depth is not None:
             print('Only crawling URLs with depth = %s' % depth)
 
-        # --retry-status: comma-separated codes for cascade backfill (sprint-403 Sprint 5)
+        # --retry-status: comma-separated codes for cascade backfill
         retry_raw = core.get_arg_option('retry_status', args, set_type=str, default=None)
         retry_status = None
         if retry_raw:
@@ -2437,14 +2450,14 @@ class LandController:
         else:
             store_html = bool(land.fullhtml)
             source = "land default"
-        # Sprint-html C — symmetric feedback so the user always sees which
+        # Symmetric feedback so the user always sees which
         # policy will apply, including --fullhtml=FALSE override scenarios.
         print(f'Full HTML storage: {"ON" if store_html else "OFF"} (source: {source})')
 
         # --issuecrawl: True/False force the prompt of the LLM gate for this
         # run (None => settings.openrouter_issue_mode).
         issue_mode = core.get_issue_mode(args)
-        # --llm (C4f, Q4): absent keeps the gate as the settings say; false
+        # --llm: absent keeps the gate as the settings say; false
         # turns it off for this run, true allows it under the same settings.
         llm_option = core.get_arg_option('llm', args, set_type=str, default=None)
         llm_gate = None if llm_option is None else (
@@ -2499,12 +2512,12 @@ class LandController:
         Notes:
             Merge strategies: 'smart_merge' (default, intelligent fusion),
             'mercury_priority' (Mercury always overwrites), 'preserve_existing'
-            (only fill empty fields); any other name is refused (C4e, Z4).
+            (only fill empty fields); any other name is refused.
             LLM validation uses OpenRouter when enabled.
             On Windows, configures ProactorEventLoop for async operations.
             Delegates to readable_pipeline.run_readable_pipeline. After the
             summary, `[readable] <n> extraction failure(s)` counts the pages
-            marked read without a text obtained, when there are any (Z5).
+            marked read without a text obtained, when there are any.
         """
         core.check_args(args, 'name')
         from .readable_pipeline import MergeStrategy
@@ -2555,7 +2568,7 @@ class LandController:
 
         print("%d expressions processed (%d errors)" % results)
         if failures:
-            # Counted in `processed`, marked read: they never come back (D4).
+            # Counted in `processed`, marked read: they never come back.
             print('[readable] %d extraction failure(s)' % len(failures))
         outcome = _lock_errors_outcome(len(lock_errors))
         return 0 if _nothing_succeeded(*results) else outcome
@@ -2606,7 +2619,7 @@ class LandController:
             slash, www, scheme or case variant, never crawled) to that page,
             in both networks. Absent or FALSE: historical output.
 
-            'selectioncsv' and 'fullselectioncsv' (C4j): the columns of
+            'selectioncsv' and 'fullselectioncsv': the columns of
             'pagecsv' and 'fullpagecsv' for the pages whose numbers the
             --path file gives, one per line, whatever their relevance. The
             file is required there, and refused by the other types.
@@ -2698,7 +2711,7 @@ class LandController:
             it apart (`hors langue`), and `limit` does not count it.
             The run stops at the first page the run cap
             (`openrouter_max_calls_per_run`) refuses. After the summary, one
-            line splits the pages sent and their tokens (C4f, Q6):
+            line splits the pages sent and their tokens:
             `[llm validate] calls=… yes=… no=… unreadable=… errors=…
             budget_skipped=… prompt_tokens=… completion_tokens=…`, where
             `budget_skipped` counts the pages left by the cap (within
@@ -2846,7 +2859,8 @@ class EmbeddingController:
         Returns:
             int: 1 if generation completed successfully, 0 if land not found,
                 if 'maxtexts' is no count, if a setting of the provider cannot
-                be used, or if its answer does not come or cannot be used.
+                be used, if its answer does not come or cannot be used, or if
+                passages wait for a vector and none was received.
 
         Notes:
             Uses the embedding provider specified in settings (fake, http,
@@ -2882,6 +2896,19 @@ class EmbeddingController:
             print('The vectors already computed are kept: run the command again to go on.')
             return 0
         print(f"Paragraphs created: {created_p}, embeddings created: {created_e}")
+        # Nothing new while passages wait: the provider gave no vector at all.
+        # Asked only then, and passage by passage: a list of all that have one
+        # is read again for each passage once it no longer fits in memory.
+        if not created_e:
+            kept = model.ParagraphEmbedding.select(model.ParagraphEmbedding.paragraph).where(
+                (model.ParagraphEmbedding.paragraph == model.Paragraph.id)
+                & (model.ParagraphEmbedding.embedding != '[]'))
+            missing = (model.Paragraph.select().join(model.Expression)
+                       .where((model.Expression.land == land) & ~fn.EXISTS(kept)).count())
+            if missing:
+                print(f'[embedding generate] no vector received, {missing} passage(s) '
+                      'without one')
+                return 0
         return 1
 
     @staticmethod
@@ -3125,7 +3152,7 @@ class EmbeddingController:
             if pcount == 0:
                 print(f'No paragraphs to delete for land {land_name}')
                 return 1
-            # Confirmation required (sprint-multilang, D-1); --force bypasses it
+            # Confirmation required; --force bypasses it
             force = bool(getattr(args, 'force', False))
             if not force and not core.confirm(
                     f"This will delete embeddings data for land '{land_name}' "
@@ -3299,7 +3326,7 @@ class HeuristicController:
             int: 1 on success, 0 on a validation error (unknown land, or
             ``--fetch-missing`` without ``--html`` / without ``--limit``).
         """
-        # A14/D-11: this verb takes --land, never --name. Refuse instead of
+        # This verb takes --land, never --name. Refuse instead of
         # aliasing: with --name alone the land filter was silently dropped and
         # the command fell into its "every land" mode, rewriting
         # Expression.domain across the WHOLE database. Checked before any read.
@@ -3311,7 +3338,7 @@ class HeuristicController:
         use_html = bool(getattr(args, 'html', False))
         fetch_missing = bool(getattr(args, 'fetch_missing', False))
         # core.get_dryrun, not a hand-rolled read: bool("FALSE") is True, so
-        # `--dry-run=FALSE` used to be taken for a simulation here (A06).
+        # `--dry-run=FALSE` used to be taken for a simulation here.
         dry_run = core.get_dryrun(args)
         limit = core.get_arg_option('limit', args, set_type=int, default=None)
         minrel = core.get_arg_option('minrel', args, set_type=int, default=None)
@@ -3483,7 +3510,7 @@ class SearchController:
 
         limit = core.get_arg_option('limit', args, set_type=int, default=20) or 20
         strategy = SearchController._resolve_strategy(args)
-        # Default to the land's primary language (sprint-multilang, A7).
+        # Default to the land's primary language.
         language = (getattr(args, 'language', None)
                     or str(land.lang or 'fr').split(',')[0].strip().lower() or 'fr')
         provider_filter = SearchController._resolve_providers(args)
@@ -3505,7 +3532,7 @@ class SearchController:
         providers_requested = '+'.join(
             dict.fromkeys(name.lower() for name in requested))
 
-        # The query starts now, before the providers answer (D7).
+        # The query starts now, before the providers answer.
         import datetime
         launched_at = datetime.datetime.now()
         # Execute the asynchronous search synchronously from the controller.
@@ -3579,7 +3606,7 @@ class SearchController:
             new_urls = 0
             duplicates = 0
             refused = 0
-            # A08: the router deduped on canonicalize_url, which keeps the
+            # The router deduped on canonicalize_url, which keeps the
             # query string; add_expression then applies normalize_url, which
             # strips trackers, sorts parameters and unwraps Wayback. Two
             # results can therefore collapse onto ONE Expression, and
@@ -3619,7 +3646,7 @@ class SearchController:
                     new_urls += 1
                 pending[key] = (r, expression)
 
-            # found_at is a column of 018: naive UTC (X14).
+            # found_at is a column of 018: naive UTC.
             found_at = datetime.datetime.now(
                 datetime.timezone.utc).replace(tzinfo=None)
             for url, (r, expression) in pending.items():
