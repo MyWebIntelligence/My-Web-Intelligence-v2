@@ -305,6 +305,11 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **The notice of X is not the text of a page.** X answers a client
   without JavaScript with a notice instead of the post. The crawl keeps no
   text of such a page, and takes away the text stored before.
+- **The footer of YouTube is not the text of a video.** When the footer of
+  the site is all that is read of a video page, the crawl keeps no text and no
+  language. The title, the description and the keywords of the page stay,
+  the relevance is counted on the title, and `land readable` leaves the page
+  alone. Pages collected before are not recalculated.
 - **`land unshorten --name LAND`** applies both to the pages already
   stored: shortened addresses followed, notices of X taken away. Its dry
   run counts them without a request.

@@ -2340,9 +2340,13 @@ async def crawl_expression_with_media_analysis(
         media_writes=writes,
     )
     walled = bool(content) and is_walled(str(expression.url), content)
+    footer = False
     if walled:
         print(f"Expression #{expression.id}: X served a notice, not the page")
         content = None
+    elif content and is_footer(str(expression.url), content):
+        print(f"Expression #{expression.id}: only the footer of YouTube was read")
+        walled, footer, content = True, True, None
 
     if not content and fetch_result.html is None:
         print(
@@ -2352,9 +2356,7 @@ async def crawl_expression_with_media_analysis(
     # Step 4: post-processing (language, relevance, links, media) when content available
     if content:
         soup = BeautifulSoup(raw_html if raw_html else content, 'html.parser')
-        expression.title = str(get_title(soup) or expression.url)
-        expression.description = str(get_description(soup)) if get_description(soup) else None
-        expression.keywords = str(get_keywords(soup)) if get_keywords(soup) else None
+        _read_head(expression, soup)
         html_lang = str(soup.html.get('lang', '')) if soup.html else ''
         expression.lang = detect_content_language(content, html_lang)
         # Check language compatibility BEFORE any relevance calculation: a
@@ -2429,8 +2431,21 @@ async def crawl_expression_with_media_analysis(
             print(
                 f"All extraction methods failed for {redact_url(expression.url)}. Final status: "
                 f"{expression.http_status}")
-        if walled and not model.is_protected(expression.id):
+        if walled and not _keeps_its_text(expression.id):
             written += empty_text(expression)
+            if footer:
+                # The head of a video page is the video's own: it is kept and
+                # scored. Dated as read, the page is left alone by `land
+                # readable`, which would bring the footer back, or the notice
+                # YouTube shows an old browser.
+                written += _read_head(
+                    expression, BeautifulSoup(raw_html or '', 'html.parser'))
+                expression.lang = None
+                written.append(model.Expression.lang)
+                expression.relevance = gated_relevance(dictionary, expression)
+                expression.readable_at = model.datetime.datetime.now()
+                if expression.relevance > 0:
+                    expression.approved_at = expression.readable_at
         expression.save(only=written)
         return 0
 
@@ -2979,6 +2994,18 @@ _X_HOSTS = ('x.com', 'twitter.com', 't.co')
 _X_NOTICES = ('JavaScript is disabled in this browser',
               'JavaScript est désactivé dans ce navigateur')
 _X_NOTICE_LENGTH = 1000
+# What is extracted from a YouTube video page instead of its content: the links
+# of the footer of the site, in the languages they were seen in. Only a text
+# made of these lines and of no other is the footer.
+_YOUTUBE_HOSTS = ('youtube.com', 'youtu.be')
+_YOUTUBE_FOOTER = frozenset((
+    'Cancel Memberships', 'How YouTube works', 'Terms', 'Privacy', 'More',
+    'About', 'Press', 'Copyright', 'Contact us', 'Creators', 'Advertise',
+    'Developers', 'Policy & Safety', 'Test new features',
+    'Résilier vos abonnements', 'Premiers pas sur YouTube',
+    "Conditions d'utilisation", 'Confidentialité', 'Plus', 'Présentation',
+    'Presse', "Droits d'auteur", 'Nous contacter', 'Créateurs', 'Publicité',
+    'Développeurs', 'Règles et sécurité', 'Tester de nouvelles fonctionnalités'))
 _TEXT_COLUMNS = [model.Expression.readable, model.Expression.readable_at,
                  model.Expression.approved_at, model.Expression.relevance]
 
@@ -2991,12 +3018,31 @@ def is_walled(url: str, text: str) -> bool:
     return len(text) < _X_NOTICE_LENGTH and any(n in text for n in _X_NOTICES)
 
 
+def is_footer(url: str, text: str) -> bool:
+    """True when `text`, read at `url`, is the footer of YouTube and nothing more."""
+    host = _host_key(url)
+    if not any(host == h or host.endswith('.' + h) for h in _YOUTUBE_HOSTS):
+        return False
+    lines = set(text.split('\n')) - {''}
+    return bool(lines) and lines <= _YOUTUBE_FOOTER
+
+
 def empty_text(expression: model.Expression) -> list:
     """Take the text of a page away, and what was computed from it; returns
     the columns to save. The caller checks that the page is not protected."""
     for column in _TEXT_COLUMNS:
         setattr(expression, column.name, None)
     return list(_TEXT_COLUMNS)
+
+
+def _read_head(expression: model.Expression, soup: BeautifulSoup) -> list:
+    """Take the title, description and keywords of a page from its head;
+    returns the columns to save."""
+    expression.title = str(get_title(soup) or expression.url)
+    expression.description = str(get_description(soup)) if get_description(soup) else None
+    expression.keywords = str(get_keywords(soup)) if get_keywords(soup) else None
+    return [model.Expression.title, model.Expression.description,
+            model.Expression.keywords]
 
 
 def _domain_from_page(expression: model.Expression, raw_html: Optional[str]) -> list:
@@ -3881,14 +3927,15 @@ RELEVANCE_PAGE = 500
 def land_relevance(land: model.Land):
     """Calculate and update relevance scores for all expressions in a land.
 
-    This function recalculates relevance scores for all non-null content expressions
-    in a land based on the current land dictionary.
+    This function recalculates relevance scores for all the expressions of a land
+    that were read, based on the current land dictionary.
 
     Args:
         land: The Land object whose expressions should be scored.
 
     Notes:
-        - Only processes expressions with non-null content.
+        - Only processes expressions with a text, or dated as read: a video
+          whose page gave no text is scored on its title.
         - Uses gated_relevance() to calculate individual scores: a page
           whose language is outside the land's, or whose stored verdict is
           validllm='non', stays at 0; the others get expression_relevance().
@@ -3908,7 +3955,9 @@ def land_relevance(land: model.Land):
     written = [model.Expression.relevance]
     words = get_land_dictionary(land)
     select = model.Expression.select() \
-        .where(model.Expression.land == land, model.Expression.readable.is_null(False))
+        .where(model.Expression.land == land,
+               model.Expression.readable.is_null(False)
+               | model.Expression.readable_at.is_null(False))
     row_count = select.count()
     if row_count > 0:
         print(f"Updating relevances for {row_count} expressions, it may take some time.")
@@ -3998,7 +4047,7 @@ def expression_relevance(dictionary, expression: model.Expression) -> int:
 
     def get_relevance(text, weight) -> list:
         if not isinstance(text, str):  # Ensure text is a string
-            text = str(text)
+            text = str(text or '')  # a missing text is not the word "None"
         if _NLTK_OK and punkt_lang:
             tokens = word_tokenize(text, language=punkt_lang)
         else:
