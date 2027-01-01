@@ -80,12 +80,13 @@ def test_a_vector_of_another_length_is_left_out_and_counted(bench, capsys, metho
 @pytest.mark.parametrize('method', METHODS)
 def test_vectors_of_zeros_empty_or_unreadable_are_left_out_and_counted(bench, capsys, method):
     # The last but one is not of zeros, but its squares are: no length to divide by.
-    land = kept_land(bench, '[1, 0]', '[0, 0]', 'no JSON', '[]', '[NaN, 1]', '[1e-200, 0]',
-                     '[1, 0]')
+    nested = '[' * 100_000 + ']' * 100_000
+    land = kept_land(bench, '[1, 0]', '[0, 0]', 'no JSON', nested, '[]', '[NaN, 1]',
+                     '[1e-200, 0]', '[1, 0]')
     compare(land, method)
-    assert pairs(bench) == [(1, 7)]
+    assert pairs(bench) == [(1, 8)]
     said = capsys.readouterr().out
-    assert '2 vector(s) unreadable, left out' in said
+    assert '3 vector(s) unreadable, left out' in said
     assert '3 vector(s) empty or of zeros, left out' in said
 
 

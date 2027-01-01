@@ -460,7 +460,7 @@ def _readable(content: str) -> 'array[float] | None':
     """The numbers of a vector kept as text; None when it cannot be read."""
     try:
         vec = array('d', json.loads(content))
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, RecursionError):
         return None
     # NaN, an infinity, or numbers whose squares no float holds: no score can be given.
     return vec if math.isfinite(sum(x * x for x in vec)) else None
