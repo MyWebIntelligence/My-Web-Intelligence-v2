@@ -731,7 +731,7 @@ class TestOpenRouterBaseUrl:
         from pathlib import Path
         monkeypatch.setenv('MWI_OPENROUTER_BASE_URL', value)
         path = Path(__file__).resolve().parents[1] / "settings-example.py"
-        spec = importlib.util.spec_from_file_location("settings_template_c4f", path)
+        spec = importlib.util.spec_from_file_location("settings_template", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
