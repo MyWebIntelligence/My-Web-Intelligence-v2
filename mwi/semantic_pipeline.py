@@ -8,14 +8,14 @@ Falls back to brute-force recall and cosine-based heuristic classification.
 from __future__ import annotations
 
 import os
-import json
 import math
 import time
 from typing import List, Tuple, Dict, Optional, Callable, Set
 
 import settings
 from . import model
-from .embedding_pipeline import METHOD_VERBATIM, delete_land_pairs, insert_pairs
+from .embedding_pipeline import (METHOD_VERBATIM, comparable_vectors, delete_land_pairs,
+                                 insert_pairs)
 from .redaction import redact_text
 
 
@@ -64,15 +64,12 @@ def _load_vectors_for_land(
         rows = rows.where(model.Expression.relevance >= minrel)
 
     data: List[Tuple[int, int, List[float], str]] = []
-    for r in rows.iterator():
-        try:
-            vec = json.loads(r.paragraphembedding.embedding)
-            # normalize to unit length for cosine/IP indexing
-            n = math.sqrt(sum(x * x for x in vec)) or 1.0
-            vec = [x / n for x in vec]
-        except Exception:
-            continue
-        data.append((r.id, r.expression.id, vec, r.text))
+    for (pid, expression_id, text), vec in comparable_vectors(
+            ((r.id, r.expression.id, r.text), r.paragraphembedding.embedding)
+            for r in rows.iterator()):
+        # normalize to unit length for cosine/IP indexing
+        n = math.sqrt(sum(x * x for x in vec))
+        data.append((pid, expression_id, [x / n for x in vec], text))
     return data
 
 
@@ -558,7 +555,7 @@ def run_semantic_similarity(
         neighbor_ids, scores = idx.query(vec_i, top_k + 1)  # includes self at rank 0
         added = 0
         for nbr, score in zip(neighbor_ids, scores):
-            if nbr == i:
+            if nbr < 0 or nbr == i:  # -1: a place FAISS could not fill.
                 continue
             pid_j, expr_j, _, text_j = data[nbr]
             if expr_i == expr_j:
