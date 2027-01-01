@@ -2308,6 +2308,9 @@ names:
 {"format": 1, "servers": {"lab": {"host": "db.example.org", "port": 5432, "dbname": "mwi", "user": "mwi", "password": "..."}}}
 ```
 
+The keys of a server are `host`, `port`, `dbname`, `user`, `password`,
+`sslmode` and `sslrootcert`; any other one is refused.
+
 ```bash
 export MWI_PG_SERVERS_FILE=/path/to/postgres_servers.json
 uv run python mywi.py db setup --db data/yellow_vests.mwipg     # creates the schema

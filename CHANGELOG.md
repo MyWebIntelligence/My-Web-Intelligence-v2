@@ -12,6 +12,9 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   (`MWI_PG_SERVERS_FILE`). Every command does the same work on both engines, and
   the test suite runs on both. SQLite stays the default and needs nothing new.
   See *PostgreSQL corpora* in the README.
+- The file of the servers takes `host`, `port`, `dbname`, `user`, `password`,
+  `sslmode` and `sslrootcert`. Any other key (`connect_timeout`, `sslcert`,
+  `application_name`), which was ignored, now refuses that server, with its name.
 - **`db copy --to=PATH` moves a corpus between SQLite and PostgreSQL**, either way.
   The copy is compared with the source before it is kept, and what the target
   cannot hold is listed with its original value. `Copy progress: 5/12 rows` tells

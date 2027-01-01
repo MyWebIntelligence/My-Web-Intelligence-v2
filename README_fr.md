@@ -2238,6 +2238,9 @@ L'adresse et le mot de passe du serveur n'y sont jamais. Ils sont dans un fichie
 {"format": 1, "servers": {"labo": {"host": "db.example.org", "port": 5432, "dbname": "mwi", "user": "mwi", "password": "..."}}}
 ```
 
+Les clés d'un serveur sont `host`, `port`, `dbname`, `user`, `password`,
+`sslmode` et `sslrootcert` ; toute autre est refusée.
+
 ```bash
 export MWI_PG_SERVERS_FILE=/chemin/vers/postgres_servers.json
 uv run python mywi.py db setup --db data/gilets_jaunes.mwipg     # crée le schéma
