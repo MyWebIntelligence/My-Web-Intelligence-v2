@@ -67,6 +67,10 @@ _RESERVED_SCHEMAS = frozenset({"public", "information_schema"})
 #: Keys of a server the driver receives as they are.
 _SERVER_KEYS = ("host", "port", "dbname", "user", "password", "sslmode", "sslrootcert")
 
+#: Keys the API keeps beside them for itself. Any other one is a mistake: dropped in
+#: silence, a misspelt ``host`` would lead to the server of this machine.
+_OWN_KEYS = ("label", "origin", "state", "reason", "created_at")
+
 _MAX_INT = 2**63 - 1
 
 #: Lock not obtained, deadlock, write conflict: try again later.
@@ -127,12 +131,23 @@ def read_server(server_id: str, servers_file: str | os.PathLike[str] | None = No
     if not source:
         raise DescriptorError(f"{SERVERS_FILE_VARIABLE} is not set: no PostgreSQL server is known")
     try:
-        servers = json.loads(Path(source).read_text(encoding="utf-8"))["servers"]
-        entry = servers[server_id]
-    except (OSError, ValueError, TypeError) as exc:
+        known = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise DescriptorError("the file of the PostgreSQL servers is unreadable") from exc
-    except KeyError as exc:
+    servers = known.get("servers") if isinstance(known, dict) else None
+    if not isinstance(servers, dict):
+        raise DescriptorError('the file of the PostgreSQL servers has no "servers" object')
+    try:
+        entry = servers[server_id]
+    except KeyError as exc:  # The cause tells the API that the server was forgotten.
         raise DescriptorError(f"PostgreSQL server unknown here: {server_id}") from exc
+    if not isinstance(entry, dict):
+        raise DescriptorError(f"PostgreSQL server {server_id}: its entry is not an object")
+    unknown = sorted(set(entry) - set(_SERVER_KEYS) - set(_OWN_KEYS))
+    if unknown:  # The names only: a value may be the password.
+        raise DescriptorError(
+            f"PostgreSQL server {server_id}: unknown key: {', '.join(map(repr, unknown))}"
+        )
     return {key: entry[key] for key in _SERVER_KEYS if entry.get(key) not in (None, "")}
 
 
@@ -382,7 +397,7 @@ class Cursor:
             return self
         if word.startswith(("COMMIT", "END")) and self.connection.in_error:
             # The server would answer ROLLBACK without an error: the loss is said here.
-            self.connection.raw.execute("ROLLBACK")
+            self.connection._roll_back()
             raise sqlite3.OperationalError(
                 "the transaction had failed: nothing was written, it is rolled back"
             )
@@ -587,7 +602,14 @@ class Connection:
             )
         except psycopg.Error as exc:
             if self.in_transaction:
-                self.raw.execute("ROLLBACK")
+                self._roll_back()
+            _fail(exc)
+
+    def _roll_back(self) -> None:
+        """``ROLLBACK`` after a failure: the server may be gone by then."""
+        try:
+            self.raw.execute("ROLLBACK")
+        except psycopg.Error as exc:
             _fail(exc)
 
     @contextmanager
@@ -606,7 +628,7 @@ class Connection:
                 self.raw.execute("COMMIT")
         except BaseException as exc:
             if alone and self.in_transaction:
-                self.raw.execute("ROLLBACK")
+                self._roll_back()
             if isinstance(exc, psycopg.Error):
                 _fail(exc)
             raise
