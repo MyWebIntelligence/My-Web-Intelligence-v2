@@ -29,7 +29,7 @@ authors = [
 
 # Runtime dependencies — first-order imports only (what mwi/ actually imports).
 # Pure transitive deps (aiosignal, async-timeout, attrs, frozenlist, multidict,
-# yarl, soupsieve, joblib, urllib3, idna, wrapt) are resolved and pinned by
+# yarl, soupsieve, joblib, idna, wrapt) are resolved and pinned by
 # uv.lock; listing them here just freezes a pip-freeze snapshot and hides intent.
 # requirements.txt is a generated artifact (`make lock` → `uv export`).
 #
@@ -53,6 +53,7 @@ dependencies = [
     "requests>=2.31.0",
     "scikit-learn>=1.4.2",
     "trafilatura>=2.0.0",    # fetch_response, for the address a redirection led to
+    "urllib3>=2.0",          # its connections are judged on the address reached (local_network.py)
 ]
 
 [project.urls]
