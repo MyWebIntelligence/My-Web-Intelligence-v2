@@ -551,6 +551,7 @@ class _PostgresqlTarget:
         self.connection.execute(
             'INSERT INTO expression_fts (rowid, document)'
             ' SELECT id, mwi_document(title, description, readable) FROM expression')
+        self.connection.execute('SELECT mwi_keep_folded()')
         for _, statement, table in self._indexes:
             try:
                 self.connection.execute(statement)

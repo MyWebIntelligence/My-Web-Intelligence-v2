@@ -57,6 +57,7 @@ def _reindex_postgresql() -> int:
         model.DB.execute_sql(
             "INSERT INTO expression_fts (rowid, document)"
             " SELECT id, mwi_document(title, description, readable) FROM expression")
+        model.DB.execute_sql("SELECT mwi_keep_folded()")
     pages, indexed = model.DB.execute_sql(
         "SELECT (SELECT COUNT(*) FROM expression),"
         " (SELECT COUNT(*) FROM expression_fts)").fetchone()

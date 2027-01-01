@@ -390,13 +390,17 @@ CREATE OR REPLACE FUNCTION mwi_lost(document TSVECTOR) RETURNS TEXT[]
     FROM unnest(document)
     WHERE cardinality(positions) >= 255 OR positions[cardinality(positions)] >= 16383
 $$;
+-- "folded" is the text of these pages alone, ready to be read: to fold the long
+-- pages again at each search takes more than a second.
 -- Asked first: ALTER TABLE would stop the searches even with nothing to add.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'expression_fts'::regclass AND attname = 'lost') THEN
+            WHERE attrelid = 'expression_fts'::regclass AND attname = 'folded') THEN
         ALTER TABLE "expression_fts"
-            ADD COLUMN "lost" TEXT[] GENERATED ALWAYS AS (mwi_lost("document")) STORED;
+            ADD COLUMN IF NOT EXISTS "lost" TEXT[]
+                GENERATED ALWAYS AS (mwi_lost("document")) STORED,
+            ADD COLUMN "folded" TEXT;
     END IF;
 END $$;
 
@@ -409,6 +413,11 @@ $$;
 
 -- The mark between two fields is a word no search can ask for: it keeps a
 -- phrase from running over the end of a title into the description.
+CREATE OR REPLACE FUNCTION mwi_folded(title TEXT, description TEXT, readable TEXT) RETURNS TEXT
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT ' ' || mwi_fold(title) || ' | ' || mwi_fold(description)
+        || ' | ' || mwi_fold(readable) || ' '
+$$;
 CREATE OR REPLACE FUNCTION mwi_words(title TEXT, description TEXT, readable TEXT) RETURNS TSVECTOR
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT to_tsvector('pg_catalog.simple', mwi_fold(title)) || '|:1'::tsvector
@@ -471,15 +480,14 @@ CREATE OR REPLACE FUNCTION mwi_phrases(asked TEXT) RETURNS SETOF TEXT
     WHERE mwi_fold(term[1]) LIKE '% %'
 $$;
 
--- Whether each of these terms stands in one field of the text of a page.
+-- Whether each of these terms stands in one field of the text of a page. A page
+-- whose folded text is missing is read itself.
 CREATE OR REPLACE FUNCTION mwi_in_text(page BIGINT, asked TEXT) RETURNS BOOLEAN
     LANGUAGE sql STABLE PARALLEL SAFE AS $$
-    SELECT bool_and(strpos(t.title, phrase) > 0 OR strpos(t.description, phrase) > 0
-        OR strpos(t.readable, phrase) > 0)
-    FROM (SELECT ' ' || mwi_fold(title) || ' ' AS title,
-            ' ' || mwi_fold(description) || ' ' AS description,
-            ' ' || mwi_fold(readable) || ' ' AS readable
-        FROM expression WHERE id = page OFFSET 0) AS t, mwi_phrases(asked) AS phrase
+    SELECT bool_and(strpos(t.folded, phrase) > 0)
+    FROM (SELECT coalesce(f.folded, mwi_folded(e.title, e.description, e.readable)) AS folded
+        FROM expression_fts AS f JOIN expression AS e ON e.id = f.rowid
+        WHERE f.rowid = page OFFSET 0) AS t, mwi_phrases(asked) AS phrase
 $$;
 
 -- The pages of a search, those FTS5 would give. The index keeps the pages that
@@ -502,15 +510,26 @@ CREATE OR REPLACE FUNCTION mwi_fts_search(asked TEXT) RETURNS TABLE (rowid BIGIN
         END
 $$;
 
+-- The folded text of the long pages, after their documents were written at once.
+CREATE OR REPLACE FUNCTION mwi_keep_folded() RETURNS VOID LANGUAGE sql AS $$
+    UPDATE expression_fts AS f SET folded = mwi_folded(e.title, e.description, e.readable)
+    FROM expression AS e WHERE e.id = f.rowid AND f.lost IS NOT NULL AND f.folded IS NULL
+$$;
+SELECT mwi_keep_folded();
+
 CREATE OR REPLACE FUNCTION mwi_index_page() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    words TSVECTOR;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         DELETE FROM expression_fts WHERE rowid = OLD.id;
         RETURN NULL;
     END IF;
-    INSERT INTO expression_fts (rowid, document)
-        VALUES (NEW.id, mwi_document(NEW.title, NEW.description, NEW.readable))
-    ON CONFLICT (rowid) DO UPDATE SET document = excluded.document;
+    words := mwi_document(NEW.title, NEW.description, NEW.readable);
+    INSERT INTO expression_fts (rowid, document, folded)
+        VALUES (NEW.id, words, CASE WHEN mwi_lost(words) IS NOT NULL
+            THEN mwi_folded(NEW.title, NEW.description, NEW.readable) END)
+    ON CONFLICT (rowid) DO UPDATE SET document = excluded.document, folded = excluded.folded;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER "expression_fts_ai" AFTER INSERT ON "expression"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mwi import core, pgcompat
+from mwi import core, fulltext, pgcompat
 from tests.test_88_pgcompat import corpus, land, page  # noqa: F401 (fixtures)
 
 OLD_INDEX = Path(__file__).parent / 'fixtures' / 'text_index_018.sql'
@@ -86,6 +86,29 @@ def test_the_text_is_read_only_where_the_places_do_not_tell(land):  # noqa: F811
         found(land, '"relance plan de"')
 
 
+def kept(connection):
+    """The pages whose folded text the index keeps."""
+    return [row[0] for row in connection.execute(
+        'SELECT rowid FROM expression_fts WHERE folded IS NOT NULL ORDER BY rowid')]
+
+
+def test_the_folded_text_of_long_pages_alone_is_kept(land):  # noqa: F811
+    page(land, 1, 'court', None, 'le plan de relance')
+    page(land, 2, 'Élan', 'rond', OFTEN + 'point')
+    assert kept(land) == [2]
+    folded = land.execute('SELECT folded FROM expression_fts WHERE rowid = 2').fetchone()[0]
+    assert folded == ' elan | rond | ' + OFTEN + 'point '
+    # Without it the page itself is read: slower, never another answer.
+    land.execute('UPDATE expression_fts SET folded = NULL')
+    assert found(land, '"de point"') == [2]
+    # It follows the text, and leaves with its length.
+    land.execute('UPDATE expression SET readable = ? WHERE id = 2', (OFTEN + 'virage',))
+    assert kept(land) == [2]
+    assert (found(land, '"de point"'), found(land, '"de virage"')) == ([], [2])
+    land.execute("UPDATE expression SET readable = 'court' WHERE id = 2")
+    assert kept(land) == []
+
+
 @pytest.fixture()
 def old_corpus(test_env, pg_corpus):
     """A corpus of PostgreSQL as it was made before migration 019."""
@@ -123,9 +146,14 @@ def test_a_corpus_made_before_receives_the_phrases_by_its_migration(old_corpus):
     try:
         assert {asked: found(connection, asked) for asked in SEARCHES} == of_sqlite()
         assert found(connection, '"temoin"') == [1]
+        long_pages = [1, 2, 3, 4, 5, 6, 9, 10]
+        assert kept(connection) == long_pages
         # The pages written afterwards follow, and a rebuild keeps the rule.
         connection.execute('UPDATE expression SET readable = ? WHERE id = 8',
                            (OFTEN + 'le plan de relance',))
         assert 8 in found(connection, '"plan de relance"')
+        connection.commit()
+        assert fulltext.reindex(core.Namespace()) == 1
+        assert kept(connection) == sorted([*long_pages, 8])
     finally:
         connection.close()
