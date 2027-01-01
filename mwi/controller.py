@@ -467,7 +467,7 @@ class DbController:
         migrate_module.MigrationManager().stamp_all()
 
     @staticmethod
-    def schema_is_current() -> bool:
+    def schema_is_current(copying: bool = False) -> bool:
         """Tell whether the database is at the schema level of this code.
 
         `cli.call` asks before every command except `db setup`, `db migrate`
@@ -475,8 +475,14 @@ class DbController:
         migration module, which does not open the engine connection: a
         command that is refused leaves the file as it found it.
 
+        Args:
+            copying: The command is `db copy`. A corpus behind this code can be
+                copied from a server: no file can be set aside before `db
+                migrate`, and the copy is that backup.
+
         Returns:
-            bool: False, after one printed line, when a migration is pending,
+            bool: False, after one printed line, when a migration is pending
+                (but for that copy),
                 when the migration module cannot be located or when SQLite
                 cannot read the file. The line names `db setup` if the land
                 table is missing, `db migrate` otherwise. True in every
@@ -507,9 +513,17 @@ class DbController:
                 print('[schema] %s has no MyWI schema (table "land" is '
                       'missing): run "db setup" on it first.' % path)
             else:
+                served = model.on_postgresql()
                 print('[schema] %s is behind this code: %d migration(s) '
-                      'pending, first %s. Back up the file, then run '
-                      '"db migrate" on it.' % (path, len(pending), pending[0]))
+                      'pending, first %s. %s' % (
+                          path, len(pending), pending[0],
+                          'The copy stays behind too: "db migrate" brings each up to date.'
+                          if served and copying else
+                          'Back it up with "db copy --to=COPY.db", then run "db migrate" on it.'
+                          if served else
+                          'Back up the file, then run "db migrate" on it.'))
+                if served and copying:
+                    return True
             return False
         if unknown:
             print('[schema] Warning: %s records %d version(s) that this code '

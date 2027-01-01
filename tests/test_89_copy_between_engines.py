@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 
 import psycopg
 import pytest
@@ -335,9 +336,13 @@ def test_a_copy_ended_meanwhile_is_not_replaced(corpus, pg_corpus, tmp_path, mon
     assert content(pg_corpus) == held[1] == before
 
 
-def run(*args, **options):
-    return subprocess.run([sys.executable, 'mywi.py', 'db', 'copy', *map(str, args)],
+def run_db(*args, **options):
+    return subprocess.run([sys.executable, 'mywi.py', 'db', *map(str, args)],
                           capture_output=True, text=True, timeout=60, **options)
+
+
+def run(*args, **options):
+    return run_db('copy', *args, **options)
 
 
 STOPPED = """
@@ -354,6 +359,31 @@ transfer._compare = stopped
 sys.argv = ['mywi.py', 'db', 'copy', *sys.argv[1:]]
 sys.exit(mywi.main())
 """
+
+
+def test_a_corpus_behind_is_copied_at_its_own_level(corpus, pg_corpus, tmp_path):
+    """The copy is the backup asked for before `db migrate`: the level of a corpus
+    on a server cannot refuse it, and the copy is migrated as the corpus is."""
+    assert copy_to(pg_corpus) == 1
+    with closing(opened(pg_corpus)) as connection:
+        last, = connection.execute('SELECT MAX(version) FROM schema_migrations').fetchone()
+        connection.execute('DELETE FROM schema_migrations WHERE version = ?', (last,))
+    back = tmp_path / 'back.db'
+    done = run('--db', pg_corpus, '--to', back)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '1 migration(s) pending, first %s' % last in done.stdout
+    for path in (pg_corpus, back):
+        with closing(opened(path)) as connection:
+            assert connection.execute('SELECT 1 FROM schema_migrations WHERE version = ?',
+                                      (last,)).fetchone() is None
+        assert run_db('migrate', '--db', path).returncode == 0
+    assert content(back) == content(pg_corpus) == content(corpus['path'])
+
+    with closing(opened(back)) as connection, connection:
+        connection.execute('DELETE FROM schema_migrations WHERE version = ?', (last,))
+    refused = run('--db', back, '--to', pg_corpus)
+    assert refused.returncode == 1
+    assert 'Back up the file, then run "db migrate"' in refused.stdout
 
 
 @pytest.mark.parametrize('sent', ['SIGINT', 'SIGTERM', 'SIGHUP'])

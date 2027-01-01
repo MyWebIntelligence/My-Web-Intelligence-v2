@@ -19,6 +19,8 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   The copy is compared with the source before it is kept, and what the target
   cannot hold is listed with its original value. `Copy progress: 5/12 rows` tells
   where it stands, each row counted twice: loaded, then compared.
+- `db copy` takes a PostgreSQL corpus that waits for `db migrate`: the copy is the
+  backup to make first. It stays at the same level, and is migrated like the corpus.
 - **Several commands work in one PostgreSQL corpus at the same time**, each on
   its own land. The domains and the words they share are created once.
 - `--vacuum` on a PostgreSQL corpus waits up to a minute for the transactions

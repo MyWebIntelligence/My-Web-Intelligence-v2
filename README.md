@@ -2364,7 +2364,8 @@ uv run python mywi.py land list --db data/yellow_vests.mwipg
   its values stay in the source. Views, indexes and triggers you added are not
   copied. Two gigabytes took four minutes one way and
   two the other on a laptop.
-- **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file. The copy of the
+- **Backup**: `pg_dump --schema=yellow_vests` on the server, or `db copy` to a file,
+  which also takes a corpus that waits for `db migrate`. The copy of the
   `.mwipg` file alone saves nothing. A `pg_dump` of one schema carries the table of the
   vectors but not pgvector: before restoring it into another database, run
   `CREATE EXTENSION vector SCHEMA public` there, or psql refuses that table. On a server

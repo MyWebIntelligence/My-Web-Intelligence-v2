@@ -782,7 +782,8 @@ def call(func, args):
         # the `try`: a refused database is not opened, so it receives neither
         # the command nor `PRAGMA optimize`.
         if ((args.object, args.verb) not in _NO_LEVEL_CHECK
-                and not DbController.schema_is_current()):
+                and not DbController.schema_is_current(
+                    copying=(args.object, args.verb) == ('db', 'copy'))):
             return 0
         # The single point every executed command passes through, CLI and
         # programmatic alike — so the planner statistics are refreshed once
