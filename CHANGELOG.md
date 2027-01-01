@@ -68,6 +68,14 @@ The format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
   empty vector is no longer kept: the next run asks for its passage again, as for those
   an older version had kept. A page deleted while the provider answers no longer loses
   the vectors of its batch.
+- **Only vectors that can be compared are kept, and compared.** `embedding generate`
+  refuses an answer that holds a boolean, a number PostgreSQL cannot store, more than
+  16,000 numbers, or another length than the latest vector kept for the model; a text
+  met again is asked again when its kept vector has another length. A generation that
+  receives no vector while passages wait ends with exit 1 and their number.
+  `embedding similarity` leaves out, and counts, the vectors that are unreadable,
+  empty, of zeros or of another length than most, and no longer reads the last passage
+  for a neighbour FAISS could not find.
 - `embed_http_headers` that cannot be read stops the command, which used to send the
   request without them; one that cannot be sent no longer shows its value. It ends with
   its reason, exit 1, without a Python trace; so do a missing `embed_api_url` and an

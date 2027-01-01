@@ -1957,6 +1957,9 @@ Typical flow
 ## Troubleshooting & Caution
 - “no NLI model” → the method `nli` stores nothing without a model, and keeps the former relations; install ML extras or switch to the safe EN model. Relations that are all `score=0`, `score_raw=0.5` come from an earlier version, which stored every pair as neutral in that case: compute them again.
 - “vectors of several models” → the embedding model changed between two `embedding generate`: run `embedding reset`, then `embedding generate`.
+- “a vector of the answer …” → the answer of the provider cannot be kept, and is refused whole: a boolean or another value that is no number, a number outside what PostgreSQL stores (32 bits), more than 16,000 numbers, or another length than the latest vector kept for this model. In the last case, if the model really changed under the same name, run `embedding reset` on each land that holds its former vectors, then `embedding generate`.
+- “no vector received, N passage(s) without one” → passages wait and the provider gave none: exit code `1`. Check the provider and the model, then run `embedding generate` again.
+- “N vector(s) unreadable / empty or of zeros / of another length than L, left out” → `embedding similarity` compares the others; `embedding reset`, then `embedding generate`, asks for them again.
 - “No `score_raw` column” → run `uv run python mywi.py db migrate` once.
 - macOS segfaults (OpenMP/Torch): pip‑only venv; try `OMP_NUM_THREADS=1`, then raise; optional `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Slow scoring: lower `nli_batch_size`, raise threads moderately, filter with `--minrel`, cap with `--maxpairs`.

@@ -1977,6 +1977,9 @@ Flux type
 ## Dépannage & précautions
 - « no NLI model » → sans modèle, la méthode `nli` n'écrit rien et garde les relations d'avant ; installer les extras ML ou passer au modèle EN sûr. Des relations toutes à `score=0`, `score_raw=0.5` viennent d'une version antérieure, qui écrivait alors chaque paire comme neutre : les recalculer.
 - « vectors of several models » → le modèle de vecteurs a changé entre deux `embedding generate` : lancer `embedding reset`, puis `embedding generate`.
+- « a vector of the answer … » → la réponse du fournisseur ne peut pas être gardée et est refusée en entier : booléen ou autre valeur qui n'est pas un nombre, nombre hors de ce que PostgreSQL range (32 bits), plus de 16 000 nombres, ou autre longueur que le dernier vecteur gardé pour ce modèle. Dans ce dernier cas, si le modèle a bien changé sous le même nom, lancer `embedding reset` sur chaque land qui garde ses anciens vecteurs, puis `embedding generate`.
+- « no vector received, N passage(s) without one » → des passages attendent et le fournisseur n'en a rendu aucun : code de sortie `1`. Vérifier le fournisseur et le modèle, puis relancer `embedding generate`.
+- « N vector(s) unreadable / empty or of zeros / of another length than L, left out » → `embedding similarity` compare les autres ; `embedding reset`, puis `embedding generate`, les redemande.
 - « Pas de colonne `score_raw` » → lancer une fois `uv run python mywi.py db migrate`.
 - Segfaults sous macOS (OpenMP/Torch) : venv pip-only ; essayer `OMP_NUM_THREADS=1`, puis augmenter ; en option `KMP_DUPLICATE_LIB_OK=TRUE`.
 - Calcul des scores trop lent : diminuer `nli_batch_size`, augmenter modérément les threads, filtrer avec `--minrel`, plafonner avec `--maxpairs`.
