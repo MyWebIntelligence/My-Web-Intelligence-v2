@@ -19,7 +19,7 @@ OLD_INDEX = Path(__file__).parent / 'fixtures' / 'text_index_018.sql'
 OFTEN = 'de ' * 300
 #: 'plan' lands on the place 16 382, 'autre' and 'relance' on 16 383: the
 #: places say that 'relance' follows 'plan', the text does not.
-PAST_THE_COUNT = 'mot ' * 16379 + 'plan autre relance'
+PAST_THE_COUNT = 'mot ' * 16378 + 'plan autre relance'
 
 PAGES = [
     ('a', None, OFTEN + 'le plan de relance est voté'),
@@ -32,6 +32,8 @@ PAGES = [
     ('g', 'le plan de relance', 'court'),
     ('h', None, 'court, le plan de la relance'),
     ('i', None, OFTEN + 'le plan la relance'),
+    # The phrase stands in the description alone.
+    ('j', OFTEN + 'plan de relance, rien', None),
 ]
 SEARCHES = [
     '"plan de relance"', '"plan la relance"', '"plan relance"', '"de plan"', '"le plan"',
@@ -39,6 +41,8 @@ SEARCHES = [
     '"l\'économie"', '"à l économie"', '"de de"', '"de relance"', '"mot mot"', '"mot plan"',
     '"autre relance"', '"plan de relance" "gilets"', '"relance" "de plan"', '"enfin le plan"',
     '"plan"', '"de"', '"rel"*', '"gilets jaunes" "plan de relance"', '"!!" "plan de"',
+    # A star after a word the places lost; two phrases a page must both hold.
+    '"plan d"*', '"de plan" "de relance"',
 ]
 STATEMENT = 'SELECT rowid FROM expression_fts WHERE expression_fts MATCH ? ORDER BY rowid'
 
@@ -63,7 +67,7 @@ def test_the_phrases_of_long_pages_are_those_of_sqlite(land):  # noqa: F811
     for number, texts in enumerate(PAGES, 1):
         page(land, number, *texts)
     expected = of_sqlite()
-    assert expected['"plan de relance"'] == [1, 3, 6, 7]  # The corpus says something.
+    assert expected['"plan de relance"'] == [1, 3, 6, 7, 10]  # The corpus says something.
     assert {asked: found(land, asked) for asked in SEARCHES} == expected
 
 
